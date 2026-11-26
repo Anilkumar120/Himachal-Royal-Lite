@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+:root {
+  --hr-safe-top: env(safe-area-inset-top, 0px);
+  --hr-safe-right: env(safe-area-inset-right, 0px);
+  --hr-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --hr-safe-left: env(safe-area-inset-left, 0px);
+}
+
 html,
 body,
 #root {
@@ -13,4 +20,83 @@ body,
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.hr-safe-pad {
+  padding-top: max(0.5rem, var(--hr-safe-top));
+  padding-right: max(0.5rem, var(--hr-safe-right));
+  padding-bottom: max(0.5rem, var(--hr-safe-bottom));
+  padding-left: max(0.5rem, var(--hr-safe-left));
+}
+
+.hr-modal-panel {
+  width: min(96vw, 56rem);
+  max-height: min(92dvh, 860px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 158, 11, 0.45) rgba(15, 23, 42, 0.5);
+}
+
+.hr-scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 158, 11, 0.45) rgba(15, 23, 42, 0.5);
+}
+
+/* Portrait phones & narrow viewports */
+@media (max-width: 767px) {
+  .hr-modal-panel {
+    width: 97vw;
+    max-height: 93dvh;
+    padding: 0.85rem !important;
+    border-radius: 0.9rem !important;
+  }
+
+  .hr-title-hero {
+    font-size: clamp(1.5rem, 6vw, 2.25rem) !important;
+    line-height: 1.08 !important;
+  }
+
+  .hr-hud-compact {
+    font-size: 11px;
+    padding: 0.35rem 0.55rem !important;
+  }
+}
+
+/* Mobile landscape gaming layout */
+@media (orientation: landscape) and (max-height: 520px) {
+  .hr-modal-panel {
+    width: min(95vw, 48rem);
+    max-height: 92dvh;
+    padding: 0.75rem 1rem !important;
+  }
+
+  .hr-lobby-wrap {
+    padding-top: 0.4rem !important;
+    padding-bottom: 0.4rem !important;
+  }
+
+  .hr-lobby-card {
+    padding: 0.85rem 1.1rem !important;
+  }
+
+  .hr-hud-topbar {
+    transform: scale(0.88);
+    transform-origin: top center;
+  }
+}
+
+/* Tablet range */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .hr-modal-panel {
+    width: min(92vw, 52rem);
+    max-height: 90dvh;
+  }
+}
+
+/* Large desktop screens */
+@media (min-width: 1280px) {
+  .hr-modal-panel {
+    max-height: min(88dvh, 880px);
+  }
 }

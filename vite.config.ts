@@ -17,10 +17,15 @@ export default defineConfig(() => {
           id: '/',
           name: 'Himachal Royale Lite',
           short_name: 'HimachalBR',
-          description: 'Mobile-first 3D Battle Royale set across Shimla, Manali, Kangra, Hamirpur, Una, and Sujanpur with offline mountain mode.',
+          description: 'Mobile-first 3D Battle Royale set across Himachal Pradesh (Shimla, Manali, Kangra, Hamirpur, Una, Sujanpur, Mandi, Chamba, Solan, Bilaspur, Kinnaur, Lahaul-Spiti).',
           theme_color: '#0f1722',
           background_color: '#0f1722',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          launch_handler: {
+            client_mode: 'focus-existing',
+          },
+          prefer_related_applications: false,
           orientation: 'landscape',
           start_url: '/',
           scope: '/',
@@ -48,6 +53,10 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+          navigateFallback: '/index.html',
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

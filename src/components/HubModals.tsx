@@ -1,13 +1,20 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
   Crosshair,
+  Gamepad2,
   Globe,
+  Lock,
   LogOut,
   MapPin,
+  Monitor,
+  Move,
+  RotateCcw,
+  Save,
   Settings,
   Sliders,
+  Smartphone,
   Sparkles,
   Trophy,
   Upload,
@@ -17,22 +24,32 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import type { HudSnapshot } from '../game/GameEngine.ts';
 import {
+  ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
+  MOBILE_PRESET_LAYOUTS,
+  SKIN_CATEGORY_LABELS,
   WEAPON_SPECS,
+  type ControlLayoutItem,
   type CreatureId,
+  type EquippedSkins,
+  type FingerPreset,
   type GameSettings,
   type HimachalDistrict,
   type LeaderboardEntry,
   type MatchModeId,
+  type MobileControlId,
   type PlayerProfile,
   type QualityTier,
+  type SkinCategory,
   type WeaponId,
 } from '../shared/types.ts';
+import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 
 interface AuthProvidersStatus {
   googleConfigured: boolean;
@@ -44,7 +61,10 @@ interface AuthProvidersStatus {
 interface AuthModalProps {
   open: boolean;
   providers: AuthProvidersStatus | null;
+  promptReason?: string | null;
   onClose: () => void;
+  onRegister: (name: string, password: string, district: HimachalDistrict) => Promise<void>;
+  onLogin: (name: string, password: string) => Promise<void>;
   onGuestLogin: (name: string, district: HimachalDistrict) => Promise<void>;
   onOAuthLogin: (provider: 'google' | 'facebook', district: HimachalDistrict) => Promise<void>;
   authError: string | null;
@@ -53,16 +73,41 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   providers,
+  promptReason,
   onClose,
+  onRegister,
+  onLogin,
   onGuestLogin,
   onOAuthLogin,
   authError,
 }) => {
+  const [authTab, setAuthTab] = useState<'register' | 'login' | 'quick'>('register');
   const [name, setName] = useState('PahadiScout');
+  const [password, setPassword] = useState('');
   const [district, setDistrict] = useState<HimachalDistrict>('Shimla');
   const [busy, setBusy] = useState(false);
 
   if (!open) return null;
+
+  const submitRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await onRegister(name, password, district);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await onLogin(name, password);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submitGuest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,59 +120,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
+      <div className="hr-modal-panel hr-scroll-thin flex max-h-[92vh] w-full max-w-md flex-col overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-slate-100 shadow-2xl sm:p-5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <UserCheck className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-extrabold uppercase tracking-wider">Free Player Sign-In</h2>
+            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
+              Player Account & Registration
+            </h2>
           </div>
           <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
 
+        {promptReason && (
+          <div className="mt-3 rounded-lg border border-amber-400/50 bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-200">
+            {promptReason}
+          </div>
+        )}
+
+        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg bg-slate-950 p-1">
+          <button
+            type="button"
+            onClick={() => setAuthTab('register')}
+            className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
+              authTab === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Register
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthTab('login')}
+            className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
+              authTab === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => setAuthTab('quick')}
+            className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
+              authTab === 'quick' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Guest / Social
+          </button>
+        </div>
+
         <div className="mt-4 space-y-3">
-          <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Home Himachal District (Leaderboard Region)
-            </label>
-            <select
-              value={district}
-              onChange={(e) => setDistrict(e.target.value as HimachalDistrict)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-            >
-              {HIMACHAL_DROP_ZONES.map((dz) => (
-                <option key={dz.id} value={dz.id}>
-                  {dz.id} — {dz.subtitle}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => onOAuthLogin('google', district)}
-              className="flex items-center justify-center gap-2 rounded-lg border border-slate-600 bg-white px-3 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-200"
-            >
-              <Globe className="h-4 w-4 text-blue-600" />
-              Google Login
-            </button>
-            <button
-              type="button"
-              onClick={() => onOAuthLogin('facebook', district)}
-              className="flex items-center justify-center gap-2 rounded-lg border border-blue-500 bg-[#1877F2] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-blue-600"
-            >
-              <Users className="h-4 w-4" />
-              Facebook Login
-            </button>
-          </div>
-
           {authError && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/50 p-2.5 text-xs text-amber-200">
+            <div className="rounded-lg border border-rose-500/50 bg-rose-950/50 p-2.5 text-xs text-rose-200">
               {authError}
-              {providers && (
+              {providers && authTab === 'quick' && (
                 <div className="mt-1.5 space-y-0.5 font-mono text-[10px] text-slate-300">
                   <div>Google Callback: {providers.googleCallbackUrl}</div>
                   <div>Facebook Callback: {providers.facebookCallbackUrl}</div>
@@ -136,37 +183,180 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          <div className="relative py-2">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-800" />
-            </div>
-            <div className="relative flex justify-center text-[10px] font-bold uppercase tracking-widest">
-              <span className="bg-slate-900 px-2 text-slate-400">Instant Free Guest Access</span>
-            </div>
-          </div>
+          {authTab === 'register' && (
+            <form onSubmit={submitRegister} className="space-y-3">
+              <p className="text-[11px] text-slate-300">
+                Create your permanent Himachal warrior ID. Your Level (1–100), Coins, Royal Pass &amp; skins stay saved across matches!
+              </p>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Custom Warrior Name (Unique)
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={18}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your warrior name"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Password (min 4 characters)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={4}
+                  maxLength={40}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Protect your Level 1-100 progress"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Home Himachal District
+                </label>
+                <select
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value as HimachalDistrict)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                >
+                  {HIMACHAL_DROP_ZONES.map((dz) => (
+                    <option key={dz.id} value={dz.id}>
+                      {dz.id} — {dz.subtitle}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-amber-500 py-2.5 text-xs font-black uppercase tracking-wider text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
+              >
+                {busy ? 'Creating Warrior Account...' : 'Register & Keep Level 1-100 (+500 Coins)'}
+              </button>
+            </form>
+          )}
 
-          <form onSubmit={submitGuest} className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Callsign
-              </label>
-              <input
-                type="text"
-                maxLength={18}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Enter warrior name"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full rounded-lg bg-amber-500 py-2.5 text-xs font-extrabold uppercase tracking-wider text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
-            >
-              {busy ? 'Entering Lobby...' : 'Play Free as Guest'}
-            </button>
-          </form>
+          {authTab === 'login' && (
+            <form onSubmit={submitLogin} className="space-y-3">
+              <p className="text-[11px] text-slate-300">
+                Sign in with your registered warrior name &amp; password to restore your saved Level, Coins &amp; skins.
+              </p>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Warrior Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={18}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Registered name"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Your password"
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full rounded-lg bg-emerald-500 py-2.5 text-xs font-black uppercase tracking-wider text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+              >
+                {busy ? 'Signing In...' : 'Sign In & Load Progress'}
+              </button>
+            </form>
+          )}
+
+          {authTab === 'quick' && (
+            <>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Home Himachal District (Leaderboard Region)
+                </label>
+                <select
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value as HimachalDistrict)}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                >
+                  {HIMACHAL_DROP_ZONES.map((dz) => (
+                    <option key={dz.id} value={dz.id}>
+                      {dz.id} — {dz.subtitle}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onOAuthLogin('google', district)}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-slate-600 bg-white px-3 py-2.5 text-xs font-bold text-slate-900 transition hover:bg-slate-200"
+                >
+                  <Globe className="h-4 w-4 text-blue-600" />
+                  Google Login
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOAuthLogin('facebook', district)}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-blue-500 bg-[#1877F2] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-blue-600"
+                >
+                  <Users className="h-4 w-4" />
+                  Facebook Login
+                </button>
+              </div>
+
+              <div className="relative py-1">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-800" />
+                </div>
+                <div className="relative flex justify-center text-[10px] font-bold uppercase tracking-widest">
+                  <span className="bg-slate-900 px-2 text-slate-400">Instant Free Guest Access</span>
+                </div>
+              </div>
+
+              <form onSubmit={submitGuest} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Guest Callsign
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={18}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Enter warrior name"
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full rounded-lg bg-slate-800 py-2.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 transition hover:bg-slate-700 disabled:opacity-60"
+                >
+                  {busy ? 'Entering Lobby...' : 'Play Free as Guest'}
+                </button>
+              </form>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -193,12 +383,12 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const filters = ['All', ...HIMACHAL_DROP_ZONES.map((d) => d.id)];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="flex max-h-[84vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[86vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2">
             <Trophy className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-extrabold uppercase tracking-wider">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
               Himachal Regional Leaderboard
             </h2>
           </div>
@@ -207,7 +397,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 border-b border-slate-800 px-5 py-2.5">
+        <div className="hr-scroll-thin flex flex-wrap gap-1.5 border-b border-slate-800 px-4 py-2.5 sm:px-5">
           {filters.map((f) => (
             <button
               key={f}
@@ -224,7 +414,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="hr-scroll-thin flex-1 overflow-y-auto p-3 sm:p-4">
           {entries.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-400">
               No matches recorded for this region yet. Drop into Himachal to claim Rank #1!
@@ -245,7 +435,12 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 {entries.map((e, idx) => (
                   <tr key={e.id} className="border-b border-slate-800/60 hover:bg-slate-800/40">
                     <td className="py-2.5 pr-2 font-mono font-bold text-amber-400">#{idx + 1}</td>
-                    <td className="py-2.5 font-semibold text-white">{e.name}</td>
+                    <td className="py-2.5 font-semibold text-white">
+                      <span>{e.name}</span>
+                      <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                        Lv.{e.level ?? 1}
+                      </span>
+                    </td>
                     <td className="py-2.5 text-sky-300">{e.district}</td>
                     <td className="py-2.5 text-right font-mono tabular-nums text-emerald-400">{e.wins}</td>
                     <td className="py-2.5 text-right font-mono tabular-nums">{e.kills}</td>
@@ -268,34 +463,52 @@ interface ArmoryModalProps {
   user: PlayerProfile | null;
   selectedCreature: CreatureId;
   selectedSkin: string;
+  equippedSkins: EquippedSkins;
   selectedWeapon: WeaponId;
   faceDataUrl?: string;
   onClose: () => void;
   onSelectCreature: (c: CreatureId) => void;
   onSelectSkin: (s: string) => void;
+  onEquipSlotSkin: (category: SkinCategory, skinId: string) => void;
   onSelectWeapon: (w: WeaponId) => void;
   onUpdateFace: (dataUrl?: string) => void;
+  onRenamePlayer?: (newName: string) => Promise<void>;
 }
 
 export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   open,
+  user,
   selectedCreature,
   selectedSkin,
+  equippedSkins,
   selectedWeapon,
   faceDataUrl,
   onClose,
   onSelectCreature,
   onSelectSkin,
+  onEquipSlotSkin,
   onSelectWeapon,
   onUpdateFace,
+  onRenamePlayer,
 }) => {
-  const [tab, setTab] = useState<'creature' | 'guns' | 'face'>('creature');
+  const [tab, setTab] = useState<'creature' | 'skins' | 'guns' | 'face'>('creature');
+  const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
+  const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
+  const [renameBusy, setRenameBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [camError, setCamError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
+  useEffect(() => {
+    if (user?.name) setRenameDraft(user.name);
+  }, [user?.name]);
+
   if (!open) return null;
+
+  const unlockedSet = new Set(
+    user?.unlockedSkins ?? ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id)
+  );
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -373,13 +586,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-extrabold uppercase tracking-wider">
-              Free Armory: Creature, All Guns & Real Face
+            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
+              Armory: Character, 7-Slot Skins, Guns &amp; Real Face
             </h2>
           </div>
           <button type="button" onClick={handleClose} className="rounded p-1 text-slate-400 hover:text-white">
@@ -388,37 +601,46 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="flex gap-2 border-b border-slate-800 px-5 py-2.5">
+        <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto border-b border-slate-800 px-4 py-2 sm:px-5 sm:py-2.5">
           <button
             type="button"
             onClick={() => setTab('creature')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold uppercase ${
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
               tab === 'creature' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
             }`}
           >
-            1. Creature & Outfit (Free)
+            1. Body &amp; Kit
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('skins')}
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
+              tab === 'skins' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            2. 7-Slot Skins (Lv.{user?.level ?? 1})
           </button>
           <button
             type="button"
             onClick={() => setTab('guns')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold uppercase ${
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
               tab === 'guns' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
             }`}
           >
-            2. All 8 Mobile Guns (Free)
+            3. All 8 Guns
           </button>
           <button
             type="button"
             onClick={() => setTab('face')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold uppercase ${
+            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
               tab === 'face' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
             }`}
           >
-            3. Add Your Real Face
+            4. Real Face
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="hr-scroll-thin flex-1 overflow-y-auto p-4 sm:p-5">
           {tab === 'creature' && (
             <div className="space-y-5">
               <div>
@@ -483,6 +705,112 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   })}
                 </div>
               </div>
+
+              {onRenamePlayer && user && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5">
+                  <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Custom Warrior Name
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={18}
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white focus:border-amber-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={renameBusy || renameDraft.trim().length < 2}
+                      onClick={async () => {
+                        setRenameBusy(true);
+                        try {
+                          await onRenamePlayer(renameDraft.trim());
+                        } finally {
+                          setRenameBusy(false);
+                        }
+                      }}
+                      className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      {renameBusy ? 'Saving...' : 'Save Name'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'skins' && (
+            <div className="space-y-4">
+              <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto pb-1">
+                {(Object.keys(SKIN_CATEGORY_LABELS) as SkinCategory[]).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSkinCategory(cat)}
+                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-[11px] font-extrabold uppercase ${
+                      skinCategory === cat
+                        ? 'border-amber-400 bg-amber-500 text-slate-950'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {SKIN_CATEGORY_LABELS[cat]}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                {ALL_SKIN_CATALOG.filter((s) => s.category === skinCategory).map((skin) => {
+                  const unlocked = unlockedSet.has(skin.id);
+                  const equipped = equippedSkins[skin.category] === skin.id;
+                  return (
+                    <button
+                      key={skin.id}
+                      type="button"
+                      disabled={!unlocked}
+                      onClick={() => onEquipSlotSkin(skin.category, skin.id)}
+                      className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
+                        equipped
+                          ? 'border-emerald-400 bg-emerald-500/15'
+                          : unlocked
+                          ? 'border-slate-700 bg-slate-950/90 hover:border-amber-400'
+                          : 'cursor-not-allowed border-slate-800 bg-slate-950/50 opacity-65'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="h-3 w-7 rounded-sm border border-white/20"
+                          style={{ backgroundColor: skin.cssColor }}
+                        />
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
+                          {skin.rarity}
+                        </span>
+                      </div>
+                      <div className="mt-2 text-xs font-extrabold text-white">{skin.name}</div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] font-bold uppercase">
+                        {equipped ? (
+                          <span className="flex items-center gap-1 text-emerald-400">
+                            <Check className="h-3 w-3" /> Equipped
+                          </span>
+                        ) : unlocked ? (
+                          <span className="text-sky-300">Tap to Equip</span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-slate-400">
+                            <Lock className="h-3 w-3" />
+                            {skin.unlockSource === 'level'
+                              ? `Level ${skin.unlockLevel}`
+                              : skin.unlockSource === 'pass'
+                              ? `Royal Pass Lv.${skin.unlockLevel}`
+                              : skin.unlockSource === 'crate'
+                              ? 'Classic/Premium Crate'
+                              : 'Lucky Spin'}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -502,16 +830,24 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         : 'border-slate-700 bg-slate-950/80 hover:border-slate-500'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="flex items-center gap-1.5 text-sm font-extrabold text-white">
                         <Crosshair className="h-4 w-4 text-amber-400" />
                         {spec.slot}. {spec.name}
                       </span>
-                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
-                        {spec.category}
-                      </span>
+                      <div className="flex items-center gap-1">
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                          {spec.caliber}
+                        </span>
+                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                          {spec.category}
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-2.5 flex items-center gap-4 font-mono text-[11px] text-slate-300">
+                    <div className="my-2 flex items-center justify-center rounded-lg bg-slate-900/90 py-1.5">
+                      <WeaponSilhouette weaponId={wId} className="h-9 w-28" />
+                    </div>
+                    <div className="flex items-center gap-4 font-mono text-[11px] text-slate-300">
                       <span>DMG: {spec.damage}{spec.pellets ? `x${spec.pellets}` : ''}</span>
                       <span>MAG: {spec.magSize}</span>
                       <span>RNG: {spec.range}m</span>
@@ -633,13 +969,13 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
   const activeModeSpec = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <MapPin className="h-5 w-5 text-amber-400" />
             <h2 className="text-base font-extrabold uppercase tracking-wider">
-              Himachal 10-Min 4-Zone Match & Squad Mode
+              Himachal Pradesh Map (13 Districts) · 45s Warmup + 1,400m C-130 Drop
             </h2>
           </div>
           <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
@@ -648,33 +984,72 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
         </div>
 
         <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-700 bg-[#14221e] p-3">
+          <div className="rounded-xl border border-slate-700 bg-[#121c18] p-3">
             <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-300">
-              <span>Select Parachute Drop Zone</span>
+              <span>Map: Himachal Pradesh · Tap District Marker</span>
               <span className="text-amber-400">{selectedZone}</span>
             </div>
-            <svg viewBox="0 0 280 280" className="w-full rounded-lg border border-slate-700/80 bg-[#1a2e26]">
+            <svg viewBox="0 0 300 300" className="w-full rounded-lg border border-slate-700/80 bg-[#131d19]">
+              <defs>
+                <linearGradient id="hpReliefGrad" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#1f5c2e" />
+                  <stop offset="42%" stopColor="#456e35" />
+                  <stop offset="68%" stopColor="#7a5e3b" />
+                  <stop offset="86%" stopColor="#cbd5e1" />
+                  <stop offset="100%" stopColor="#f8fafc" />
+                </linearGradient>
+                <filter id="hpReliefShadow" x="-10%" y="-10%" width="120%" height="120%">
+                  <feDropShadow dx="3" dy="4" stdDeviation="3" floodColor="#020617" floodOpacity="0.65" />
+                </filter>
+              </defs>
+              {/* Shaded Topographic Silhouette of Himachal Pradesh */}
               <path
-                d="M 85 10 Q 95 110 85 160 T 145 250 L 210 275"
+                d="M 48 64 L 94 34 L 154 24 L 222 46 L 266 96 L 284 166 L 242 204 L 228 262 L 166 278 L 116 244 L 68 230 L 32 162 L 24 102 Z"
+                fill="url(#hpReliefGrad)"
+                stroke="#94a3b8"
+                strokeOpacity="0.45"
+                strokeWidth="1.5"
+                filter="url(#hpReliefShadow)"
+              />
+              {/* Himalayan Ridge Contour Lines */}
+              <path
+                d="M 76 74 Q 140 55 215 92 M 64 128 Q 148 112 246 146 M 88 188 Q 160 176 225 224"
+                fill="none"
+                stroke="#0f172a"
+                strokeOpacity="0.28"
+                strokeWidth="1.3"
+              />
+              {/* Beas & Satluj Rivers */}
+              <path
+                d="M 86 24 Q 96 118 88 168 T 152 256 L 216 282"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="4.2"
+                strokeOpacity="0.62"
+              />
+              <path
+                d="M 278 134 Q 204 168 120 206 T 42 216"
                 fill="none"
                 stroke="#0ea5e9"
-                strokeWidth="5"
-                strokeOpacity="0.45"
+                strokeWidth="2.8"
+                strokeOpacity="0.52"
               />
+              {/* C-130 Cargo Plane 1400m Flight Path */}
               <line
-                x1="20"
-                y1="240"
-                x2="260"
-                y2="35"
+                x1="28"
+                y1="258"
+                x2="272"
+                y2="42"
                 stroke="#f59e0b"
-                strokeWidth="1.5"
+                strokeWidth="1.8"
                 strokeDasharray="5 4"
-                strokeOpacity="0.6"
+                strokeOpacity="0.82"
               />
               {HIMACHAL_DROP_ZONES.map((dz) => {
-                const cx = ((dz.x + 250) / 500) * 280;
-                const cy = ((dz.z + 250) / 500) * 280;
+                const cx = 14 + ((dz.x + 250) / 500) * 272;
+                const cy = 14 + ((dz.z + 250) / 500) * 272;
                 const active = selectedZone === dz.id;
+                const label = dz.id === 'LahaulSpiti' ? 'Lahaul-Spiti' : dz.id;
                 return (
                   <g
                     key={dz.id}
@@ -684,27 +1059,34 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
                     <circle
                       cx={cx}
                       cy={cy}
-                      r={active ? 16 : 11}
-                      fill={active ? '#f59e0b' : '#1e293b'}
-                      fillOpacity={active ? 0.32 : 0.75}
-                      stroke={active ? '#fbbf24' : '#94a3b8'}
-                      strokeWidth={active ? 2 : 1.2}
+                      r={active ? 13 : 8.5}
+                      fill={active ? '#f59e0b' : '#0f172a'}
+                      fillOpacity={active ? 0.35 : 0.72}
+                      stroke={active ? '#fbbf24' : '#cbd5e1'}
+                      strokeWidth={active ? 2 : 1}
                     />
-                    <circle cx={cx} cy={cy} r="3.5" fill={active ? '#fbbf24' : '#e2e8f0'} />
+                    <circle cx={cx} cy={cy} r="3" fill={active ? '#fbbf24' : '#ffffff'} />
                     <text
                       x={cx}
-                      y={cy - 14}
+                      y={cy - 10}
                       textAnchor="middle"
-                      fontSize="9"
-                      fontWeight="700"
-                      fill={active ? '#fde68a' : '#e2e8f0'}
+                      fontSize="7.6"
+                      fontWeight="800"
+                      fill={active ? '#fde68a' : '#f8fafc'}
+                      stroke="#020617"
+                      strokeWidth="0.45"
+                      paintOrder="stroke"
                     >
-                      {dz.id}
+                      {label}
                     </text>
                   </g>
                 );
               })}
             </svg>
+            <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
+              <span>West Green Valleys · East Snow Himalayas</span>
+              <span className="font-semibold text-amber-300">Plane Route: 1,400m</span>
+            </div>
           </div>
 
           <div className="flex flex-col justify-between space-y-4">
@@ -824,6 +1206,7 @@ interface SettingsModalProps {
   user: PlayerProfile | null;
   onUpdateSettings: (next: GameSettings) => void;
   onOpenAuth: () => void;
+  onOpenCustomizeHud: () => void;
   onLogout: () => void;
   onClose: () => void;
 }
@@ -834,6 +1217,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   user,
   onUpdateSettings,
   onOpenAuth,
+  onOpenCustomizeHud,
   onLogout,
   onClose,
 }) => {
@@ -962,10 +1346,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'controls' && (
             <div className="space-y-3">
+              {/* Separate Mobile vs Desktop Control Scheme */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="mb-2 font-bold uppercase text-amber-300">
+                  Control Mode (Desktop vs Mobile Separate)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto Detect', Icon: Gamepad2 },
+                      { id: 'mobile', label: 'Mobile Touch', Icon: Smartphone },
+                      { id: 'desktop', label: 'Desktop KB+M', Icon: Monitor },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => patch({ controlMode: id })}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 font-bold ${
+                        settings.controlMode === id
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1.5 text-[11px] text-slate-400">
+                  Mobile Touch gives full-screen 360° touch look, custom finger buttons & crouch/prone. Desktop uses WASD + C (Crouch) + Z (Prone) + Q/E Peek + Mouse 360°.
+                </div>
+              </div>
+
+              {/* BGMI 3-Finger / 4-Finger / 5-Finger Preset & Drag-Drop HUD Editor */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-bold uppercase text-sky-300">Mobile Finger Control Preset</span>
+                  <span className="text-[10px] font-semibold uppercase text-slate-400">
+                    Active: {settings.fingerPreset.replace('finger', ' Finger')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['3finger', '4finger', '5finger'] as FingerPreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() =>
+                        patch({
+                          fingerPreset: preset,
+                          mobileLayout: { ...MOBILE_PRESET_LAYOUTS[preset] },
+                        })
+                      }
+                      className={`rounded-lg border py-2 font-extrabold uppercase ${
+                        settings.fingerPreset === preset
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                          : 'border-slate-700 bg-slate-900 text-slate-300'
+                      }`}
+                    >
+                      {preset === '3finger' ? '3 Finger' : preset === '4finger' ? '4 Finger' : '5 Finger'}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCustomizeHud();
+                  }}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 py-2.5 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
+                >
+                  <Move className="h-4 w-4" />
+                  Customize Mobile Controls (Drag &amp; Drop Layout)
+                </button>
+              </div>
+
               <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 p-3">
                 <div>
-                  <div className="font-bold text-white">Peek & Lean Angle (Q / E)</div>
-                  <div className="text-[11px] text-slate-400">Lean left/right around house doors, trees & boulders</div>
+                  <div className="font-bold text-white">Peek &amp; Lean Angle (Q / E)</div>
+                  <div className="text-[11px] text-slate-400">Lean left/right around house doors, trees &amp; boulders</div>
                 </div>
                 <button
                   type="button"
@@ -1016,8 +1476,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 p-3">
                 <div>
-                  <div className="font-bold text-white">Auto-Loot Backpacks, Bags, Medkits & Scopes</div>
-                  <div className="text-[11px] text-slate-400">Pick up gear upgrades, grenades & ammo automatically</div>
+                  <div className="font-bold text-white">Auto-Loot Backpacks, Bags, Medkits &amp; Scopes</div>
+                  <div className="text-[11px] text-slate-400">Pick up gear upgrades, grenades &amp; ammo automatically</div>
                 </div>
                 <button
                   type="button"
@@ -1203,3 +1663,546 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     </div>
   );
 };
+
+interface CustomizeControlsModalProps {
+  open: boolean;
+  fingerPreset: FingerPreset;
+  layout: Record<MobileControlId, ControlLayoutItem>;
+  onSave: (preset: FingerPreset, layout: Record<MobileControlId, ControlLayoutItem>) => void;
+  onClose: () => void;
+}
+
+export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
+  open,
+  fingerPreset,
+  layout,
+  onSave,
+  onClose,
+}) => {
+  const [preset, setPreset] = useState<FingerPreset>(fingerPreset);
+  const [draft, setDraft] = useState<Record<MobileControlId, ControlLayoutItem>>(() => ({ ...layout }));
+  const [selectedId, setSelectedId] = useState<MobileControlId>('fire_left');
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const dragIdRef = useRef<MobileControlId | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setPreset(fingerPreset);
+      setDraft({ ...layout });
+    }
+  }, [open, fingerPreset, layout]);
+
+  if (!open) return null;
+
+  const ringClass =
+    preset === '3finger'
+      ? 'border-emerald-400 text-emerald-200 bg-emerald-950/65'
+      : preset === '4finger'
+      ? 'border-cyan-400 text-cyan-100 bg-cyan-950/65'
+      : 'border-amber-400 text-amber-100 bg-amber-950/65';
+
+  const applyPreset = (p: FingerPreset) => {
+    setPreset(p);
+    setDraft({ ...MOBILE_PRESET_LAYOUTS[p] });
+  };
+
+  const resetCurrentPreset = () => {
+    setDraft({ ...MOBILE_PRESET_LAYOUTS[preset] });
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const id = dragIdRef.current;
+    const area = canvasRef.current;
+    if (!id || !area) return;
+    const rect = area.getBoundingClientRect();
+    const xPct = Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(8, Math.min(92, ((e.clientY - rect.top) / rect.height) * 100));
+    setDraft((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], xPct: Math.round(xPct * 10) / 10, yPct: Math.round(yPct * 10) / 10 },
+    }));
+  };
+
+  const selectedItem = draft[selectedId];
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#0b1318] text-slate-100 select-none">
+      {/* Top BGMI Customize Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-950 px-3 py-2">
+        <div className="flex items-center gap-1.5">
+          {(['3finger', '4finger', '5finger'] as FingerPreset[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => applyPreset(p)}
+              className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
+                preset === p
+                  ? p === '3finger'
+                    ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                    : p === '4finger'
+                    ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                    : 'border-amber-400 bg-amber-400 text-slate-950'
+                  : 'border-slate-700 bg-slate-900 text-slate-300'
+              }`}
+            >
+              {p === '3finger' ? '3 Finger' : p === '4finger' ? '4 Finger' : '5 Finger'}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          <span className="font-bold text-slate-300">
+            {selectedItem.label} Size:
+          </span>
+          <input
+            type="range"
+            min={0.7}
+            max={1.45}
+            step={0.05}
+            value={selectedItem.scale}
+            onChange={(e) =>
+              setDraft((prev) => ({
+                ...prev,
+                [selectedId]: { ...prev[selectedId], scale: Number(e.target.value) },
+              }))
+            }
+            className="w-24 accent-amber-400"
+          />
+          <span className="w-9 font-mono text-[11px] text-amber-300">
+            {Math.round(selectedItem.scale * 100)}%
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={resetCurrentPreset}
+            className="flex items-center gap-1 rounded bg-sky-500 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-950 hover:bg-sky-400"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onSave(preset, draft);
+              onClose();
+            }}
+            className="flex items-center gap-1 rounded bg-amber-400 px-3.5 py-1.5 text-xs font-black uppercase text-slate-950 hover:bg-amber-300"
+          >
+            <Save className="h-3.5 w-3.5" />
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+            aria-label="Close Layout Editor"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Drag-and-Drop Mobile Battlefield Canvas */}
+      <div
+        ref={canvasRef}
+        onPointerMove={handlePointerMove}
+        onPointerUp={() => {
+          dragIdRef.current = null;
+        }}
+        onPointerCancel={() => {
+          dragIdRef.current = null;
+        }}
+        className="relative flex-1 touch-none overflow-hidden bg-gradient-to-b from-[#1a2c38] via-[#21362a] to-[#131d21]"
+      >
+        {/* Subtle Reference Grid & Minimap/Squad Mock Regions */}
+        <div className="pointer-events-none absolute inset-0 opacity-20">
+          <div className="h-full w-full bg-[radial-gradient(#94a3b8_1px,transparent_1px)] [background-size:28px_28px]" />
+        </div>
+        <div className="pointer-events-none absolute right-3 top-3 h-20 w-20 rounded border border-slate-500/40 bg-slate-950/60 p-1 text-[8px] font-bold uppercase text-slate-400">
+          Minimap Area
+        </div>
+        <div className="pointer-events-none absolute left-3 top-3 h-14 w-32 rounded border border-slate-500/40 bg-slate-950/60 p-1.5 text-[8px] font-bold uppercase text-slate-400">
+          Squad Status
+        </div>
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded border border-slate-600/50 bg-slate-950/75 px-3 py-1 text-[10px] font-semibold text-slate-300">
+          Drag any circle button to reposition · Select to adjust button scale · Press Save
+        </div>
+
+        {(Object.values(draft) as ControlLayoutItem[]).map((item) => {
+          const isJoystick = item.id === 'joystick';
+          const isSelected = selectedId === item.id;
+          const basePx = isJoystick ? 82 : item.id === 'fire_left' || item.id === 'fire_right' || item.id === 'scope' ? 54 : 44;
+          const sizePx = Math.round(basePx * item.scale);
+          return (
+            <div
+              key={item.id}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragIdRef.current = item.id;
+                setSelectedId(item.id);
+              }}
+              style={{
+                left: `${item.xPct}%`,
+                top: `${item.yPct}%`,
+                width: `${sizePx}px`,
+                height: `${sizePx}px`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className={`absolute flex cursor-grab touch-none items-center justify-center rounded-full border-2 text-center font-extrabold uppercase tracking-tight shadow-lg active:cursor-grabbing ${ringClass} ${
+                isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-950' : ''
+              }`}
+            >
+              <span className="px-1 text-[9px] leading-tight">{item.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+interface InGame3DMapModalProps {
+  open: boolean;
+  hud: HudSnapshot;
+  onClose: () => void;
+}
+
+export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
+  open,
+  hud,
+  onClose,
+}) => {
+  const [tiltDeg, setTiltDeg] = useState(34);
+  const [yawDeg, setYawDeg] = useState(-10);
+
+  if (!open) return null;
+
+  const toMap = (wx: number, wz: number) => ({
+    x: ((wx + 280) / 560) * 300,
+    y: ((wz + 280) / 560) * 300,
+  });
+
+  const playerP = toMap(hud.inPlane ? hud.planeX : hud.playerX, hud.inPlane ? hud.planeZ : hud.playerZ);
+  const blueP = toMap(hud.zoneX, hud.zoneZ);
+  const blueR = (hud.zoneRadius / 560) * 300;
+  const whiteP = toMap(hud.nextZoneX, hud.nextZoneZ);
+  const whiteR = (hud.nextZoneRadius / 560) * 300;
+  const redP = toMap(hud.redZone.x, hud.redZone.z);
+  const redR = (hud.redZone.radius / 560) * 300;
+  const planeStart = toMap(hud.planeStartX, hud.planeStartZ);
+  const planeEnd = toMap(hud.planeEndX, hud.planeEndZ);
+  const planeNow = toMap(hud.planeX, hud.planeZ);
+
+  return (
+    <div
+      onPointerDown={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-5"
+    >
+      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <MapPin className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="text-sm font-black uppercase tracking-wider sm:text-base">
+                Himachal Pradesh · 3D Tactical Relief Map
+              </h2>
+              <div className="text-[10px] font-bold uppercase text-slate-400">
+                Zone {hud.zoneStage}/4 · Alive {hud.aliveCount}/{hud.totalCount} · Sector: {hud.district}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-200 hover:border-amber-400 hover:text-white"
+          >
+            Close
+          </button>
+        </div>
+
+        {/* Interactive 3D Map Viewport */}
+        <div className="flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0c1418] p-4">
+          <div
+            className="w-full max-w-[390px] transition-transform duration-150"
+            style={{
+              transform: `perspective(850px) rotateX(${tiltDeg}deg) rotateZ(${yawDeg}deg)`,
+              transformStyle: 'preserve-3d',
+            }}
+          >
+            <svg
+              viewBox="0 0 300 300"
+              className="w-full rounded-xl border-2 border-slate-600/80 bg-[#121d19] shadow-[0_28px_48px_rgba(0,0,0,0.8)]"
+            >
+              <defs>
+                <linearGradient id="hp3dMapGrad" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#1f6632" />
+                  <stop offset="44%" stopColor="#4c7a38" />
+                  <stop offset="70%" stopColor="#7f613c" />
+                  <stop offset="88%" stopColor="#cbd5e1" />
+                  <stop offset="100%" stopColor="#f8fafc" />
+                </linearGradient>
+              </defs>
+              {/* Relief Terrain Silhouette */}
+              <path
+                d="M 48 64 L 94 34 L 154 24 L 222 46 L 266 96 L 284 166 L 242 204 L 228 262 L 166 278 L 116 244 L 68 230 L 32 162 L 24 102 Z"
+                fill="url(#hp3dMapGrad)"
+                stroke="#94a3b8"
+                strokeOpacity="0.6"
+                strokeWidth="1.4"
+              />
+              {/* Himalayan Ridge Lines */}
+              <path
+                d="M 76 74 Q 140 55 215 92 M 64 128 Q 148 112 246 146 M 88 188 Q 160 176 225 224"
+                fill="none"
+                stroke="#0f172a"
+                strokeOpacity="0.3"
+                strokeWidth="1.2"
+              />
+              {/* Beas & Satluj Rivers */}
+              <path
+                d="M 86 24 Q 96 118 88 168 T 152 256 L 216 282"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="4"
+                strokeOpacity="0.65"
+              />
+              <path
+                d="M 278 134 Q 204 168 120 206 T 42 216"
+                fill="none"
+                stroke="#0ea5e9"
+                strokeWidth="2.8"
+                strokeOpacity="0.55"
+              />
+
+              {/* Red Bombing Zone Circle */}
+              {hud.redZone.active && (
+                <g>
+                  <circle
+                    cx={redP.x}
+                    cy={redP.y}
+                    r={Math.max(8, redR)}
+                    fill="rgba(239, 68, 68, 0.34)"
+                    stroke="#ef4444"
+                    strokeWidth="2.2"
+                  />
+                  <text
+                    x={redP.x}
+                    y={redP.y + 2}
+                    textAnchor="middle"
+                    fontSize="7"
+                    fontWeight="900"
+                    fill="#fecaca"
+                    stroke="#020617"
+                    strokeWidth="0.6"
+                    paintOrder="stroke"
+                  >
+                    RED ZONE
+                  </text>
+                </g>
+              )}
+
+              {/* Blue Electric Zone Circle */}
+              <circle
+                cx={blueP.x}
+                cy={blueP.y}
+                r={Math.max(5, blueR)}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="2.2"
+                strokeDasharray="6 4"
+              />
+
+              {/* Next White Safe Zone Circle */}
+              <circle
+                cx={whiteP.x}
+                cy={whiteP.y}
+                r={Math.max(4, whiteR)}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="2"
+              />
+
+              {/* C-130 Cargo Plane Route */}
+              {(hud.matchPhase === 'boarding' || (hud.matchPhase === 'plane' && hud.planeProgress < 1)) && (
+                <>
+                  <line
+                    x1={planeStart.x}
+                    y1={planeStart.y}
+                    x2={planeEnd.x}
+                    y2={planeEnd.y}
+                    stroke="#f59e0b"
+                    strokeWidth="2"
+                    strokeDasharray="5 4"
+                  />
+                  <circle cx={planeNow.x} cy={planeNow.y} r="5.5" fill="#f59e0b" stroke="#0f172a" strokeWidth="1.2" />
+                </>
+              )}
+
+              {/* 13 Himachal Districts */}
+              {HIMACHAL_DROP_ZONES.map((dz) => {
+                const p = toMap(dz.x, dz.z);
+                return (
+                  <g key={dz.id}>
+                    <circle cx={p.x} cy={p.y} r="2.8" fill="#fde68a" stroke="#020617" strokeWidth="0.8" />
+                    <text
+                      x={p.x}
+                      y={p.y - 5}
+                      textAnchor="middle"
+                      fontSize="7"
+                      fontWeight="800"
+                      fill="#f8fafc"
+                      stroke="#020617"
+                      strokeWidth="0.55"
+                      paintOrder="stroke"
+                    >
+                      {dz.id === 'LahaulSpiti' ? 'Lahaul-Spiti' : dz.id}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Air Drop Crates */}
+              {hud.airdrops
+                .filter((d) => !d.looted)
+                .map((d) => {
+                  const dp = toMap(d.x, d.z);
+                  return (
+                    <g key={d.id}>
+                      <rect
+                        x={dp.x - 4.5}
+                        y={dp.y - 4.5}
+                        width="9"
+                        height="9"
+                        rx="1.2"
+                        fill="#ef4444"
+                        stroke="#38bdf8"
+                        strokeWidth="1.4"
+                      />
+                      <text
+                        x={dp.x}
+                        y={dp.y + 11}
+                        textAnchor="middle"
+                        fontSize="6"
+                        fontWeight="900"
+                        fill="#fde047"
+                        stroke="#020617"
+                        strokeWidth="0.5"
+                        paintOrder="stroke"
+                      >
+                        DROP
+                      </text>
+                    </g>
+                  );
+                })}
+
+              {/* Nearby Footprints */}
+              {hud.nearbyFootprints.map((fp, idx) => {
+                const fpp = toMap(fp.x, fp.z);
+                return (
+                  <circle
+                    key={`m_fp_${idx}`}
+                    cx={fpp.x}
+                    cy={fpp.y}
+                    r="4.2"
+                    fill="#f97316"
+                    fillOpacity="0.85"
+                    stroke="#fed7aa"
+                    strokeWidth="0.9"
+                  />
+                );
+              })}
+
+              {/* Squadmates */}
+              {hud.actorsForMinimap
+                .filter((a) => a.alive && a.isTeammate)
+                .map((a, idx) => {
+                  const p = toMap(a.x, a.z);
+                  return (
+                    <circle
+                      key={`mate_${idx}`}
+                      cx={p.x}
+                      cy={p.y}
+                      r="4.2"
+                      fill={a.knocked ? '#f43f5e' : '#38bdf8'}
+                      stroke="#ffffff"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+
+              {/* Local Player Arrow */}
+              <g transform={`translate(${playerP.x}, ${playerP.y}) rotate(${(-hud.playerYaw * 180) / Math.PI})`}>
+                <polygon points="0,-8 6,6 0,3 -6,6" fill="#22c55e" stroke="#ffffff" strokeWidth="1.2" />
+              </g>
+            </svg>
+          </div>
+        </div>
+
+        {/* 3D Tilt / Rotate Controls & Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/90 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 font-bold text-slate-300">
+              <span>3D Tilt:</span>
+              <input
+                type="range"
+                min={0}
+                max={55}
+                value={tiltDeg}
+                onChange={(e) => setTiltDeg(Number(e.target.value))}
+                className="w-24 accent-amber-400"
+              />
+            </label>
+            <label className="flex items-center gap-2 font-bold text-slate-300">
+              <span>Rotate:</span>
+              <input
+                type="range"
+                min={-45}
+                max={45}
+                value={yawDeg}
+                onChange={(e) => setYawDeg(Number(e.target.value))}
+                className="w-24 accent-sky-400"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setTiltDeg(34);
+                setYawDeg(-10);
+              }}
+              className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold uppercase text-amber-300 hover:border-amber-400"
+            >
+              Reset 3D
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase">
+            <span className="flex items-center gap-1 text-sky-300">
+              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-sky-400" />
+              Blue Zone
+            </span>
+            <span className="flex items-center gap-1 text-white">
+              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-white" />
+              Safe White Zone
+            </span>
+            <span className="flex items-center gap-1 text-red-400">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500/70" />
+              Red Zone
+            </span>
+            <span className="flex items-center gap-1 text-amber-300">
+              <span className="inline-block h-2.5 w-2.5 border border-sky-400 bg-red-500" />
+              Air Drop
+            </span>
+            <span className="flex items-center gap-1 text-orange-400">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-500" />
+              Footprints
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+

@@ -26,11 +26,41 @@ export interface InteractiveDoor {
   colliderIndex: number;
 }
 
+export interface WalkableFloorPad {
+  cx: number;
+  cz: number;
+  cos: number;
+  sin: number;
+  halfW: number;
+  halfD: number;
+  floorY: number;
+}
+
 export interface WorldDecorations {
   colliders: ColliderBox[];
   doors: InteractiveDoor[];
+  floorPads: WalkableFloorPad[];
   indoorSpots: Array<{ x: number; y: number; z: number }>;
   dispose: () => void;
+}
+
+export function getFloorPadHeightAt(x: number, z: number, pads: WalkableFloorPad[]): number | null {
+  let maxFloor: number | null = null;
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    const dx = x - p.cx;
+    const dz = z - p.cz;
+    // Quick bounding radius reject
+    if (Math.abs(dx) > p.halfW + p.halfD || Math.abs(dz) > p.halfW + p.halfD) continue;
+    const lx = dx * p.cos - dz * p.sin;
+    const lz = dx * p.sin + dz * p.cos;
+    if (Math.abs(lx) <= p.halfW && Math.abs(lz) <= p.halfD) {
+      if (maxFloor === null || p.floorY > maxFloor) {
+        maxFloor = p.floorY;
+      }
+    }
+  }
+  return maxFloor;
 }
 
 function pushCollider(
@@ -129,6 +159,7 @@ export function buildHimachalLandmarks(
 ): WorldDecorations {
   const colliders: ColliderBox[] = [];
   const doors: InteractiveDoor[] = [];
+  const floorPads: WalkableFloorPad[] = [];
   const indoorSpots: Array<{ x: number; y: number; z: number }> = [];
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
@@ -320,7 +351,18 @@ export function buildHimachalLandmarks(
       colliderIndex: doorGeoInfo.colliderIndex,
     });
 
-    indoorSpots.push({ x: hx, y: hy + 0.4, z: hz });
+    // Register exact oriented walkable floor pad so boots sit cleanly ON TOP of house floor
+    floorPads.push({
+      cx: hx,
+      cz: hz,
+      cos: Math.cos(rotY),
+      sin: Math.sin(rotY),
+      halfW: W / 2 + 0.4,
+      halfD: D / 2 + 0.85,
+      floorY: hy + 0.35,
+    });
+
+    indoorSpots.push({ x: hx, y: hy + 0.36, z: hz });
   };
 
   // =========================================================================
@@ -336,6 +378,15 @@ export function buildHimachalLandmarks(
     const plaza = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(48, 1.2, 38)), stoneMat);
     plaza.position.set(0, 0.3, 0);
     plaza.receiveShadow = true;
+    floorPads.push({
+      cx: sx,
+      cz: sz,
+      cos: 1,
+      sin: 0,
+      halfW: 24,
+      halfD: 19,
+      floorY: sy + 0.91,
+    });
 
     const snowEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(49, 0.45, 39)), snowMat);
     snowEdge.position.set(0, 0.15, 0);
@@ -613,7 +664,12 @@ export function buildHimachalLandmarks(
   // 7. ENTERABLE HIMACHAL PAHADI HOUSES ("GR") WITH INTERACTIVE DOORS
   // =========================================================================
   for (const dz of HIMACHAL_DROP_ZONES) {
-    const snowy = dz.id === 'Shimla' || dz.id === 'Manali';
+    const snowy =
+      dz.id === 'Shimla' ||
+      dz.id === 'Manali' ||
+      dz.id === 'LahaulSpiti' ||
+      dz.id === 'Kinnaur' ||
+      dz.id === 'Chamba';
     const houseSpots = [
       { dx: -25, dz: 17, rot: 0.45 },
       { dx: 25, dz: -19, rot: -0.75 },
@@ -717,38 +773,73 @@ export function buildHimachalLandmarks(
   scene.add(trunkInst, bough1Inst, bough2Inst, bough3Inst, bough4Inst);
 
   // =========================================================================
-  // 9. REAL INSTANCED GRASS TUFTS ACROSS HIMACHAL VALLEYS
+  // 9. LUSH 3D CROSSED-PLANE GRASS TUFTS ACROSS HIMACHAL VALLEYS
   // =========================================================================
-  const grassCount = isLite ? 700 : 1400;
-  const grassGeo = trackGeo(new THREE.PlaneGeometry(1.4, 0.95));
-  grassGeo.translate(0, 0.42, 0);
+  const createCrossedGrassGeometry = (): THREE.BufferGeometry => {
+    const w = 1.55;
+    const h = 1.08;
+    const hw = w / 2;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+    angles.forEach((ang, p) => {
+      const cx = Math.cos(ang) * hw;
+      const cz = Math.sin(ang) * hw;
+      const nx = -Math.sin(ang);
+      const nz = Math.cos(ang);
+      const base = p * 4;
+      positions.push(
+        -cx, 0, -cz,
+        cx, 0, cz,
+        cx, h, cz,
+        -cx, h, -cz
+      );
+      normals.push(nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz);
+      uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const grassCount = isLite ? 1600 : 3400;
+  const grassGeo = trackGeo(createCrossedGrassGeometry());
   const grassMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.grassBlade,
-      alphaTest: 0.35,
+      alphaTest: 0.3,
       side: THREE.DoubleSide,
-      roughness: 0.9,
+      roughness: 0.85,
       metalness: 0,
     })
   );
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
   let placedGrass = 0;
   let gAttempt = 0;
-  while (placedGrass < grassCount && gAttempt < 4600) {
+  while (placedGrass < grassCount && gAttempt < 12000) {
     gAttempt++;
     const a = gAttempt * 2.39996;
-    const r = 8 + ((gAttempt * 13) % 235);
+    const r = 6 + ((gAttempt * 13.37) % 244);
     const gx = Math.cos(a) * r;
     const gz = Math.sin(a) * r;
+    if (Math.abs(gx - riverCenterXAtZ(gz)) < 17) continue;
+    if (getFloorPadHeightAt(gx, gz, floorPads) !== null) continue;
     const gy = groundHeightAt(gx, gz);
-    if (gy < 1.2 || gy > 22) continue;
-    const sc = 0.8 + (gAttempt % 5) * 0.14;
-    dummy.position.set(gx, gy - 0.05, gz);
-    dummy.rotation.set(0, (gAttempt * 0.7) % Math.PI, 0);
-    dummy.scale.set(sc, sc, sc);
+    if (gy < 1.3 || gy > 20 || (gz < -115 && gy > 15)) continue;
+    const sc = 0.82 + (gAttempt % 6) * 0.14;
+    dummy.position.set(gx, gy - 0.04, gz);
+    dummy.rotation.set(0, (gAttempt * 0.73) % (Math.PI * 2), 0);
+    dummy.scale.set(sc, sc * (0.9 + (gAttempt % 3) * 0.12), sc);
     dummy.updateMatrix();
     grassInst.setMatrixAt(placedGrass, dummy.matrix);
-    tint.setHSL(0.25 + (gAttempt % 5) * 0.015, 0.52, 0.42 + (gAttempt % 4) * 0.05);
+    tint.setHSL(0.24 + (gAttempt % 6) * 0.014, 0.64, 0.4 + (gAttempt % 4) * 0.04);
     grassInst.setColorAt(placedGrass, tint);
     placedGrass++;
   }
@@ -810,6 +901,7 @@ export function buildHimachalLandmarks(
   return {
     colliders,
     doors,
+    floorPads,
     indoorSpots,
     dispose: () => {
       disposableGeos.forEach((g) => g.dispose());

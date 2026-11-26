@@ -2,35 +2,49 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
+  ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
+  CLASSIC_CRATE_COST,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
+  DEFAULT_EQUIPPED_SKINS,
+  HIMACHAL_DROP_ZONES,
+  MAX_LEVEL,
+  PREMIUM_CRATE_COST,
+  ROYAL_PASS_COST,
+  SPIN_UNIT_COST,
+  computeLevelProgress,
+  getLevelMilestoneReward,
+  normalizeEquippedSkins,
   type AuthProvider,
   type CreatureId,
+  type EquippedSkins,
   type HimachalDistrict,
   type LeaderboardEntry,
   type PlayerProfile,
+  type SkinCategory,
+  type SkinItem,
   type WeaponId,
 } from '../src/shared/types.ts';
 
-const VALID_DISTRICTS: Set<HimachalDistrict> = new Set([
-  'Shimla',
-  'Manali',
-  'Kangra',
-  'Hamirpur',
-  'Una',
-  'Sujanpur',
-]);
+const VALID_DISTRICTS: Set<HimachalDistrict> = new Set(
+  HIMACHAL_DROP_ZONES.map((d) => d.id)
+);
 
 const VALID_CREATURES: Set<CreatureId> = new Set(CREATURE_CATALOG.map((c) => c.id));
 const VALID_WEAPONS: Set<WeaponId> = new Set(ALL_WEAPON_IDS);
 const ALL_FREE_SKINS = COSMETIC_CATALOG.map((c) => c.id);
+const STARTER_SKIN_IDS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id);
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
+interface StoredUser extends PlayerProfile {
+  passwordHash?: string;
+}
+
 interface StoreData {
-  users: Record<string, PlayerProfile>;
+  users: Record<string, StoredUser>;
   leaderboard: LeaderboardEntry[];
 }
 
@@ -41,6 +55,41 @@ const SESSION_SECRET =
 
 let storeCache: StoreData | null = null;
 
+function toPublicProfile(u: StoredUser): PlayerProfile {
+  const { passwordHash: _ignored, ...rest } = u;
+  const prog = computeLevelProgress(rest.xp ?? 0);
+  return {
+    ...rest,
+    registered: Boolean(rest.registered),
+    level: prog.level,
+    xp: rest.xp ?? 0,
+    xpIntoLevel: prog.xpIntoLevel,
+    xpForNextLevel: prog.xpForNextLevel,
+    coins: Math.max(0, Math.floor(rest.coins ?? 0)),
+    royalPassUnlocked: Boolean(rest.royalPassUnlocked),
+    unlockedSkins: Array.from(new Set([...STARTER_SKIN_IDS, ...(rest.unlockedSkins ?? [])])),
+    equippedSkins: normalizeEquippedSkins(rest.equippedSkins),
+  };
+}
+
+function hydrateStoredUser(raw: StoredUser): StoredUser {
+  const prog = computeLevelProgress(raw.xp ?? 0);
+  raw.registered = Boolean(raw.registered);
+  raw.xp = Math.max(0, Math.floor(raw.xp ?? 0));
+  raw.level = prog.level;
+  raw.xpIntoLevel = prog.xpIntoLevel;
+  raw.xpForNextLevel = prog.xpForNextLevel;
+  raw.coins = Math.max(0, Math.floor(raw.coins ?? 0));
+  raw.royalPassUnlocked = Boolean(raw.royalPassUnlocked);
+  raw.unlockedSkins = Array.from(new Set([...STARTER_SKIN_IDS, ...(raw.unlockedSkins ?? [])]));
+  raw.equippedSkins = normalizeEquippedSkins(raw.equippedSkins);
+  raw.ownedSkins = [...ALL_FREE_SKINS];
+  if (!raw.creatureId) raw.creatureId = 'commando';
+  if (!raw.preferredWeapon) raw.preferredWeapon = 'm416lite';
+  if (!raw.equippedSkin) raw.equippedSkin = 'default';
+  return raw;
+}
+
 function ensureStore(): StoreData {
   if (storeCache) return storeCache;
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -48,8 +97,14 @@ function ensureStore(): StoreData {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Partial<StoreData>;
+      const hydratedUsers: Record<string, StoredUser> = {};
+      for (const [k, v] of Object.entries(parsed.users ?? {})) {
+        if (v && typeof v === 'object') {
+          hydratedUsers[k] = hydrateStoredUser(v as StoredUser);
+        }
+      }
       storeCache = {
-        users: parsed.users ?? {},
+        users: hydratedUsers,
         leaderboard: Array.isArray(parsed.leaderboard) ? parsed.leaderboard : [],
       };
       return storeCache;
@@ -71,6 +126,22 @@ function saveStore(): void {
   const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(storeCache, null, 2), 'utf8');
   fs.renameSync(tmpPath, STORE_PATH);
+}
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, storedHash?: string): boolean {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
 export function sanitizeName(raw: unknown): string {
@@ -136,6 +207,71 @@ export function verifySessionToken(token: string | undefined): string | null {
   }
 }
 
+export function registerUser(params: {
+  name: string;
+  password: string;
+  district: HimachalDistrict;
+}): { ok: true; user: PlayerProfile } | { ok: false; error: string } {
+  const data = ensureStore();
+  const cleanName = sanitizeName(params.name);
+  if (cleanName.length < 3) {
+    return { ok: false, error: 'Callsign must be at least 3 characters (letters/numbers).' };
+  }
+  if (typeof params.password !== 'string' || params.password.length < 4 || params.password.length > 64) {
+    return { ok: false, error: 'Password must be 4 to 64 characters.' };
+  }
+  const taken = Object.values(data.users).some(
+    (u) => u.registered && u.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (taken) {
+    return { ok: false, error: 'This callsign is already registered. Please sign in or pick another name.' };
+  }
+
+  const id = `reg_${crypto.randomUUID().slice(0, 14)}`;
+  const prog = computeLevelProgress(0);
+  const user: StoredUser = {
+    id,
+    name: cleanName,
+    provider: 'guest',
+    district: sanitizeDistrict(params.district),
+    registered: true,
+    level: prog.level,
+    xp: 0,
+    xpIntoLevel: prog.xpIntoLevel,
+    xpForNextLevel: prog.xpForNextLevel,
+    coins: 500, // starter coins to explore crates & spin
+    royalPassUnlocked: false,
+    unlockedSkins: [...STARTER_SKIN_IDS],
+    equippedSkins: { ...DEFAULT_EQUIPPED_SKINS },
+    ownedSkins: [...ALL_FREE_SKINS],
+    equippedSkin: 'default',
+    creatureId: 'commando',
+    preferredWeapon: 'm416lite',
+    wins: 0,
+    kills: 0,
+    matches: 0,
+    passwordHash: hashPassword(params.password),
+  };
+  data.users[id] = user;
+  saveStore();
+  return { ok: true, user: toPublicProfile(user) };
+}
+
+export function loginUser(params: {
+  name: string;
+  password: string;
+}): { ok: true; user: PlayerProfile } | { ok: false; error: string } {
+  const data = ensureStore();
+  const cleanName = sanitizeName(params.name);
+  const found = Object.values(data.users).find(
+    (u) => u.registered && u.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (!found || !verifyPassword(params.password, found.passwordHash)) {
+    return { ok: false, error: 'Invalid callsign or password.' };
+  }
+  return { ok: true, user: toPublicProfile(found) };
+}
+
 export function createOrUpdateUser(params: {
   id: string;
   name: string;
@@ -147,18 +283,25 @@ export function createOrUpdateUser(params: {
   if (existing) {
     existing.name = sanitizeName(params.name);
     existing.district = sanitizeDistrict(params.district);
-    existing.ownedSkins = [...ALL_FREE_SKINS];
-    if (!existing.creatureId) existing.creatureId = 'commando';
-    if (!existing.preferredWeapon) existing.preferredWeapon = 'm416lite';
+    hydrateStoredUser(existing);
     saveStore();
-    return existing;
+    return toPublicProfile(existing);
   }
-  const profile: PlayerProfile = {
+  const prog = computeLevelProgress(0);
+  const profile: StoredUser = {
     id: params.id,
     name: sanitizeName(params.name),
     provider: params.provider,
     district: sanitizeDistrict(params.district),
-    coins: 0,
+    registered: params.provider !== 'guest',
+    level: prog.level,
+    xp: 0,
+    xpIntoLevel: prog.xpIntoLevel,
+    xpForNextLevel: prog.xpForNextLevel,
+    coins: 350,
+    royalPassUnlocked: false,
+    unlockedSkins: [...STARTER_SKIN_IDS],
+    equippedSkins: { ...DEFAULT_EQUIPPED_SKINS },
     ownedSkins: [...ALL_FREE_SKINS],
     equippedSkin: 'default',
     creatureId: 'commando',
@@ -169,26 +312,40 @@ export function createOrUpdateUser(params: {
   };
   data.users[params.id] = profile;
   saveStore();
-  return profile;
+  return toPublicProfile(profile);
 }
 
 export function getUserById(userId: string): PlayerProfile | null {
   const data = ensureStore();
-  return data.users[userId] ?? null;
+  const found = data.users[userId];
+  return found ? toPublicProfile(found) : null;
 }
 
 export function updateUserCustomization(
   userId: string,
   updates: {
+    name?: string;
     skinId?: string;
     creatureId?: string;
     preferredWeapon?: string;
+    equippedSkins?: Partial<EquippedSkins>;
   }
 ): PlayerProfile | null {
   const data = ensureStore();
   const user = data.users[userId];
   if (!user) return null;
-  user.ownedSkins = [...ALL_FREE_SKINS];
+  hydrateStoredUser(user);
+
+  if (typeof updates.name === 'string') {
+    const clean = sanitizeName(updates.name);
+    const conflict = Object.values(data.users).some(
+      (u) => u.id !== userId && u.registered && u.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (!conflict && clean.length >= 3) {
+      user.name = clean;
+    }
+  }
+
   if (updates.skinId && ALL_FREE_SKINS.includes(updates.skinId)) {
     user.equippedSkin = updates.skinId;
   }
@@ -198,8 +355,181 @@ export function updateUserCustomization(
   if (updates.preferredWeapon) {
     user.preferredWeapon = sanitizeWeapon(updates.preferredWeapon);
   }
+  if (updates.equippedSkins && typeof updates.equippedSkins === 'object') {
+    const categories: SkinCategory[] = ['bag', 'gun', 'cap', 'helmet', 'outfit', 'pants', 'parachute'];
+    for (const cat of categories) {
+      const candidateId = updates.equippedSkins[cat];
+      if (typeof candidateId === 'string' && user.unlockedSkins.includes(candidateId)) {
+        const item = ALL_SKIN_CATALOG.find((s) => s.id === candidateId && s.category === cat);
+        if (item) {
+          user.equippedSkins[cat] = item.id;
+        }
+      }
+    }
+  }
   saveStore();
-  return user;
+  return toPublicProfile(user);
+}
+
+export function buyRoyalPass(
+  userId: string
+): { ok: true; user: PlayerProfile; unlockedItems: string[]; bonusCoins: number } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+  if (user.royalPassUnlocked) {
+    return { ok: false, error: 'Royal Pass is already active on your account!' };
+  }
+  if (user.coins < ROYAL_PASS_COST) {
+    return { ok: false, error: `Need ${ROYAL_PASS_COST} Coins to unlock Royal Pass.` };
+  }
+  user.coins -= ROYAL_PASS_COST;
+  user.royalPassUnlocked = true;
+
+  const unlockedItems: string[] = [];
+  let bonusCoins = 0;
+  for (let lv = 1; lv <= user.level; lv++) {
+    const rew = getLevelMilestoneReward(lv);
+    bonusCoins += rew.passBonusCoins;
+    if (rew.passSkinId && !user.unlockedSkins.includes(rew.passSkinId)) {
+      user.unlockedSkins.push(rew.passSkinId);
+      unlockedItems.push(rew.passSkinId);
+    }
+  }
+  // Instant Royal Pass welcome skin: Kullu Royal Shera or Phoenix Parachute
+  if (!user.unlockedSkins.includes('chute_phoenix')) {
+    user.unlockedSkins.push('chute_phoenix');
+    unlockedItems.push('chute_phoenix');
+  }
+  user.coins += bonusCoins;
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), unlockedItems, bonusCoins };
+}
+
+function pickWeightedCrateSkin(crateType: 'classic' | 'premium'): SkinItem {
+  const pool = ALL_SKIN_CATALOG.filter((s) => s.unlockSource !== 'starter');
+  const roll = Math.random();
+  let targetRarity: SkinItem['rarity'][] = ['Rare', 'Common'];
+  if (crateType === 'classic') {
+    if (roll > 0.94) targetRarity = ['Mythic'];
+    else if (roll > 0.68) targetRarity = ['Epic'];
+    else targetRarity = ['Rare', 'Common'];
+  } else {
+    if (roll > 0.91) targetRarity = ['Conqueror', 'Mythic'];
+    else if (roll > 0.45) targetRarity = ['Mythic', 'Epic'];
+    else targetRarity = ['Epic', 'Rare'];
+  }
+  const filtered = pool.filter((s) => targetRarity.includes(s.rarity));
+  const candidates = filtered.length > 0 ? filtered : pool;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+export function openCrate(
+  userId: string,
+  crateType: 'classic' | 'premium'
+):
+  | { ok: true; user: PlayerProfile; item: SkinItem; isDuplicate: boolean; coinRefund: number }
+  | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const cost = crateType === 'premium' ? PREMIUM_CRATE_COST : CLASSIC_CRATE_COST;
+  if (user.coins < cost) {
+    return { ok: false, error: `Need ${cost} Coins to open ${crateType} crate.` };
+  }
+  user.coins -= cost;
+
+  const item = pickWeightedCrateSkin(crateType);
+  const isDuplicate = user.unlockedSkins.includes(item.id);
+  let coinRefund = 0;
+  if (isDuplicate) {
+    coinRefund = crateType === 'premium' ? 140 : 65;
+    user.coins += coinRefund;
+  } else {
+    user.unlockedSkins.push(item.id);
+  }
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), item, isDuplicate, coinRefund };
+}
+
+export interface SpinSingleResult {
+  kind: 'skin' | 'coins';
+  label: string;
+  skin?: SkinItem;
+  coinsWon: number;
+  isDuplicate: boolean;
+}
+
+export function spinLuckyWheel(
+  userId: string,
+  requestedCount: number
+):
+  | { ok: true; user: PlayerProfile; spins: SpinSingleResult[]; totalCost: number }
+  | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const count = Math.max(1, Math.min(10, Math.floor(Number(requestedCount) || 1)));
+  const totalCost = count * SPIN_UNIT_COST;
+  if (user.coins < totalCost) {
+    return { ok: false, error: `Need ${totalCost} Coins for ${count}x Spin.` };
+  }
+  user.coins -= totalCost;
+
+  const spinSkins = ALL_SKIN_CATALOG.filter(
+    (s) => s.unlockSource === 'spin' || s.unlockSource === 'crate' || s.rarity === 'Mythic' || s.rarity === 'Epic'
+  );
+  const spins: SpinSingleResult[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const r = Math.random();
+    if (r < 0.42) {
+      // Skin spin reward
+      const skin = spinSkins[Math.floor(Math.random() * spinSkins.length)];
+      const isDuplicate = user.unlockedSkins.includes(skin.id);
+      const coinsWon = isDuplicate ? 110 : 0;
+      if (isDuplicate) {
+        user.coins += coinsWon;
+      } else {
+        user.unlockedSkins.push(skin.id);
+      }
+      spins.push({
+        kind: 'skin',
+        label: skin.name,
+        skin,
+        coinsWon,
+        isDuplicate,
+      });
+    } else {
+      // Coin jackpot / pouch
+      const coinRoll = Math.random();
+      const coinsWon =
+        coinRoll > 0.94 ? 450 : coinRoll > 0.78 ? 220 : coinRoll > 0.45 ? 120 : 60;
+      user.coins += coinsWon;
+      spins.push({
+        kind: 'coins',
+        label: `+${coinsWon} Coins Jackpot`,
+        coinsWon,
+        isDuplicate: false,
+      });
+    }
+  }
+
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), spins, totalCost };
+}
+
+export interface MatchProgressDelta {
+  xpEarned: number;
+  coinsEarned: number;
+  previousLevel: number;
+  newLevel: number;
+  unlockedSkins: string[];
 }
 
 export function recordMatchResult(params: {
@@ -210,23 +540,58 @@ export function recordMatchResult(params: {
   kills: number;
   won: boolean;
   placement: number;
-}): { entry: LeaderboardEntry; user: PlayerProfile | null } {
+}): { entry: LeaderboardEntry; user: PlayerProfile | null; progress: MatchProgressDelta } {
   const data = ensureStore();
   const kills = Math.max(0, Math.min(99, Math.floor(params.kills)));
   const placement = Math.max(1, Math.min(100, Math.floor(params.placement)));
   const matchScore = kills * 120 + (params.won ? 600 : Math.max(20, 260 - placement * 2));
 
-  const user: PlayerProfile | null = data.users[params.playerId] ?? null;
-  if (user) {
-    user.kills += kills;
-    user.matches += 1;
-    if (params.won) user.wins += 1;
+  // Challenging XP & Coins calculation
+  const xpEarned = Math.round(kills * 55 + (params.won ? 280 : Math.max(25, 160 - placement * 1.4)));
+  let coinsEarned = Math.round(kills * 22 + (params.won ? 180 : Math.max(15, 95 - placement * 0.8)));
+
+  const stored = data.users[params.playerId];
+  let previousLevel = 1;
+  let newLevel = 1;
+  const newlyUnlocked: string[] = [];
+
+  if (stored) {
+    hydrateStoredUser(stored);
+    previousLevel = stored.level;
+    stored.kills += kills;
+    stored.matches += 1;
+    if (params.won) stored.wins += 1;
+    stored.xp += xpEarned;
+
+    const prog = computeLevelProgress(stored.xp);
+    stored.level = prog.level;
+    stored.xpIntoLevel = prog.xpIntoLevel;
+    stored.xpForNextLevel = prog.xpForNextLevel;
+    newLevel = prog.level;
+
+    for (let lv = previousLevel + 1; lv <= Math.min(MAX_LEVEL, newLevel); lv++) {
+      const rew = getLevelMilestoneReward(lv);
+      coinsEarned += rew.coins;
+      if (rew.skinId && !stored.unlockedSkins.includes(rew.skinId)) {
+        stored.unlockedSkins.push(rew.skinId);
+        newlyUnlocked.push(rew.skinId);
+      }
+      if (stored.royalPassUnlocked) {
+        coinsEarned += rew.passBonusCoins;
+        if (rew.passSkinId && !stored.unlockedSkins.includes(rew.passSkinId)) {
+          stored.unlockedSkins.push(rew.passSkinId);
+          newlyUnlocked.push(rew.passSkinId);
+        }
+      }
+    }
+    stored.coins += coinsEarned;
   }
 
   let entry = data.leaderboard.find((e) => e.playerId === params.playerId);
   if (entry) {
     entry.name = sanitizeName(params.name);
     entry.district = sanitizeDistrict(params.district);
+    entry.level = newLevel;
     entry.score += matchScore;
     entry.kills += kills;
     entry.wins += params.won ? 1 : 0;
@@ -239,6 +604,7 @@ export function recordMatchResult(params: {
       name: sanitizeName(params.name),
       district: sanitizeDistrict(params.district),
       provider: params.provider,
+      level: newLevel,
       score: matchScore,
       kills,
       wins: params.won ? 1 : 0,
@@ -253,7 +619,17 @@ export function recordMatchResult(params: {
     data.leaderboard = data.leaderboard.slice(0, 250);
   }
   saveStore();
-  return { entry, user };
+  return {
+    entry,
+    user: stored ? toPublicProfile(stored) : null,
+    progress: {
+      xpEarned,
+      coinsEarned,
+      previousLevel,
+      newLevel,
+      unlockedSkins: newlyUnlocked,
+    },
+  };
 }
 
 export function getLeaderboard(districtFilter?: string): LeaderboardEntry[] {
@@ -264,3 +640,4 @@ export function getLeaderboard(districtFilter?: string): LeaderboardEntry[] {
   }
   return sorted.slice(0, 50);
 }
+

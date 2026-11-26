@@ -1,18 +1,31 @@
 import type { Server as HttpServer } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { surfaceHeightAt } from '../src/shared/terrainMath.ts';
 import {
+  createPlaneRoute,
+  PLANE_FLIGHT_METERS,
+  surfaceHeightAt,
+} from '../src/shared/terrainMath.ts';
+import {
+  ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
+  DEFAULT_EQUIPPED_SKINS,
+  getMatchTierForLevel,
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
+  normalizeEquippedSkins,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
+  type AirDropState,
   type DoorSyncState,
+  type EquippedSkins,
   type LootKind,
   type LootNodeState,
   type MatchModeId,
+  type MatchPhase,
+  type PlayerPosture,
+  type RedZoneState,
   type RemoteActorState,
   type RoomSnapshot,
   type VehicleState,
@@ -32,6 +45,7 @@ interface ServerActor extends RemoteActorState {
   patrolTargetX: number;
   patrolTargetZ: number;
   fireCooldownMs: number;
+  botJumpProgress: number;
   ws?: WebSocket;
   recordedResult?: boolean;
 }
@@ -39,14 +53,33 @@ interface ServerActor extends RemoteActorState {
 interface GameRoom {
   id: string;
   mode: MatchModeId;
+  targetLevel: number;
+  matchTierName: string;
   phase: 'active' | 'ended';
+  matchPhase: MatchPhase;
+  phaseTimerSec: number;
+  planeProgress: number;
+  planeStartX: number;
+  planeStartZ: number;
+  planeEndX: number;
+  planeEndZ: number;
+  planeX: number;
+  planeY: number;
+  planeZ: number;
+  planeYaw: number;
   createdAt: number;
   elapsedSec: number;
   zoneStage: 1 | 2 | 3 | 4;
   zoneX: number;
   zoneZ: number;
   zoneRadius: number;
+  nextZoneX: number;
+  nextZoneZ: number;
   nextZoneRadius: number;
+  spawnedDropStages: Set<number>;
+  airdrops: Map<string, AirDropState>;
+  redZone: RedZoneState;
+  artilleryAccumSec: number;
   actors: Map<string, ServerActor>;
   vehicles: Map<string, VehicleState>;
   loot: Map<string, LootNodeState>;
@@ -58,7 +91,10 @@ interface GameRoom {
 
 const TARGET_ROOM_POPULATION = 100;
 const MATCH_DURATION_SEC = 600; // 10 minutes
-const DOOR_COUNT = 18; // 6 zones * 3 enterable Pahadi houses
+const WARMUP_DURATION_SEC = 45;
+const BOARDING_DURATION_SEC = 10;
+const PLANE_DURATION_SEC = 38;
+const DOOR_COUNT = HIMACHAL_DROP_ZONES.length * 3;
 
 const BOT_CALLSIGNS = [
   'ShimlaGhost', 'ManaliYeti', 'KangraFalcon', 'UnaStriker', 'HamirpurViper',
@@ -72,6 +108,28 @@ function sanitizeMode(raw: unknown): MatchModeId {
     return raw as MatchModeId;
   }
   return 'squad';
+}
+
+function pickBotEquippedSkins(seed: number, targetLevel: number): EquippedSkins {
+  const tierIndex = targetLevel >= 66 ? 4 : targetLevel >= 36 ? 3 : targetLevel >= 16 ? 2 : 1;
+  const pickFrom = (cat: keyof EquippedSkins, offset: number): string => {
+    const pool = ALL_SKIN_CATALOG.filter(
+      (s) =>
+        s.category === cat &&
+        ((s.unlockLevel ?? 1) <= Math.max(5, targetLevel + 12) || tierIndex >= 3)
+    );
+    if (pool.length === 0) return DEFAULT_EQUIPPED_SKINS[cat];
+    return pool[(seed + offset) % pool.length].id;
+  };
+  return {
+    outfit: pickFrom('outfit', 1),
+    gun: pickFrom('gun', 2),
+    bag: pickFrom('bag', 3),
+    helmet: pickFrom('helmet', 4),
+    cap: pickFrom('cap', 5),
+    pants: pickFrom('pants', 6),
+    parachute: pickFrom('parachute', 7),
+  };
 }
 
 function createLootForRoom(): Map<string, LootNodeState> {
@@ -184,17 +242,47 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
 
     const modeSpec = MATCH_MODES.find((m) => m.id === requestedMode) ?? MATCH_MODES[0];
     const centerDz = HIMACHAL_DROP_ZONES[Math.floor(Math.random() * HIMACHAL_DROP_ZONES.length)];
+    const route = createPlaneRoute();
+    const initNextX = centerDz.x * 0.35;
+    const initNextZ = centerDz.z * 0.35;
+    const initTier = getMatchTierForLevel(1);
     const room: GameRoom = {
       id: cleanId,
       mode: modeSpec.id,
+      targetLevel: 1,
+      matchTierName: initTier.name,
       phase: 'active',
+      matchPhase: 'warmup',
+      phaseTimerSec: WARMUP_DURATION_SEC,
+      planeProgress: 0,
+      planeStartX: route.startX,
+      planeStartZ: route.startZ,
+      planeEndX: route.endX,
+      planeEndZ: route.endZ,
+      planeX: route.startX,
+      planeY: 98,
+      planeZ: route.startZ,
+      planeYaw: route.yaw,
       createdAt: Date.now(),
       elapsedSec: 0,
       zoneStage: 1,
-      zoneX: centerDz.x * 0.35,
-      zoneZ: centerDz.z * 0.35,
+      zoneX: initNextX,
+      zoneZ: initNextZ,
       zoneRadius: ZONE_SCHEDULE_10MIN[0].startRadius,
+      nextZoneX: initNextX,
+      nextZoneZ: initNextZ,
       nextZoneRadius: ZONE_SCHEDULE_10MIN[0].endRadius,
+      spawnedDropStages: new Set(),
+      airdrops: new Map(),
+      redZone: {
+        active: false,
+        x: 0,
+        z: 0,
+        radius: 46,
+        countdownSec: 32,
+        timerSec: 0,
+      },
+      artilleryAccumSec: 0,
       actors: new Map(),
       vehicles: createVehiclesForRoom(),
       loot: createLootForRoom(),
@@ -219,12 +307,11 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         : Math.floor((i - playerTeammateBotCount) / enemyTeamSize) + 1;
 
       const dz = HIMACHAL_DROP_ZONES[teamSeed % HIMACHAL_DROP_ZONES.length];
-      const baseAngle = ((teamSeed * 2.399) % (Math.PI * 2));
-      const memberOffset = (i % 4) * 0.32;
-      const angle = baseAngle + memberOffset;
-      const dist = isPlayerTeammate ? 10 + i * 3 : 16 + (teamSeed % 6) * 12;
-      const x = Math.max(-245, Math.min(245, dz.x + Math.cos(angle) * dist));
-      const z = Math.max(-245, Math.min(245, dz.z + Math.sin(angle) * dist));
+      // Bots start on Warmup Spawn Island around Sujanpur Chaugan Meadow (0, -12)
+      const warmupAngle = (i * 2.399) % (Math.PI * 2);
+      const warmupDist = 6 + (i % 18) * 1.4;
+      const x = Math.cos(warmupAngle) * warmupDist;
+      const z = -12 + Math.sin(warmupAngle) * warmupDist;
       const y = surfaceHeightAt(x, z);
       const id = `bot_${cleanId}_${i}`;
       const skin = COSMETIC_CATALOG[i % COSMETIC_CATALOG.length].id;
@@ -234,31 +321,37 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         ? `Mate_${BOT_CALLSIGNS[i % BOT_CALLSIGNS.length].slice(0, 8)}`
         : `${BOT_CALLSIGNS[i % BOT_CALLSIGNS.length]}${Math.floor(i / BOT_CALLSIGNS.length) || ''}`;
 
+      const botLevel = Math.max(1, Math.min(100, room.targetLevel + ((i % 7) - 3)));
       room.actors.set(id, {
         id,
         teamId,
         name: callsign,
         district: dz.id,
         skinId: skin,
+        equippedSkins: pickBotEquippedSkins(i, botLevel),
+        level: botLevel,
         creatureId: creature,
         isBot: true,
         x,
         y,
         z,
-        yaw: angle,
+        yaw: warmupAngle,
         hp: 100,
-        armor: 25,
+        armor: getMatchTierForLevel(room.targetLevel).botArmor,
         alive: true,
         knocked: false,
         bleedHp: 100,
         parachuting: false,
+        inPlane: false,
+        posture: 'stand',
         inVehicleId: null,
         weapon,
         peekLean: 0,
         kills: 0,
-        patrolTargetX: dz.x + Math.cos(angle + 1.1) * 20,
-        patrolTargetZ: dz.z + Math.sin(angle + 1.1) * 20,
+        patrolTargetX: (Math.random() - 0.5) * 34,
+        patrolTargetZ: -12 + (Math.random() - 0.5) * 34,
         fireCooldownMs: 900 + (i % 15) * 240,
+        botJumpProgress: 0.08 + ((teamSeed * 0.137 + (i % 5) * 0.02) % 0.82),
       });
     }
 
@@ -342,6 +435,30 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
 
     const aliveList = Array.from(room.actors.values()).filter((a) => a.alive);
     finalizePlayer(target, false, aliveList.length + 1);
+
+    // Drop a lootable Death Crate ("Death Box") from any eliminated player or enemy
+    if (!target.inPlane) {
+      const boxId = `dbox_${Date.now()}_${target.id.slice(0, 10)}`;
+      const deathBox: LootNodeState = {
+        id: boxId,
+        kind: 'death_box',
+        x: target.x,
+        y: surfaceHeightAt(target.x, target.z),
+        z: target.z,
+        claimed: false,
+        deathLoot: {
+          victimName: target.name,
+          weapon: target.weapon,
+          ammo: 45,
+          medkits: 1,
+          armorBoost: 30,
+          bagLevel: 2,
+        },
+      };
+      room.loot.set(boxId, deathBox);
+      broadcast(room, { type: 'loot:spawned', node: deathBox });
+    }
+
     broadcast(room, {
       type: 'kill',
       id: `k_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -374,7 +491,20 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     rawDamage: number,
     weaponName: string
   ): void {
-    if (!target.alive || room.phase !== 'active') return;
+    // Zero damage allowed during 45s Warmup / 10s Plane Boarding / inside plane, or friendly fire!
+    if (
+      !target.alive ||
+      room.phase !== 'active' ||
+      room.matchPhase === 'warmup' ||
+      room.matchPhase === 'boarding' ||
+      target.inPlane
+    ) {
+      return;
+    }
+    const attacker = room.actors.get(attackerId);
+    if (attacker && attacker.teamId === target.teamId) {
+      return;
+    }
 
     if (target.knocked) {
       target.bleedHp = Math.max(0, target.bleedHp - Math.round(rawDamage));
@@ -502,10 +632,42 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           }
         }
 
+        const isWarmup = room.matchPhase === 'warmup';
+        const isInPlanePhase = room.matchPhase === 'boarding' || room.matchPhase === 'plane';
         const spawnOffsetAngle = Math.random() * Math.PI * 2;
-        const sx = dropZone.x + Math.cos(spawnOffsetAngle) * 14;
-        const sz = dropZone.z + Math.sin(spawnOffsetAngle) * 14;
-        const sy = surfaceHeightAt(sx, sz) + 48;
+        const sx = isWarmup
+          ? Math.cos(spawnOffsetAngle) * 12
+          : isInPlanePhase
+          ? room.planeX
+          : dropZone.x + Math.cos(spawnOffsetAngle) * 14;
+        const sz = isWarmup
+          ? -12 + Math.sin(spawnOffsetAngle) * 12
+          : isInPlanePhase
+          ? room.planeZ
+          : dropZone.z + Math.sin(spawnOffsetAngle) * 14;
+        const sy = isWarmup
+          ? surfaceHeightAt(sx, sz)
+          : isInPlanePhase
+          ? room.planeY
+          : surfaceHeightAt(sx, sz) + 48;
+
+        const joinedLevel = user?.level ?? (typeof msg.level === 'number' ? Math.max(1, Math.min(100, Math.round(msg.level))) : 1);
+        const existingHumanCount = Array.from(room.actors.values()).filter((a) => !a.isBot).length;
+        if (existingHumanCount === 0) {
+          room.targetLevel = joinedLevel;
+          const tier = getMatchTierForLevel(joinedLevel);
+          room.matchTierName = tier.name;
+          let idx = 0;
+          for (const b of room.actors.values()) {
+            if (b.isBot) {
+              const blv = Math.max(1, Math.min(100, joinedLevel + ((idx % 9) - 4)));
+              b.level = blv;
+              b.armor = tier.botArmor;
+              b.equippedSkins = pickBotEquippedSkins(idx, blv);
+              idx += 1;
+            }
+          }
+        }
 
         const actor: ServerActor = {
           id: actorId,
@@ -513,6 +675,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           name: user ? user.name : sanitizeName(msg.name),
           district: user ? user.district : dropId,
           skinId: typeof msg.skinId === 'string' ? msg.skinId : user?.equippedSkin ?? 'default',
+          equippedSkins: normalizeEquippedSkins(
+            (msg.equippedSkins as Partial<EquippedSkins> | undefined) ?? user?.equippedSkins
+          ),
+          level: joinedLevel,
           creatureId: sanitizeCreature(msg.creatureId ?? user?.creatureId),
           isBot: false,
           x: sx,
@@ -524,7 +690,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           alive: true,
           knocked: false,
           bleedHp: 100,
-          parachuting: true,
+          parachuting: !isWarmup && !isInPlanePhase,
+          inPlane: isInPlanePhase,
+          posture: 'stand',
           inVehicleId: null,
           weapon: sanitizeWeapon(msg.weapon ?? user?.preferredWeapon),
           peekLean: 0,
@@ -532,19 +700,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           patrolTargetX: sx,
           patrolTargetZ: sz,
           fireCooldownMs: 0,
+          botJumpProgress: 0.5,
           ws,
         };
         room.actors.set(actorId, actor);
-
-        // Move AI teammates to player's chosen drop zone so squad drops together
-        for (const mate of room.actors.values()) {
-          if (mate.isBot && mate.teamId === assignedTeamId) {
-            const ang = Math.random() * Math.PI * 2;
-            mate.x = dropZone.x + Math.cos(ang) * 10;
-            mate.z = dropZone.z + Math.sin(ang) * 10;
-            mate.y = surfaceHeightAt(mate.x, mate.z);
-          }
-        }
 
         ws.send(
           JSON.stringify({
@@ -553,6 +712,15 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             teamId: assignedTeamId,
             mode: room.mode,
             roomId: room.id,
+            matchPhase: room.matchPhase,
+            phaseCountdownSec: Math.ceil(room.phaseTimerSec),
+            planeRoute: {
+              startX: room.planeStartX,
+              startZ: room.planeStartZ,
+              endX: room.planeEndX,
+              endZ: room.planeEndZ,
+              yaw: room.planeYaw,
+            },
             spawn: { x: sx, y: sy, z: sz },
             loot: Array.from(room.loot.values()),
             vehicles: Array.from(room.vehicles.values()),
@@ -565,6 +733,20 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       if (!currentRoom || !currentActorId) return;
       const actor = currentRoom.actors.get(currentActorId);
       if (!actor) return;
+
+      if (msg.type === 'warmup:skip' && currentRoom.matchPhase === 'warmup') {
+        currentRoom.phaseTimerSec = 0;
+        return;
+      }
+
+      if (msg.type === 'plane:jump' && currentRoom.matchPhase === 'plane' && actor.inPlane) {
+        actor.inPlane = false;
+        actor.parachuting = false;
+        actor.x = currentRoom.planeX;
+        actor.y = currentRoom.planeY - 3;
+        actor.z = currentRoom.planeZ;
+        return;
+      }
 
       if (msg.type === 'state' && actor.alive) {
         if (typeof msg.x === 'number' && Number.isFinite(msg.x)) {
@@ -584,6 +766,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         }
         if (typeof msg.parachuting === 'boolean') {
           actor.parachuting = msg.parachuting;
+        }
+        if (typeof msg.inPlane === 'boolean') {
+          actor.inPlane = msg.inPlane;
+        }
+        if (msg.posture === 'stand' || msg.posture === 'crouch' || msg.posture === 'prone') {
+          actor.posture = msg.posture as PlayerPosture;
         }
         if (typeof msg.weapon === 'string' && msg.weapon in WEAPON_SPECS) {
           actor.weapon = msg.weapon as WeaponId;
@@ -611,14 +799,14 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             actor.inVehicleId = null;
           }
         }
-      } else if (msg.type === 'fire' && actor.alive && !actor.knocked) {
+      } else if (msg.type === 'fire' && actor.alive && !actor.knocked && !actor.inPlane) {
         broadcast(
           currentRoom,
           {
             type: 'tracer',
             fromId: actor.id,
             ox: actor.x,
-            oy: actor.y + 1.45,
+            oy: actor.y + (actor.posture === 'prone' ? 0.55 : actor.posture === 'crouch' ? 1.05 : 1.45),
             oz: actor.z,
             dx: typeof msg.dx === 'number' ? msg.dx : 0,
             dy: typeof msg.dy === 'number' ? msg.dy : 0,
@@ -627,10 +815,11 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           },
           actor.id
         );
-      } else if (msg.type === 'hit' && actor.alive && !actor.knocked) {
+      } else if (msg.type === 'hit' && actor.alive && !actor.knocked && !actor.inPlane) {
+        if (currentRoom.matchPhase === 'warmup' || currentRoom.matchPhase === 'boarding') return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const target = currentRoom.actors.get(targetId);
-        if (target && target.alive && target.id !== actor.id && target.teamId !== actor.teamId) {
+        if (target && target.alive && !target.inPlane && target.id !== actor.id && target.teamId !== actor.teamId) {
           const dist = Math.hypot(target.x - actor.x, target.z - actor.z);
           const spec = WEAPON_SPECS[actor.weapon];
           if (dist <= spec.range + 25) {
@@ -644,11 +833,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             );
           }
         }
-      } else if (msg.type === 'grenade:hit' && actor.alive && !actor.knocked) {
+      } else if (msg.type === 'grenade:hit' && actor.alive && !actor.knocked && !actor.inPlane) {
+        if (currentRoom.matchPhase === 'warmup' || currentRoom.matchPhase === 'boarding') return;
         const targetId = typeof msg.targetId === 'string' ? msg.targetId : '';
         const dmg = typeof msg.damage === 'number' ? Math.max(0, Math.min(95, msg.damage)) : 0;
         const target = currentRoom.actors.get(targetId);
-        if (target && target.alive && target.teamId !== actor.teamId && dmg > 0) {
+        if (target && target.alive && !target.inPlane && target.teamId !== actor.teamId && dmg > 0) {
           applyDamage(currentRoom, actor.id, target, dmg, 'Frag Grenade');
         }
       } else if (msg.type === 'revive' && actor.alive && !actor.knocked) {
@@ -680,7 +870,19 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           if (node.kind === 'armor') actor.armor = Math.min(100, actor.armor + 50);
           if (node.kind === 'helmet') actor.armor = Math.min(100, actor.armor + 35);
           if (node.kind === 'medkit') actor.hp = Math.min(100, actor.hp + 45);
+          if (node.kind === 'death_box' && node.deathLoot) {
+            actor.armor = Math.min(100, actor.armor + node.deathLoot.armorBoost);
+            actor.hp = Math.min(100, actor.hp + 25);
+          }
           broadcast(currentRoom, { type: 'loot:claimed', lootId, byId: actor.id });
+        }
+      } else if (msg.type === 'airdrop:claim' && actor.alive) {
+        const dropId = typeof msg.dropId === 'string' ? msg.dropId : '';
+        const drop = currentRoom.airdrops.get(dropId);
+        if (drop && !drop.looted && drop.landed) {
+          drop.looted = true;
+          actor.armor = 100;
+          broadcast(currentRoom, { type: 'airdrop:claimed', dropId, byId: actor.id });
         }
       } else if (msg.type === 'voice:pack' && actor.alive) {
         const channel = msg.channel === 'all' ? 'all' : 'team';
@@ -752,125 +954,346 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       room.lastTickMs = now;
 
       if (room.phase === 'active') {
-        room.elapsedSec += dt;
-        const zone = computeZoneState(room.elapsedSec);
-        room.zoneStage = zone.stage;
-        room.zoneRadius = zone.radius;
-        room.nextZoneRadius = zone.nextRadius;
-
         const actors = Array.from(room.actors.values());
         const aliveActors = actors.filter((a) => a.alive);
 
-        for (const actor of aliveActors) {
-          if (actor.knocked) {
-            actor.bleedHp = Math.max(0, actor.bleedHp - 4.5 * dt);
-            if (actor.bleedHp <= 0) {
-              eliminateActor(room, 'bleed', actor, 'Bleedout');
-              continue;
+        if (room.matchPhase === 'warmup') {
+          room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+          for (const actor of aliveActors) {
+            if (actor.isBot) {
+              if (Math.hypot(actor.patrolTargetX - actor.x, actor.patrolTargetZ - actor.z) < 3) {
+                const a = Math.random() * Math.PI * 2;
+                const d = 4 + Math.random() * 24;
+                actor.patrolTargetX = Math.cos(a) * d;
+                actor.patrolTargetZ = -12 + Math.sin(a) * d;
+              }
+              const dx = actor.patrolTargetX - actor.x;
+              const dz = actor.patrolTargetZ - actor.z;
+              const len = Math.hypot(dx, dz) || 1;
+              actor.x += (dx / len) * 4.5 * dt;
+              actor.z += (dz / len) * 4.5 * dt;
+              actor.y = surfaceHeightAt(actor.x, actor.z);
+              actor.yaw = Math.atan2(dx, dz);
+            }
+          }
+          if (room.phaseTimerSec <= 0) {
+            room.matchPhase = 'boarding';
+            room.phaseTimerSec = BOARDING_DURATION_SEC;
+            room.planeProgress = 0;
+            room.planeX = room.planeStartX;
+            room.planeZ = room.planeStartZ;
+            for (const actor of aliveActors) {
+              actor.inPlane = true;
+              actor.parachuting = false;
+              actor.x = room.planeX;
+              actor.y = room.planeY;
+              actor.z = room.planeZ;
+            }
+          }
+        } else if (room.matchPhase === 'boarding') {
+          room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+          for (const actor of aliveActors) {
+            actor.inPlane = true;
+            actor.parachuting = false;
+            actor.x = room.planeX;
+            actor.y = room.planeY;
+            actor.z = room.planeZ;
+          }
+          if (room.phaseTimerSec <= 0) {
+            room.matchPhase = 'plane';
+            room.phaseTimerSec = PLANE_DURATION_SEC;
+            room.planeProgress = 0;
+          }
+        } else if (room.matchPhase === 'plane') {
+          room.elapsedSec += dt;
+          room.planeProgress = Math.min(1, room.planeProgress + dt / PLANE_DURATION_SEC);
+          room.planeX = room.planeStartX + (room.planeEndX - room.planeStartX) * room.planeProgress;
+          room.planeZ = room.planeStartZ + (room.planeEndZ - room.planeStartZ) * room.planeProgress;
+          room.phaseTimerSec = Math.max(0, Math.round((1 - room.planeProgress) * PLANE_DURATION_SEC));
+
+          const zone = computeZoneState(room.elapsedSec);
+          if (room.zoneStage !== zone.stage) {
+            room.zoneStage = zone.stage;
+            const targetDz = HIMACHAL_DROP_ZONES[(zone.stage * 3) % HIMACHAL_DROP_ZONES.length];
+            const sf = zone.stage >= 3 ? 0.14 : 0.28;
+            room.nextZoneX = room.zoneX + (targetDz.x * sf - room.zoneX) * 0.5;
+            room.nextZoneZ = room.zoneZ + (targetDz.z * sf - room.zoneZ) * 0.5;
+          }
+          room.zoneX += (room.nextZoneX - room.zoneX) * Math.min(1, dt * 0.1);
+          room.zoneZ += (room.nextZoneZ - room.zoneZ) * Math.min(1, dt * 0.1);
+          room.zoneRadius = zone.radius;
+          room.nextZoneRadius = zone.nextRadius;
+
+          // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1..4)
+          if (!room.spawnedDropStages.has(zone.stage)) {
+            room.spawnedDropStages.add(zone.stage);
+            const ang = Math.random() * Math.PI * 2;
+            const rad = Math.random() * Math.max(15, room.nextZoneRadius * 0.55);
+            const dx = Math.max(-230, Math.min(230, room.nextZoneX + Math.cos(ang) * rad));
+            const dz = Math.max(-230, Math.min(230, room.nextZoneZ + Math.sin(ang) * rad));
+            const targetY = surfaceHeightAt(dx, dz);
+            const dropId = `drop_z${zone.stage}_${Date.now()}`;
+            room.airdrops.set(dropId, {
+              id: dropId,
+              x: dx,
+              y: targetY + 95,
+              z: dz,
+              targetY,
+              landed: false,
+              looted: false,
+              parachuteOpen: true,
+              zoneStage: zone.stage,
+            });
+          }
+
+          for (const ad of room.airdrops.values()) {
+            if (!ad.landed) {
+              ad.y = Math.max(ad.targetY, ad.y - 11.5 * dt);
+              if (ad.y <= ad.targetY + 0.05) {
+                ad.y = ad.targetY;
+                ad.landed = true;
+                ad.parachuteOpen = false;
+              }
             }
           }
 
-          const distFromZone = Math.hypot(actor.x - room.zoneX, actor.z - room.zoneZ);
-          if (distFromZone > room.zoneRadius && !actor.parachuting) {
-            if (Math.random() < dt) {
-              applyDamage(room, 'zone', actor, Math.ceil(zone.dpsOutside), `Zone ${zone.stage}`);
-              if (!actor.alive) continue;
-            }
-          }
+          // Cyclic Red Bombing Zone Artillery Strikes
+          if (room.planeProgress > 0.2) {
+            if (room.redZone.active) {
+              room.redZone.timerSec = Math.max(0, room.redZone.timerSec - dt);
+              room.artilleryAccumSec += dt;
+              if (room.artilleryAccumSec >= 1.45) {
+                room.artilleryAccumSec = 0;
+                const ang = Math.random() * Math.PI * 2;
+                const rad = Math.sqrt(Math.random()) * room.redZone.radius;
+                const bx = room.redZone.x + Math.cos(ang) * rad;
+                const bz = room.redZone.z + Math.sin(ang) * rad;
+                const by = surfaceHeightAt(bx, bz);
+                broadcast(room, { type: 'artillery', x: bx, y: by, z: bz });
 
-          if (actor.isBot && !actor.knocked) {
-            // Check if a teammate is knocked nearby -> move to revive!
-            const knockedMate = aliveActors.find(
-              (m) => m.id !== actor.id && m.teamId === actor.teamId && m.knocked
-            );
-
-            let nearestEnemy: ServerActor | null = null;
-            let nearestDist = 72;
-            for (let j = 0; j < aliveActors.length; j++) {
-              const other = aliveActors[j];
-              if (!other.alive || other.teamId === actor.teamId || other.parachuting) continue;
-              const d = Math.hypot(other.x - actor.x, other.z - actor.z);
-              if (d < nearestDist) {
-                nearestDist = d;
-                nearestEnemy = other;
-              }
-            }
-
-            if (knockedMate && Math.hypot(knockedMate.x - actor.x, knockedMate.z - actor.z) < 28) {
-              actor.patrolTargetX = knockedMate.x;
-              actor.patrolTargetZ = knockedMate.z;
-              if (Math.hypot(knockedMate.x - actor.x, knockedMate.z - actor.z) < 2.6 && Math.random() < dt * 0.45) {
-                knockedMate.knocked = false;
-                knockedMate.hp = 35;
-                knockedMate.bleedHp = 100;
-                if (!knockedMate.isBot && knockedMate.ws && knockedMate.ws.readyState === WebSocket.OPEN) {
-                  knockedMate.ws.send(JSON.stringify({ type: 'revived', hp: 35, byName: actor.name }));
+                for (const target of aliveActors) {
+                  if (target.inPlane || target.parachuting) continue;
+                  // Shelter inside Pahadi houses
+                  const insideHouse = HIMACHAL_DROP_ZONES.some((d) =>
+                    [
+                      { hx: d.x - 25, hz: d.z + 17 },
+                      { hx: d.x + 25, hz: d.z - 19 },
+                      { hx: d.x - 19, hz: d.z - 25 },
+                    ].some((h) => Math.hypot(target.x - h.hx, target.z - h.hz) < 4.5)
+                  );
+                  if (insideHouse) continue;
+                  const distShell = Math.hypot(target.x - bx, target.z - bz);
+                  if (distShell < 14) {
+                    applyDamage(
+                      room,
+                      'redzone',
+                      target,
+                      Math.round(45 * (1 - distShell / 14)),
+                      'Red Zone Artillery'
+                    );
+                  }
                 }
               }
-            } else if (distFromZone > room.zoneRadius * 0.85) {
-              actor.patrolTargetX = room.zoneX + (Math.random() - 0.5) * 45;
-              actor.patrolTargetZ = room.zoneZ + (Math.random() - 0.5) * 45;
-            } else if (nearestEnemy && nearestDist > 20) {
-              actor.patrolTargetX = nearestEnemy.x;
-              actor.patrolTargetZ = nearestEnemy.z;
-            } else if (actor.teamId === 'team_player') {
-              // Follow near human squad lead
-              const humanLead = aliveActors.find((h) => !h.isBot && h.teamId === 'team_player');
-              if (humanLead && Math.hypot(humanLead.x - actor.x, humanLead.z - actor.z) > 16) {
-                actor.patrolTargetX = humanLead.x + (Math.random() - 0.5) * 8;
-                actor.patrolTargetZ = humanLead.z + (Math.random() - 0.5) * 8;
-              }
-            } else if (Math.hypot(actor.patrolTargetX - actor.x, actor.patrolTargetZ - actor.z) < 5) {
-              actor.patrolTargetX = Math.max(-230, Math.min(230, actor.x + (Math.random() - 0.5) * 65));
-              actor.patrolTargetZ = Math.max(-230, Math.min(230, actor.z + (Math.random() - 0.5) * 65));
-            }
-
-            const dx = actor.patrolTargetX - actor.x;
-            const dz = actor.patrolTargetZ - actor.z;
-            const len = Math.hypot(dx, dz) || 1;
-            const speed = nearestEnemy ? 5.2 : 4.2;
-            actor.x = Math.max(-255, Math.min(255, actor.x + (dx / len) * speed * dt));
-            actor.z = Math.max(-255, Math.min(255, actor.z + (dz / len) * speed * dt));
-            actor.y = surfaceHeightAt(actor.x, actor.z);
-
-            if (nearestEnemy) {
-              actor.yaw = Math.atan2(nearestEnemy.x - actor.x, nearestEnemy.z - actor.z);
-              actor.fireCooldownMs -= dt * 1000;
-              if (actor.fireCooldownMs <= 0) {
-                actor.fireCooldownMs = 950 + Math.random() * 850;
-                if (!nearestEnemy.isBot) {
-                  const aimLen = Math.hypot(
-                    nearestEnemy.x - actor.x,
-                    nearestEnemy.y - actor.y,
-                    nearestEnemy.z - actor.z
-                  ) || 1;
-                  broadcast(room, {
-                    type: 'tracer',
-                    fromId: actor.id,
-                    ox: actor.x,
-                    oy: actor.y + 1.45,
-                    oz: actor.z,
-                    dx: (nearestEnemy.x - actor.x) / aimLen,
-                    dy: (nearestEnemy.y - actor.y) / aimLen,
-                    dz: (nearestEnemy.z - actor.z) / aimLen,
-                    weapon: actor.weapon,
-                  });
-                }
-                if (Math.random() < (nearestEnemy.isBot ? 0.34 : 0.2)) {
-                  applyDamage(room, actor.id, nearestEnemy, 8, WEAPON_SPECS[actor.weapon].name);
-                }
+              if (room.redZone.timerSec <= 0) {
+                room.redZone.active = false;
+                room.redZone.countdownSec = 36;
               }
             } else {
-              actor.yaw = Math.atan2(dx, dz);
+              room.redZone.countdownSec = Math.max(0, room.redZone.countdownSec - dt);
+              if (room.redZone.countdownSec <= 0) {
+                const ang = Math.random() * Math.PI * 2;
+                const dist = Math.random() * Math.max(20, room.zoneRadius * 0.55);
+                room.redZone = {
+                  active: true,
+                  x: Math.max(-210, Math.min(210, room.zoneX + Math.cos(ang) * dist)),
+                  z: Math.max(-210, Math.min(210, room.zoneZ + Math.sin(ang) * dist)),
+                  radius: 44,
+                  countdownSec: 0,
+                  timerSec: 18,
+                };
+              }
+            }
+          }
+
+          for (const actor of aliveActors) {
+            if (actor.inPlane) {
+              if (actor.isBot && room.planeProgress >= actor.botJumpProgress) {
+                actor.inPlane = false;
+                actor.parachuting = true;
+                actor.x = room.planeX + (Math.random() - 0.5) * 8;
+                actor.z = room.planeZ + (Math.random() - 0.5) * 8;
+                actor.y = room.planeY - 4;
+              } else if (room.planeProgress >= 0.995) {
+                actor.inPlane = false;
+                actor.parachuting = true;
+                actor.x = room.planeX;
+                actor.z = room.planeZ;
+                actor.y = room.planeY - 4;
+              } else {
+                actor.x = room.planeX;
+                actor.y = room.planeY;
+                actor.z = room.planeZ;
+                continue;
+              }
+            }
+
+            if (actor.isBot && actor.parachuting) {
+              const dz = HIMACHAL_DROP_ZONES.find((d) => d.id === actor.district) ?? HIMACHAL_DROP_ZONES[0];
+              const gdx = dz.x - actor.x;
+              const gdz = dz.z - actor.z;
+              const glen = Math.hypot(gdx, gdz) || 1;
+              actor.x = Math.max(-255, Math.min(255, actor.x + (gdx / glen) * 14 * dt));
+              actor.z = Math.max(-255, Math.min(255, actor.z + (gdz / glen) * 14 * dt));
+              actor.y -= 14 * dt;
+              const floor = surfaceHeightAt(actor.x, actor.z);
+              if (actor.y <= floor) {
+                actor.y = floor;
+                actor.parachuting = false;
+                actor.patrolTargetX = actor.x + (Math.random() - 0.5) * 28;
+                actor.patrolTargetZ = actor.z + (Math.random() - 0.5) * 28;
+              }
+              continue;
+            }
+
+            if (actor.knocked) {
+              actor.bleedHp = Math.max(0, actor.bleedHp - 4.5 * dt);
+              if (actor.bleedHp <= 0) {
+                eliminateActor(room, 'bleed', actor, 'Bleedout');
+                continue;
+              }
+            }
+
+            const distFromZone = Math.hypot(actor.x - room.zoneX, actor.z - room.zoneZ);
+            if (distFromZone > room.zoneRadius && !actor.parachuting && !actor.inPlane) {
+              if (Math.random() < dt) {
+                applyDamage(room, 'zone', actor, Math.ceil(zone.dpsOutside), `Zone ${zone.stage}`);
+                if (!actor.alive) continue;
+              }
+            }
+
+            if (actor.isBot && !actor.knocked && !actor.inPlane && !actor.parachuting) {
+              const knockedMate = aliveActors.find(
+                (m) => m.id !== actor.id && m.teamId === actor.teamId && m.knocked && !m.inPlane
+              );
+
+              let nearestEnemy: ServerActor | null = null;
+              let nearestDist = 72;
+              for (let j = 0; j < aliveActors.length; j++) {
+                const other = aliveActors[j];
+                if (!other.alive || other.teamId === actor.teamId || other.parachuting || other.inPlane) continue;
+                const d = Math.hypot(other.x - actor.x, other.z - actor.z);
+                if (d < nearestDist) {
+                  nearestDist = d;
+                  nearestEnemy = other;
+                }
+              }
+
+              if (knockedMate && Math.hypot(knockedMate.x - actor.x, knockedMate.z - actor.z) < 28) {
+                actor.patrolTargetX = knockedMate.x;
+                actor.patrolTargetZ = knockedMate.z;
+                if (Math.hypot(knockedMate.x - actor.x, knockedMate.z - actor.z) < 2.6 && Math.random() < dt * 0.45) {
+                  knockedMate.knocked = false;
+                  knockedMate.hp = 35;
+                  knockedMate.bleedHp = 100;
+                  if (!knockedMate.isBot && knockedMate.ws && knockedMate.ws.readyState === WebSocket.OPEN) {
+                    knockedMate.ws.send(JSON.stringify({ type: 'revived', hp: 35, byName: actor.name }));
+                  }
+                }
+              } else if (distFromZone > room.zoneRadius * 0.85) {
+                actor.patrolTargetX = room.zoneX + (Math.random() - 0.5) * 45;
+                actor.patrolTargetZ = room.zoneZ + (Math.random() - 0.5) * 45;
+              } else if (nearestEnemy && nearestDist > 20) {
+                actor.patrolTargetX = nearestEnemy.x;
+                actor.patrolTargetZ = nearestEnemy.z;
+              } else if (actor.teamId === 'team_player') {
+                const humanLead = aliveActors.find((h) => !h.isBot && h.teamId === 'team_player' && !h.inPlane);
+                if (humanLead && Math.hypot(humanLead.x - actor.x, humanLead.z - actor.z) > 16) {
+                  actor.patrolTargetX = humanLead.x + (Math.random() - 0.5) * 8;
+                  actor.patrolTargetZ = humanLead.z + (Math.random() - 0.5) * 8;
+                }
+              } else if (Math.hypot(actor.patrolTargetX - actor.x, actor.patrolTargetZ - actor.z) < 5) {
+                actor.patrolTargetX = Math.max(-230, Math.min(230, actor.x + (Math.random() - 0.5) * 65));
+                actor.patrolTargetZ = Math.max(-230, Math.min(230, actor.z + (Math.random() - 0.5) * 65));
+              }
+
+              const dx = actor.patrolTargetX - actor.x;
+              const dz = actor.patrolTargetZ - actor.z;
+              const len = Math.hypot(dx, dz) || 1;
+              const speed = nearestEnemy ? 5.2 : 4.2;
+              actor.x = Math.max(-255, Math.min(255, actor.x + (dx / len) * speed * dt));
+              actor.z = Math.max(-255, Math.min(255, actor.z + (dz / len) * speed * dt));
+              actor.y = surfaceHeightAt(actor.x, actor.z);
+
+              // Bots loot nearby unclaimed Death Boxes!
+              for (const node of room.loot.values()) {
+                if (node.kind === 'death_box' && !node.claimed && Math.hypot(node.x - actor.x, node.z - actor.z) < 2.6) {
+                  node.claimed = true;
+                  actor.armor = Math.min(100, actor.armor + 30);
+                  actor.hp = Math.min(100, actor.hp + 25);
+                  if (node.deathLoot) actor.weapon = node.deathLoot.weapon;
+                  broadcast(room, { type: 'loot:claimed', lootId: node.id, byId: actor.id });
+                  break;
+                }
+              }
+
+              const tier = getMatchTierForLevel(room.targetLevel);
+              if (nearestEnemy) {
+                actor.yaw = Math.atan2(nearestEnemy.x - actor.x, nearestEnemy.z - actor.z);
+                actor.fireCooldownMs -= dt * 1000;
+                if (actor.fireCooldownMs <= 0) {
+                  actor.fireCooldownMs = tier.botReactionMs + Math.random() * 680;
+                  if (!nearestEnemy.isBot) {
+                    const aimLen = Math.hypot(
+                      nearestEnemy.x - actor.x,
+                      nearestEnemy.y - actor.y,
+                      nearestEnemy.z - actor.z
+                    ) || 1;
+                    broadcast(room, {
+                      type: 'tracer',
+                      fromId: actor.id,
+                      ox: actor.x,
+                      oy: actor.y + 1.45,
+                      oz: actor.z,
+                      dx: (nearestEnemy.x - actor.x) / aimLen,
+                      dy: (nearestEnemy.y - actor.y) / aimLen,
+                      dz: (nearestEnemy.z - actor.z) / aimLen,
+                      weapon: actor.weapon,
+                    });
+                  }
+                  const hitProb = nearestEnemy.isBot ? tier.botAccuracy * 1.35 : tier.botAccuracy;
+                  if (Math.random() < hitProb) {
+                    applyDamage(room, actor.id, nearestEnemy, 8 + Math.floor(room.targetLevel / 20), WEAPON_SPECS[actor.weapon].name);
+                  }
+                }
+              } else {
+                actor.yaw = Math.atan2(dx, dz);
+              }
             }
           }
         }
       }
 
       const aliveOnly = Array.from(room.actors.values()).filter((a) => a.alive);
+      const playersInPlane = aliveOnly.filter((a) => a.inPlane).length;
       const snapshot: RoomSnapshot = {
         roomId: room.id,
+        mapName: 'Himachal Pradesh',
         mode: room.mode,
+        matchTierName: room.matchTierName,
+        targetLevel: room.targetLevel,
+        matchPhase: room.matchPhase,
+        phaseCountdownSec: Math.ceil(room.phaseTimerSec),
+        planeProgress: Math.round(room.planeProgress * 1000) / 1000,
+        planeDistanceM: Math.round(room.planeProgress * PLANE_FLIGHT_METERS),
+        planeStartX: room.planeStartX,
+        planeStartZ: room.planeStartZ,
+        planeEndX: room.planeEndX,
+        planeEndZ: room.planeEndZ,
+        planeX: Math.round(room.planeX * 10) / 10,
+        planeY: room.planeY,
+        planeZ: Math.round(room.planeZ * 10) / 10,
+        planeYaw: room.planeYaw,
+        playersInPlane,
         phase: room.phase,
         aliveCount: aliveOnly.length,
         totalCount: room.actors.size,
@@ -878,7 +1301,18 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         zoneX: room.zoneX,
         zoneZ: room.zoneZ,
         zoneRadius: room.zoneRadius,
+        nextZoneX: room.nextZoneX,
+        nextZoneZ: room.nextZoneZ,
         nextZoneRadius: room.nextZoneRadius,
+        airdrops: Array.from(room.airdrops.values()).map((d) => ({
+          ...d,
+          y: Math.round(d.y * 10) / 10,
+        })),
+        redZone: {
+          ...room.redZone,
+          countdownSec: Math.ceil(room.redZone.countdownSec),
+          timerSec: Math.ceil(room.redZone.timerSec),
+        },
         elapsedSec: Math.floor(room.elapsedSec),
         remainingSec: Math.max(0, MATCH_DURATION_SEC - Math.floor(room.elapsedSec)),
         actors: aliveOnly.map((a) => ({
@@ -887,6 +1321,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           name: a.name,
           district: a.district,
           skinId: a.skinId,
+          equippedSkins: a.equippedSkins,
+          level: a.level,
           creatureId: a.creatureId,
           isBot: a.isBot,
           x: Math.round(a.x * 10) / 10,
@@ -899,6 +1335,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           knocked: a.knocked,
           bleedHp: Math.round(a.bleedHp),
           parachuting: a.parachuting,
+          inPlane: a.inPlane,
+          posture: a.posture,
           inVehicleId: a.inVehicleId,
           weapon: a.weapon,
           peekLean: Math.round(a.peekLean * 100) / 100,

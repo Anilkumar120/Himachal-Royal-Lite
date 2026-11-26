@@ -63,21 +63,55 @@ interface PlateauSpec {
   outerR: number;
 }
 
+export const PLANE_FLIGHT_METERS = 1400;
+
+export function createPlaneRoute(): {
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  yaw: number;
+} {
+  // Randomized full 360-degree 1,400m C-130 air corridor every single match
+  const angle = Math.random() * Math.PI * 2;
+  const halfLen = 260;
+  const startX = -Math.cos(angle) * halfLen;
+  const startZ = Math.sin(angle) * halfLen;
+  const endX = Math.cos(angle) * halfLen;
+  const endZ = -Math.sin(angle) * halfLen;
+  const yaw = Math.atan2(endX - startX, endZ - startZ);
+  return { startX, startZ, endX, endZ, yaw };
+}
+
 const PLATEAUS: PlateauSpec[] = [
   // Shimla Ridge
   { x: 168, z: -152, targetY: 20.5, innerR: 28, outerR: 62 },
   // Manali Solang Clearing
   { x: -172, z: -168, targetY: 17.5, innerR: 30, outerR: 64 },
+  // Lahaul-Spiti High Altitude Valley
+  { x: 18, z: -188, targetY: 23.5, innerR: 26, outerR: 58 },
+  // Chamba / Khajjiar Meadow
+  { x: -190, z: -102, targetY: 18.0, innerR: 24, outerR: 52 },
+  // Dharamshala Foothills
+  { x: -142, z: -42, targetY: 14.5, innerR: 24, outerR: 52 },
   // Kangra Fort Plateau
   { x: -176, z: 36, targetY: 14.0, innerR: 26, outerR: 56 },
+  // Kinnaur Kalpa Ridge
+  { x: 196, z: -52, targetY: 19.5, innerR: 24, outerR: 52 },
+  // Mandi Valley
+  { x: 52, z: -48, targetY: 10.5, innerR: 24, outerR: 52 },
   // Sujanpur Chaugan Meadow (flat open ground)
   { x: 0, z: -12, targetY: 6.0, innerR: 34, outerR: 68 },
   // Sujanpur Tira Palace Hill
   { x: 0, z: -68, targetY: 15.5, innerR: 16, outerR: 38 },
   // Hamirpur Ridge Compound
   { x: 168, z: 48, targetY: 11.5, innerR: 26, outerR: 58 },
+  // Bilaspur Lake Foothill
+  { x: -72, z: 105, targetY: 6.5, innerR: 24, outerR: 52 },
   // Una Foothill Plains & Depot
   { x: 6, z: 184, targetY: 2.8, innerR: 34, outerR: 66 },
+  // Solan / Sirmaur Pine Hills
+  { x: 142, z: 165, targetY: 12.0, innerR: 24, outerR: 52 },
 ];
 
 export function groundHeightAt(x: number, z: number): number {

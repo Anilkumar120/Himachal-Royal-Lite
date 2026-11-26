@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
+  Crown,
   LogIn,
   Map as MapIcon,
   Play,
@@ -15,35 +16,68 @@ import { GameHud } from './components/GameHud.tsx';
 import {
   ArmoryModal,
   AuthModal,
+  CustomizeControlsModal,
+  InGame3DMapModal,
   LeaderboardModal,
   SettingsModal,
   TacticalMapModal,
 } from './components/HubModals.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
-import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { PWAInstallButton, PWAUpdateBanner } from './components/PWAInstallButton.tsx';
+import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot } from './game/GameEngine.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import {
+  ALL_SKIN_CATALOG,
+  DEFAULT_EQUIPPED_SKINS,
   DEFAULT_GAME_SETTINGS,
+  getMatchTierForLevel,
   MATCH_MODES,
+  MOBILE_PRESET_LAYOUTS,
+  normalizeEquippedSkins,
   WEAPON_SPECS,
+  xpForLevel,
   type CreatureId,
   type DoorSyncState,
+  type EquippedSkins,
   type GameSettings,
   type HimachalDistrict,
   type KillFeedItem,
   type LeaderboardEntry,
   type LootNodeState,
   type MatchModeId,
+  type MatchPhase,
   type PlayerProfile,
   type RoomSnapshot,
+  type SkinCategory,
   type VehicleState,
   type VoiceChatMessage,
   type WeaponId,
 } from './shared/types.ts';
 
+const DEFAULT_UNLOCKED_SKINS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map(
+  (s) => s.id
+);
+
 const INITIAL_HUD: HudSnapshot = {
+  mapName: 'Himachal Pradesh',
+  matchPhase: 'warmup',
+  phaseCountdownSec: 45,
+  planeProgress: 0,
+  planeDistanceM: 0,
+  playersInPlane: 0,
+  inPlane: false,
+  freefalling: false,
+  canOpenParachute: false,
+  posture: 'stand',
+  planeX: -220,
+  planeZ: 220,
+  planeYaw: 0,
+  planeStartX: -220,
+  planeStartZ: 220,
+  planeEndX: 220,
+  planeEndZ: -220,
   hp: 100,
   armor: 25,
   aliveCount: 100,
@@ -66,22 +100,34 @@ const INITIAL_HUD: HudSnapshot = {
   bleedHp: 100,
   reviveProgress: 0,
   nearbyKnockedTeammate: null,
-  parachuting: true,
+  parachuting: false,
   inVehicle: null,
   nearbyVehicle: null,
   nearbyDoor: null,
   vehicleSpeedKmh: 0,
-  district: 'Shimla',
+  district: 'Sujanpur',
   matchMode: 'squad',
+  playerLevel: 1,
+  matchTierName: getMatchTierForLevel(1).name,
   zoneStage: 1,
   remainingSec: 600,
   outsideZoneWarning: false,
-  playerX: 168,
-  playerZ: -152,
+  playerX: 0,
+  playerZ: -12,
   playerYaw: 0,
   zoneX: 0,
   zoneZ: 0,
   zoneRadius: 265,
+  nextZoneX: 0,
+  nextZoneZ: 0,
+  nextZoneRadius: 175,
+  airdrops: [],
+  redZone: { active: false, x: 0, z: 0, radius: 46, countdownSec: 32, timerSec: 0 },
+  nearbyAirDrop: null,
+  nearbyFootprints: [],
+  lastKillEvent: null,
+  damageFlashSec: 0,
+  damageIndicatorAngleRad: 0,
   hitmarker: 'none',
   nearbyLoot: null,
   pointerLocked: false,
@@ -124,7 +170,18 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => {
     try {
       const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
-      return raw ? { ...DEFAULT_GAME_SETTINGS, ...(JSON.parse(raw) as Partial<GameSettings>) } : DEFAULT_GAME_SETTINGS;
+      if (!raw) return DEFAULT_GAME_SETTINGS;
+      const parsed = JSON.parse(raw) as Partial<GameSettings>;
+      const preset = parsed.fingerPreset ?? DEFAULT_GAME_SETTINGS.fingerPreset;
+      return {
+        ...DEFAULT_GAME_SETTINGS,
+        ...parsed,
+        fingerPreset: preset,
+        mobileLayout: {
+          ...MOBILE_PRESET_LAYOUTS[preset],
+          ...(parsed.mobileLayout ?? {}),
+        },
+      };
     } catch {
       return DEFAULT_GAME_SETTINGS;
     }
@@ -138,6 +195,9 @@ export default function App() {
   );
   const [selectedSkin, setSelectedSkin] = useState<string>(
     () => user?.equippedSkin ?? 'default'
+  );
+  const [equippedSkins, setEquippedSkins] = useState<EquippedSkins>(() =>
+    normalizeEquippedSkins(user?.equippedSkins)
   );
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>(
     () => user?.preferredWeapon ?? 'm416lite'
@@ -160,6 +220,10 @@ export default function App() {
     kills: number;
     placement: number;
     winnerName: string;
+    xpEarned?: number;
+    coinsEarned?: number;
+    leveledUp?: boolean;
+    newLevel?: number;
   } | null>(null);
 
   const [selectedZone, setSelectedZone] = useState<HimachalDistrict>('Shimla');
@@ -170,10 +234,14 @@ export default function App() {
   const [isTouchDevice, setIsTouchDevice] = useState(false);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
+  const [shopModalOpen, setShopModalOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [inGameMapOpen, setInGameMapOpen] = useState(false);
   const [lbModalOpen, setLbModalOpen] = useState(false);
   const [armoryModalOpen, setArmoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [customHudModalOpen, setCustomHudModalOpen] = useState(false);
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
@@ -195,6 +263,7 @@ export default function App() {
 
   useEffect(() => {
     if (user) {
+      setEquippedSkins(normalizeEquippedSkins(user.equippedSkins));
       try {
         localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(user));
       } catch {
@@ -213,8 +282,8 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
-    engineRef.current?.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl);
-  }, [selectedSkin, selectedCreature, faceDataUrl]);
+    engineRef.current?.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl, equippedSkins);
+  }, [selectedSkin, selectedCreature, faceDataUrl, equippedSkins]);
 
   useEffect(() => {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -375,8 +444,16 @@ export default function App() {
         id: 'guest_offline_local',
         name: 'PahadiScout',
         provider: 'guest',
+        registered: false,
         district: selectedZone,
+        level: 1,
+        xp: 0,
+        xpIntoLevel: 0,
+        xpForNextLevel: xpForLevel(1),
         coins: 0,
+        royalPassUnlocked: false,
+        unlockedSkins: DEFAULT_UNLOCKED_SKINS,
+        equippedSkins,
         ownedSkins: ['default'],
         equippedSkin: selectedSkin,
         creatureId: selectedCreature,
@@ -385,6 +462,7 @@ export default function App() {
         kills: 0,
         matches: 0,
       };
+      const prevLevel = activeUser.level ?? 1;
 
       setUser({
         ...activeUser,
@@ -415,8 +493,18 @@ export default function App() {
             const data = (await resp.json()) as {
               user?: PlayerProfile | null;
               entries?: LeaderboardEntry[];
+              progress?: { xpEarned: number; coinsEarned: number; leveledUp: boolean };
             };
-            if (data.user) setUser(data.user);
+            if (data.user) {
+              setUser(data.user);
+              setMatchResult({
+                ...res,
+                xpEarned: data.progress?.xpEarned,
+                coinsEarned: data.progress?.coinsEarned,
+                leveledUp: data.progress?.leveledUp ?? data.user.level > prevLevel,
+                newLevel: data.user.level,
+              });
+            }
             if (data.entries) setLeaderboard(data.entries);
             return;
           }
@@ -433,7 +521,7 @@ export default function App() {
         // ignore
       }
     },
-    [authToken, selectedCreature, selectedSkin, selectedWeapon, selectedZone, user]
+    [authToken, equippedSkins, selectedCreature, selectedSkin, selectedWeapon, selectedZone, user]
   );
 
   const matchEndRef = useRef(handleMatchCompleted);
@@ -448,6 +536,7 @@ export default function App() {
       onKillFeed: (item) => setKillFeed((prev) => [item, ...prev].slice(0, 4)),
       onMatchEnd: (res) => matchEndRef.current(res),
       onPauseRequest: () => {
+        setInGameMapOpen(false);
         setScreenMode((curr) => {
           if (curr === 'playing') {
             engine.setMode('paused');
@@ -460,6 +549,9 @@ export default function App() {
           return curr;
         });
       },
+      onMapToggle: () => {
+        setInGameMapOpen((open) => !open);
+      },
       sendWsMessage: (msg) => {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
           wsRef.current.send(JSON.stringify(msg));
@@ -467,7 +559,7 @@ export default function App() {
       },
     });
     engineRef.current = engine;
-    engine.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl);
+    engine.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl, equippedSkins);
 
     return () => {
       wsRef.current?.close();
@@ -485,8 +577,16 @@ export default function App() {
       id: `guest_${Date.now()}`,
       name: customName || 'PahadiScout',
       provider: 'guest',
+      registered: false,
       district: customDistrict || selectedZone,
+      level: 1,
+      xp: 0,
+      xpIntoLevel: 0,
+      xpForNextLevel: xpForLevel(1),
       coins: 0,
+      royalPassUnlocked: false,
+      unlockedSkins: DEFAULT_UNLOCKED_SKINS,
+      equippedSkins,
       ownedSkins: ['default', 'kullu_topi', 'snow_leopard', 'shimla_crimson', 'kangra_obsidian'],
       equippedSkin: selectedSkin,
       creatureId: selectedCreature,
@@ -522,6 +622,52 @@ export default function App() {
     }
   };
 
+  const handleRegister = async (name: string, password: string, district: HimachalDistrict) => {
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, password, district }),
+      });
+      const data = (await res.json()) as { token?: string; user?: PlayerProfile; error?: string };
+      if (!res.ok || !data.user || !data.token) {
+        setAuthError(data.error ?? 'Registration failed.');
+        return;
+      }
+      setAuthToken(data.token);
+      setUser(data.user);
+      setSelectedZone(data.user.district);
+      setAuthPromptReason(null);
+      setAuthModalOpen(false);
+    } catch {
+      setAuthError('Network error while creating warrior account.');
+    }
+  };
+
+  const handlePasswordLogin = async (name: string, password: string) => {
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, password }),
+      });
+      const data = (await res.json()) as { token?: string; user?: PlayerProfile; error?: string };
+      if (!res.ok || !data.user || !data.token) {
+        setAuthError(data.error ?? 'Invalid warrior name or password.');
+        return;
+      }
+      setAuthToken(data.token);
+      setUser(data.user);
+      setSelectedZone(data.user.district);
+      setAuthPromptReason(null);
+      setAuthModalOpen(false);
+    } catch {
+      setAuthError('Network error while signing in.');
+    }
+  };
+
   const handleLogout = () => {
     setAuthToken(null);
     setUser(null);
@@ -533,7 +679,9 @@ export default function App() {
   };
 
   const syncCustomization = async (updates: {
+    name?: string;
     skinId?: string;
+    equippedSkins?: Partial<EquippedSkins>;
     creatureId?: CreatureId;
     preferredWeapon?: WeaponId;
   }) => {
@@ -554,6 +702,39 @@ export default function App() {
     }
   };
 
+  const handleEquipSlotSkin = (category: SkinCategory, skinId: string) => {
+    const next: EquippedSkins = { ...equippedSkins, [category]: skinId };
+    setEquippedSkins(next);
+    if (user) {
+      setUser({ ...user, equippedSkins: next });
+    }
+    syncCustomization({ equippedSkins: { [category]: skinId } });
+  };
+
+  const handleRenamePlayer = async (newName: string) => {
+    if (!user) return;
+    if (authToken && navigator.onLine) {
+      try {
+        const r = await fetch('/api/profile/customize', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ name: newName }),
+        });
+        const d = await r.json();
+        if (d.user) {
+          setUser(d.user);
+          return;
+        }
+      } catch {
+        // fallback local
+      }
+    }
+    setUser({ ...user, name: newName });
+  };
+
   const pushVoiceCaption = useCallback((msg: VoiceChatMessage) => {
     setVoiceMessages((prev) => [msg, ...prev].slice(0, 4));
   }, []);
@@ -562,18 +743,33 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
 
+    // Require registration/login first so player keeps custom name & Level 1-100 progress
+    if (!user) {
+      setMapModalOpen(false);
+      setAuthError(null);
+      setAuthPromptReason(
+        'Register your warrior name first so your Level (1–100), Coins & Skins save permanently!'
+      );
+      setAuthModalOpen(true);
+      return;
+    }
+
     setMapModalOpen(false);
+    setInGameMapOpen(false);
     setKillFeed([]);
     setVoiceMessages([]);
     setMatchResult(null);
 
     let activeToken = authToken;
     let activeUser = user;
-    if (!activeUser || (!activeToken && navigator.onLine && !offlineMode)) {
+    if (!activeToken && navigator.onLine && !offlineMode) {
       const session = await ensureGuestSession();
       activeToken = session.token;
       activeUser = session.profile;
     }
+
+    const activeEquipped = normalizeEquippedSkins(activeUser.equippedSkins ?? equippedSkins);
+    const activeLevel = activeUser.level ?? 1;
 
     const useOffline = offlineMode || !navigator.onLine;
     if (wsRef.current) {
@@ -587,7 +783,9 @@ export default function App() {
         matchMode: selectedMode,
         playerId: activeUser.id,
         playerName: activeUser.name,
+        playerLevel: activeLevel,
         skinId: selectedSkin,
+        equippedSkins: activeEquipped,
         creatureId: selectedCreature,
         startingWeapon: selectedWeapon,
         faceDataUrl,
@@ -610,7 +808,9 @@ export default function App() {
           mode: selectedMode,
           dropZone: selectedZone,
           name: activeUser?.name ?? 'PahadiScout',
+          level: activeLevel,
           skinId: selectedSkin,
+          equippedSkins: activeEquipped,
           creatureId: selectedCreature,
           weapon: selectedWeapon,
         })
@@ -627,11 +827,22 @@ export default function App() {
             playerId: String(msg.actorId),
             teamId: String(msg.teamId ?? 'team_player'),
             playerName: activeUser?.name ?? 'PahadiScout',
+            playerLevel: Number(msg.targetLevel ?? activeLevel),
             skinId: selectedSkin,
+            equippedSkins: activeEquipped,
             creatureId: selectedCreature,
             startingWeapon: selectedWeapon,
             faceDataUrl,
             dropZone: selectedZone,
+            matchPhase: (msg.matchPhase as MatchPhase) ?? 'warmup',
+            phaseCountdownSec: Number(msg.phaseCountdownSec ?? 45),
+            planeRoute: msg.planeRoute as {
+              startX: number;
+              startZ: number;
+              endX: number;
+              endZ: number;
+              yaw: number;
+            },
             spawnOverride: msg.spawn as { x: number; y: number; z: number },
             initialLoot: msg.loot as LootNodeState[],
             initialVehicles: msg.vehicles as VehicleState[],
@@ -654,8 +865,11 @@ export default function App() {
             Number(msg.hp),
             Number(msg.armor),
             Boolean(msg.knocked),
-            Number(msg.bleedHp ?? 100)
+            Number(msg.bleedHp ?? 100),
+            typeof msg.fromId === 'string' ? msg.fromId : undefined
           );
+        } else if (msg.type === 'artillery') {
+          engine.spawnArtilleryVisual(Number(msg.x), Number(msg.y), Number(msg.z));
         } else if (msg.type === 'revived') {
           engine.applyServerRevive(Number(msg.hp ?? 35));
           pushVoiceCaption({
@@ -671,6 +885,8 @@ export default function App() {
           engine.syncDoorFromServer(String(msg.doorId), Boolean(msg.open));
         } else if (msg.type === 'loot:claimed') {
           engine.markLootClaimed(String(msg.lootId));
+        } else if (msg.type === 'loot:spawned' && msg.node) {
+          engine.spawnLootFromServer(msg.node as LootNodeState);
         } else if (msg.type === 'voice:pack') {
           const text = String(msg.text ?? '');
           if (text) {
@@ -695,12 +911,22 @@ export default function App() {
             audio.play().catch(() => {});
           }
         } else if (msg.type === 'kill') {
+          const killerName = String(msg.killer);
+          const victimName = String(msg.victim);
+          const weaponName = String(msg.weapon);
+          if (killerName === (activeUser?.name ?? 'PahadiScout')) {
+            engine.triggerOnlineKillEffect(
+              victimName,
+              weaponName,
+              typeof msg.victimId === 'string' ? msg.victimId : undefined
+            );
+          }
           setKillFeed((prev) => [
             {
               id: String(msg.id),
-              killer: String(msg.killer),
-              victim: String(msg.victim),
-              weapon: String(msg.weapon),
+              killer: killerName,
+              victim: victimName,
+              weapon: weaponName,
               timestamp: Date.now(),
             },
             ...prev.slice(0, 3),
@@ -717,7 +943,9 @@ export default function App() {
         matchMode: selectedMode,
         playerId: activeUser?.id ?? 'local_player',
         playerName: activeUser?.name ?? 'PahadiScout',
+        playerLevel: activeLevel,
         skinId: selectedSkin,
+        equippedSkins: activeEquipped,
         creatureId: selectedCreature,
         startingWeapon: selectedWeapon,
         faceDataUrl,
@@ -728,6 +956,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     authToken,
+    equippedSkins,
     faceDataUrl,
     offlineMode,
     pushVoiceCaption,
@@ -745,10 +974,12 @@ export default function App() {
       if (
         screenMode === 'title' &&
         !authModalOpen &&
+        !shopModalOpen &&
         !mapModalOpen &&
         !lbModalOpen &&
         !armoryModalOpen &&
         !settingsModalOpen &&
+        !customHudModalOpen &&
         (e.code === 'Enter' || e.code === 'Space')
       ) {
         e.preventDefault();
@@ -760,10 +991,12 @@ export default function App() {
   }, [
     screenMode,
     authModalOpen,
+    shopModalOpen,
     mapModalOpen,
     lbModalOpen,
     armoryModalOpen,
     settingsModalOpen,
+    customHudModalOpen,
     deployMatch,
   ]);
 
@@ -825,46 +1058,74 @@ export default function App() {
     stopMicCapture();
     wsRef.current?.close();
     wsRef.current = null;
+    setInGameMapOpen(false);
     engineRef.current?.setMode('title');
     setScreenMode('title');
   };
 
   const activeModeSpec = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
+  const isMobileUi =
+    settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0f1722] font-sans text-slate-100">
       <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
 
       <OfflineIndicator pendingSyncCount={pendingSyncCount} />
+      <PWAUpdateBanner />
 
       {screenMode === 'title' && (
-        <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-4 sm:p-6">
-          <div className="pointer-events-auto flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+        <div className="hr-safe-pad hr-lobby-wrap pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-6">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="flex items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-950/90 px-3 py-2 text-xs font-bold text-slate-100 hover:border-amber-400"
+                onClick={() => {
+                  setAuthPromptReason(null);
+                  setAuthModalOpen(true);
+                }}
+                className="flex items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-amber-400 sm:px-3 sm:py-2"
               >
                 <LogIn className="h-4 w-4 text-amber-400" />
-                <span>{user ? `${user.name} · ${user.district}` : 'Free Login (Google / FB / Guest)'}</span>
+                <span>
+                  {user
+                    ? `${user.name} · Lv.${user.level ?? 1} · ${user.coins ?? 0}c`
+                    : 'Register / Sign In (Save Lv.1-100)'}
+                </span>
               </button>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setShopModalOpen(true)}
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/15 px-2.5 py-1.5 text-xs font-black uppercase text-amber-300 hover:bg-amber-500/25 sm:px-3 sm:py-2"
+                >
+                  <Crown className="h-4 w-4 text-amber-400" />
+                  <span>Pass &amp; Spin</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSettingsModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-950/90 px-3 py-2 text-xs font-bold text-slate-200 hover:border-amber-400"
+                className="flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-amber-400 sm:px-3 sm:py-2"
                 aria-label="Open Settings"
               >
                 <Settings className="h-4 w-4 text-sky-400" />
                 <span className="hidden sm:inline">Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomHudModalOpen(true)}
+                className="hidden items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-950/90 px-3 py-2 text-xs font-bold text-emerald-300 hover:border-emerald-400 sm:flex"
+              >
+                <span>{settings.fingerPreset.replace('finger', 'F')} HUD</span>
               </button>
             </div>
 
             <PWAInstallButton />
           </div>
 
-          <div className="my-auto flex flex-col items-center text-center">
-            <svg viewBox="0 0 560 132" className="w-full max-w-lg drop-shadow-2xl">
+          <div className="hr-lobby-card my-auto flex flex-col items-center text-center">
+            <svg viewBox="0 0 560 132" className="hr-title-hero w-full max-w-lg drop-shadow-2xl">
               <defs>
                 <linearGradient id="goldTitle" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#fde68a" />
@@ -889,11 +1150,11 @@ export default function App() {
                 y="100"
                 textAnchor="middle"
                 fill="#f8fafc"
-                fontSize="14.5"
+                fontSize="13.5"
                 fontWeight="800"
-                letterSpacing="4"
+                letterSpacing="3"
               >
-                100 PLAYERS · 10 MIN 4-ZONE · FREE · SHIMLA · MANALI
+                MAP: HIMACHAL PRADESH (13 STATES) · LV.1–100 TIER MATCHMAKING
               </text>
               <rect x="120" y="114" width="320" height="2" fill="#f59e0b" fillOpacity="0.45" />
             </svg>
@@ -905,7 +1166,7 @@ export default function App() {
                   key={m.id}
                   type="button"
                   onClick={() => setSelectedMode(m.id)}
-                  className={`rounded-lg border px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wide transition ${
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide transition sm:px-3 sm:py-1.5 ${
                     selectedMode === m.id
                       ? 'border-amber-400 bg-amber-500 text-slate-950'
                       : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
@@ -916,43 +1177,62 @@ export default function App() {
               ))}
             </div>
 
-            <div className="pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-3">
+            <div className="pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={deployMatch}
-                className="flex items-center gap-2.5 rounded-xl border-2 border-amber-300 bg-amber-500 px-8 py-3.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-xl transition hover:bg-amber-400 active:scale-95"
+                className="flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500 px-6 py-3 text-xs font-black uppercase tracking-widest text-slate-950 shadow-xl transition hover:bg-amber-400 active:scale-95 sm:px-8 sm:py-3.5 sm:text-sm"
               >
                 <Play className="h-4 w-4 fill-slate-950" />
-                Drop {activeModeSpec.shortLabel} ({selectedZone})
+                {user
+                  ? `Play (${activeModeSpec.shortLabel} · Lv.${user.level ?? 1})`
+                  : `Register & Play (${activeModeSpec.shortLabel})`}
               </button>
               <button
                 type="button"
                 onClick={() => setArmoryModalOpen(true)}
-                className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-slate-950/90 px-5 py-3.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 hover:bg-slate-900"
+                className="flex items-center gap-1.5 rounded-xl border border-amber-400/60 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-amber-300 hover:bg-slate-900 sm:px-5 sm:py-3.5"
               >
                 <Sparkles className="h-4 w-4" />
-                Creature / Guns / Face
+                7-Slot Skins &amp; Face
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    setAuthPromptReason('Register or sign in first to open Crates, Spin (1x–10x) & Royal Pass!');
+                    setAuthModalOpen(true);
+                  } else {
+                    setShopModalOpen(true);
+                  }
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-emerald-300 hover:bg-slate-900 sm:px-5 sm:py-3.5"
+              >
+                <Crown className="h-4 w-4" />
+                Crates &amp; Spin (1-10x)
               </button>
               <button
                 type="button"
                 onClick={() => setMapModalOpen(true)}
-                className="flex items-center gap-2 rounded-xl border border-slate-600 bg-slate-950/90 px-5 py-3.5 text-xs font-extrabold uppercase tracking-wider text-slate-100 hover:border-amber-400"
+                className="flex items-center gap-1.5 rounded-xl border border-slate-600 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-100 hover:border-amber-400 sm:px-5 sm:py-3.5"
               >
                 <MapIcon className="h-4 w-4 text-sky-400" />
-                Map & Squad
+                Himachal Map
               </button>
             </div>
 
-            <p className="mt-3 rounded-md bg-slate-950/75 px-3 py-1 text-[11px] font-medium tracking-wider text-slate-300">
-              Gun: {WEAPON_SPECS[selectedWeapon].name} · Q/E Peek · F Open House Door / Loot / Car · G/B Grenades
+            <p className="mt-2.5 rounded-md bg-slate-950/75 px-3 py-1 text-[10px] font-medium tracking-wider text-slate-300 sm:text-[11px]">
+              {isMobileUi
+                ? `Tier: ${getMatchTierForLevel(user?.level ?? 1).name} · Gun: ${WEAPON_SPECS[selectedWeapon].name} · Touch 360° Look`
+                : `Tier: ${getMatchTierForLevel(user?.level ?? 1).name} · Gun: ${WEAPON_SPECS[selectedWeapon].name} · F Loot Death Crates & Doors · M 3D Map`}
             </p>
           </div>
 
-          <div className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-700/90 bg-slate-950/92 px-3 py-2 shadow-2xl">
+          <div className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-950/92 px-2.5 py-1.5 shadow-2xl sm:gap-2 sm:px-3 sm:py-2">
             <button
               type="button"
               onClick={() => setMapModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 sm:px-3"
             >
               <Users className="h-3.5 w-3.5 text-sky-400" />
               {offlineMode || !isOnline ? `Offline · ${activeModeSpec.shortLabel}` : `Room: ${roomCode}`}
@@ -964,7 +1244,7 @@ export default function App() {
                 fetchLeaderboard(lbFilter);
                 setLbModalOpen(true);
               }}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 sm:px-3"
             >
               <Trophy className="h-3.5 w-3.5 text-amber-400" />
               Leaderboard
@@ -973,67 +1253,82 @@ export default function App() {
             <button
               type="button"
               onClick={() => setArmoryModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-slate-800"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-slate-800 sm:px-3"
             >
               <Crosshair className="h-3.5 w-3.5" />
-              All Guns & Face
+              Guns &amp; Armory
             </button>
             <div className="h-4 w-px bg-slate-700" />
             <button
               type="button"
               onClick={() => setSettingsModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold uppercase text-amber-300 hover:bg-slate-800"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold uppercase text-amber-300 hover:bg-slate-800 sm:px-3"
             >
               <Settings className="h-3.5 w-3.5" />
-              {settings.quality}
+              {settings.quality} · {settings.controlMode}
             </button>
           </div>
         </div>
       )}
 
       {screenMode === 'playing' && (
-        <GameHud
-          hud={hud}
-          settings={settings}
-          killFeed={killFeed}
-          voiceMessages={voiceMessages}
-          muted={muted}
-          isTouchDevice={isTouchDevice}
-          onToggleMute={toggleMute}
-          onPause={() => {
-            engineRef.current?.setMode('paused');
-            setScreenMode('paused');
-          }}
-          onOpenSettings={() => {
-            engineRef.current?.setMode('paused');
-            setScreenMode('paused');
-            setSettingsModalOpen(true);
-          }}
-          onToggleMic={() =>
-            setSettings((prev) => ({ ...prev, micEnabled: !prev.micEnabled }))
-          }
-          onChangeVoiceChannel={(channel) =>
-            setSettings((prev) => ({ ...prev, voiceChannel: channel }))
-          }
-          onSendVoicePack={handleSendVoicePack}
-          onMobileMove={(x, z) => engineRef.current?.setMobileMove(x, z)}
-          onMobileAim={(dx, dy) => engineRef.current?.addMobileAim(dx, dy)}
-          onMobileFire={(firing) => engineRef.current?.setMobileFiring(firing)}
-          onPeek={(dir, active) => engineRef.current?.setPeekInput(dir, active)}
-          onScope={() => engineRef.current?.toggleScope()}
-          onJump={() => engineRef.current?.triggerJump()}
-          onReload={() => engineRef.current?.triggerReload()}
-          onMedkit={() => engineRef.current?.triggerMedkit()}
-          onThrowGrenade={(kind) => engineRef.current?.throwGrenade(kind)}
-          onReviveHold={(holding) => engineRef.current?.setReviveHeld(holding)}
-          onInteract={() => engineRef.current?.triggerInteract()}
-          onToggleDoor={() => engineRef.current?.toggleNearbyDoor()}
-          onToggleVehicle={() => engineRef.current?.toggleVehicle()}
-          onSwitchWeapon={(w) => engineRef.current?.switchWeaponById(w)}
-        />
+        <>
+          <GameHud
+            hud={hud}
+            settings={settings}
+            killFeed={killFeed}
+            voiceMessages={voiceMessages}
+            muted={muted}
+            isTouchDevice={isTouchDevice}
+            onToggleMute={toggleMute}
+            onPause={() => {
+              setInGameMapOpen(false);
+              engineRef.current?.setMode('paused');
+              setScreenMode('paused');
+            }}
+            onOpenSettings={() => {
+              setInGameMapOpen(false);
+              engineRef.current?.setMode('paused');
+              setScreenMode('paused');
+              setSettingsModalOpen(true);
+            }}
+            onOpenMap={() => setInGameMapOpen(true)}
+            onToggleMic={() =>
+              setSettings((prev) => ({ ...prev, micEnabled: !prev.micEnabled }))
+            }
+            onChangeVoiceChannel={(channel) =>
+              setSettings((prev) => ({ ...prev, voiceChannel: channel }))
+            }
+            onSendVoicePack={handleSendVoicePack}
+            onMobileMove={(x, z) => engineRef.current?.setMobileMove(x, z)}
+            onMobileAim={(dx, dy) => engineRef.current?.addMobileAim(dx, dy)}
+            onMobileFire={(firing) => engineRef.current?.setMobileFiring(firing)}
+            onPeek={(dir, active) => engineRef.current?.setPeekInput(dir, active)}
+            onScope={() => engineRef.current?.toggleScope()}
+            onJump={() => engineRef.current?.triggerJump()}
+            onSkipWarmup={() => engineRef.current?.skipWarmup()}
+            onPlaneJump={() => engineRef.current?.jumpFromPlane()}
+            onOpenParachute={() => engineRef.current?.openParachute()}
+            onToggleCrouch={() => engineRef.current?.toggleCrouch()}
+            onToggleProne={() => engineRef.current?.toggleProne()}
+            onReload={() => engineRef.current?.triggerReload()}
+            onMedkit={() => engineRef.current?.triggerMedkit()}
+            onThrowGrenade={(kind) => engineRef.current?.throwGrenade(kind)}
+            onReviveHold={(holding) => engineRef.current?.setReviveHeld(holding)}
+            onInteract={() => engineRef.current?.triggerInteract()}
+            onToggleDoor={() => engineRef.current?.toggleNearbyDoor()}
+            onToggleVehicle={() => engineRef.current?.toggleVehicle()}
+            onSwitchWeapon={(w) => engineRef.current?.switchWeaponById(w)}
+          />
+          <InGame3DMapModal
+            open={inGameMapOpen}
+            hud={hud}
+            onClose={() => setInGameMapOpen(false)}
+          />
+        </>
       )}
 
-      {screenMode === 'paused' && !settingsModalOpen && (
+      {screenMode === 'paused' && !settingsModalOpen && !customHudModalOpen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4">
           <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-6 text-center shadow-2xl">
             <h2 className="text-lg font-black uppercase tracking-wider text-amber-400">
@@ -1073,10 +1368,10 @@ export default function App() {
       )}
 
       {screenMode === 'ended' && matchResult && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4">
-          <div className="w-full max-w-md rounded-xl border border-amber-500/60 bg-slate-900 p-6 text-center shadow-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
+          <div className="hr-modal-panel w-full max-w-md rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-center shadow-2xl sm:p-6">
             <Shield className="mx-auto h-10 w-10 text-amber-400" />
-            <h2 className="mt-2 text-2xl font-black uppercase tracking-wider text-amber-400">
+            <h2 className="mt-2 text-xl font-black uppercase tracking-wider text-amber-400 sm:text-2xl">
               {matchResult.won ? 'Sher-e-Himachal Victory!' : 'Squad Eliminated'}
             </h2>
             <p className="mt-1 text-xs text-slate-300">
@@ -1085,7 +1380,7 @@ export default function App() {
                 : `Eliminated by ${matchResult.winnerName} · Rank #${matchResult.placement} / 100`}
             </p>
 
-            <div className="mt-5 grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+            <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
               <div>
                 <div className="text-[10px] font-bold uppercase text-slate-400">Rank</div>
                 <div className="font-mono text-lg font-extrabold text-white">
@@ -1098,9 +1393,31 @@ export default function App() {
                   {matchResult.kills}
                 </div>
               </div>
+              {(matchResult.xpEarned !== undefined || matchResult.coinsEarned !== undefined) && (
+                <>
+                  <div className="border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-bold uppercase text-slate-400">XP Gained</div>
+                    <div className="font-mono text-sm font-extrabold text-sky-300">
+                      +{matchResult.xpEarned ?? 0} XP
+                    </div>
+                  </div>
+                  <div className="border-t border-slate-800 pt-2">
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Coins Earned</div>
+                    <div className="font-mono text-sm font-extrabold text-amber-300">
+                      +{matchResult.coinsEarned ?? 0} Coins
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="mt-5 flex gap-2.5">
+            {matchResult.leveledUp && (
+              <div className="mt-3 rounded-lg border border-emerald-400/60 bg-emerald-950/50 px-3 py-2 text-xs font-black uppercase text-emerald-300">
+                LEVEL UP! Reached Level {matchResult.newLevel ?? user?.level} — Check Royal Pass &amp; Rewards!
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={deployMatch}
@@ -1109,6 +1426,19 @@ export default function App() {
                 <RotateCcw className="h-4 w-4" />
                 Play Again
               </button>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    returnToTitle();
+                    setShopModalOpen(true);
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-slate-950 px-4 py-3 text-xs font-black uppercase text-amber-300 hover:bg-slate-800"
+                >
+                  <Crown className="h-4 w-4" />
+                  Pass &amp; Spin
+                </button>
+              )}
               <button
                 type="button"
                 onClick={returnToTitle}
@@ -1124,15 +1454,32 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         providers={providers}
-        onClose={() => setAuthModalOpen(false)}
+        promptReason={authPromptReason}
+        onClose={() => {
+          setAuthPromptReason(null);
+          setAuthModalOpen(false);
+        }}
+        onRegister={handleRegister}
+        onLogin={handlePasswordLogin}
         onGuestLogin={async (name, district) => {
           await ensureGuestSession(name, district);
           setSelectedZone(district);
+          setAuthPromptReason(null);
           setAuthModalOpen(false);
         }}
         onOAuthLogin={handleOAuthLogin}
         authError={authError}
       />
+
+      {shopModalOpen && user && (
+        <ShopAndPassModal
+          user={user}
+          authToken={authToken}
+          onUpdateUser={(next) => setUser(next)}
+          onEquipSlotSkin={handleEquipSlotSkin}
+          onClose={() => setShopModalOpen(false)}
+        />
+      )}
 
       <TacticalMapModal
         open={mapModalOpen}
@@ -1167,6 +1514,7 @@ export default function App() {
         user={user}
         selectedCreature={selectedCreature}
         selectedSkin={selectedSkin}
+        equippedSkins={equippedSkins}
         selectedWeapon={selectedWeapon}
         faceDataUrl={faceDataUrl}
         onClose={() => setArmoryModalOpen(false)}
@@ -1178,11 +1526,13 @@ export default function App() {
           setSelectedSkin(s);
           syncCustomization({ skinId: s });
         }}
+        onEquipSlotSkin={handleEquipSlotSkin}
         onSelectWeapon={(w) => {
           setSelectedWeapon(w);
           syncCustomization({ preferredWeapon: w });
         }}
         onUpdateFace={handleUpdateFace}
+        onRenamePlayer={handleRenamePlayer}
       />
 
       <SettingsModal
@@ -1190,9 +1540,27 @@ export default function App() {
         settings={settings}
         user={user}
         onUpdateSettings={setSettings}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={() => {
+          setAuthPromptReason(null);
+          setAuthModalOpen(true);
+        }}
+        onOpenCustomizeHud={() => setCustomHudModalOpen(true)}
         onLogout={handleLogout}
         onClose={() => setSettingsModalOpen(false)}
+      />
+
+      <CustomizeControlsModal
+        open={customHudModalOpen}
+        fingerPreset={settings.fingerPreset}
+        layout={settings.mobileLayout}
+        onSave={(preset, layout) =>
+          setSettings((prev) => ({
+            ...prev,
+            fingerPreset: preset,
+            mobileLayout: layout,
+          }))
+        }
+        onClose={() => setCustomHudModalOpen(false)}
       />
     </div>
   );

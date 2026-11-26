@@ -8,6 +8,7 @@ export interface ProceduralTextureSet {
   pahadiWall: THREE.CanvasTexture;
   kulluWeave: THREE.CanvasTexture;
   crateWood: THREE.CanvasTexture;
+  airDropCrate: THREE.CanvasTexture;
   grassBlade: THREE.CanvasTexture;
   snowSurface: THREE.CanvasTexture;
   pineBark: THREE.CanvasTexture;
@@ -36,21 +37,21 @@ function configureTexture(
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
 
-  // 1. Terrain micro-detail
+  // 1. Lush Alpine Meadow & Terrain Micro-Detail
   const terrCanvas = document.createElement('canvas');
   terrCanvas.width = 256;
   terrCanvas.height = 256;
   const tCtx = terrCanvas.getContext('2d')!;
-  tCtx.fillStyle = '#dadfd4';
+  tCtx.fillStyle = '#e4ece0';
   tCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3600; i++) {
+  for (let i = 0; i < 4200; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 256;
-    const v = 180 + Math.floor(Math.random() * 64);
-    tCtx.fillStyle = `rgb(${v},${v + 5},${v - 7})`;
+    const v = 188 + Math.floor(Math.random() * 60);
+    tCtx.fillStyle = i % 7 === 0 ? `rgb(${v - 18},${v + 12},${v - 24})` : `rgb(${v},${v + 7},${v - 8})`;
     tCtx.fillRect(x, y, 2, 2);
   }
-  const terrainDetail = configureTexture(terrCanvas, 36, 36, aniso);
+  const terrainDetail = configureTexture(terrCanvas, 42, 42, aniso);
 
   // 2. Stone Masonry
   const stoneCanvas = document.createElement('canvas');
@@ -163,22 +164,46 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   cCtx.fillRect(28, 58, 72, 12);
   const crateWood = configureTexture(crCanvas, 1, 1, aniso);
 
-  // 8. Real Grass Tuft Alpha Cutout Texture
+  // 7b. Iconic BGMI Red-Blue Air Drop Supply Crate Texture
+  const adCanvas = document.createElement('canvas');
+  adCanvas.width = 256;
+  adCanvas.height = 256;
+  const adCtx = adCanvas.getContext('2d')!;
+  adCtx.fillStyle = '#b91c1c';
+  adCtx.fillRect(0, 0, 256, 256);
+  adCtx.fillStyle = '#1d4ed8';
+  adCtx.fillRect(0, 0, 256, 84);
+  adCtx.fillStyle = '#facc15';
+  adCtx.fillRect(0, 82, 256, 10);
+  adCtx.strokeStyle = '#7f1d1d';
+  adCtx.lineWidth = 10;
+  adCtx.strokeRect(6, 6, 244, 244);
+  adCtx.fillStyle = '#f8fafc';
+  adCtx.font = 'bold 34px sans-serif';
+  adCtx.textAlign = 'center';
+  adCtx.fillText('SUPPLY', 128, 178);
+  const airDropCrate = configureTexture(adCanvas, 1, 1, aniso);
+
+  // 8. Lush Natural Himachal Grass Tuft Alpha Cutout Texture
   const gCanvas = document.createElement('canvas');
   gCanvas.width = 128;
   gCanvas.height = 128;
   const gCtx = gCanvas.getContext('2d')!;
   gCtx.clearRect(0, 0, 128, 128);
-  for (let i = 0; i < 14; i++) {
-    const bx = 12 + i * 8 + (Math.random() - 0.5) * 6;
-    const bh = 68 + Math.random() * 52;
-    const lean = (Math.random() - 0.5) * 26;
+  for (let i = 0; i < 22; i++) {
+    const bx = 6 + (i / 21) * 116 + (Math.random() - 0.5) * 4;
+    const bh = 62 + Math.random() * 62;
+    const lean = (Math.random() - 0.5) * 28;
+    const grad = gCtx.createLinearGradient(bx, 128, bx + lean, 128 - bh);
+    grad.addColorStop(0, '#2e5c1a');
+    grad.addColorStop(0.55, i % 2 === 0 ? '#4f8f24' : '#5ea82a');
+    grad.addColorStop(1, '#9be038');
     gCtx.beginPath();
-    gCtx.moveTo(bx - 5, 128);
+    gCtx.moveTo(bx - 4.2, 128);
     gCtx.quadraticCurveTo(bx + lean * 0.4, 128 - bh * 0.6, bx + lean, 128 - bh);
-    gCtx.lineTo(bx + 5, 128);
+    gCtx.lineTo(bx + 4.2, 128);
     gCtx.closePath();
-    gCtx.fillStyle = i % 2 === 0 ? '#4d7c0f' : '#65a30d';
+    gCtx.fillStyle = grad;
     gCtx.fill();
   }
   const grassBlade = new THREE.CanvasTexture(gCanvas);
@@ -235,7 +260,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const pineNeedles = configureTexture(nCanvas, 3, 2, aniso);
 
-  // 12. Himalayan Craggy Granite Rock Texture (Speckled quartz, cracks & alpine moss)
+  // 12. Himalayan Craggy Granite Rock Texture
   const rCanvas = document.createElement('canvas');
   rCanvas.width = 256;
   rCanvas.height = 256;
@@ -248,11 +273,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     const tone = 75 + Math.floor(Math.random() * 90);
     rCtx.fillStyle =
       i % 19 === 0
-        ? '#516343' // subtle moss speck
+        ? '#516343'
         : `rgb(${tone},${tone + 2},${tone + 5})`;
     rCtx.fillRect(rx, ry, 2 + (i % 4), 2 + (i % 3));
   }
-  // Natural fracture cracks
   rCtx.strokeStyle = 'rgba(30, 32, 36, 0.55)';
   rCtx.lineWidth = 2;
   for (let c = 0; c < 12; c++) {
@@ -281,7 +305,6 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dCtx.strokeRect(4, 4, 120, 248);
   dCtx.strokeRect(18, 18, 92, 92);
   dCtx.strokeRect(18, 128, 92, 108);
-  // Brass handle & iron latch
   dCtx.fillStyle = '#f59e0b';
   dCtx.fillRect(92, 118, 14, 24);
   const carvedDoor = configureTexture(dCanvas, 1, 1, aniso);
@@ -294,6 +317,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     pahadiWall,
     kulluWeave,
     crateWood,
+    airDropCrate,
     grassBlade,
     snowSurface,
     pineBark,
@@ -308,6 +332,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       pahadiWall.dispose();
       kulluWeave.dispose();
       crateWood.dispose();
+      airDropCrate.dispose();
       grassBlade.dispose();
       snowSurface.dispose();
       pineBark.dispose();

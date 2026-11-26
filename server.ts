@@ -5,16 +5,30 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { COSMETIC_CATALOG, CREATURE_CATALOG, type HimachalDistrict } from './src/shared/types.ts';
+import {
+  ALL_SKIN_CATALOG,
+  CLASSIC_CRATE_COST,
+  COSMETIC_CATALOG,
+  CREATURE_CATALOG,
+  PREMIUM_CRATE_COST,
+  ROYAL_PASS_COST,
+  SPIN_UNIT_COST,
+  type HimachalDistrict,
+} from './src/shared/types.ts';
 import { attachMultiplayerServer } from './server/multiplayer.ts';
 import {
+  buyRoyalPass,
   createOrUpdateUser,
   getLeaderboard,
   getUserById,
+  loginUser,
+  openCrate,
   recordMatchResult,
+  registerUser,
   sanitizeDistrict,
   sanitizeName,
   signSessionToken,
+  spinLuckyWheel,
   updateUserCustomization,
   verifySessionToken,
 } from './server/store.ts';
@@ -71,6 +85,31 @@ async function startServer() {
       googleCallbackUrl: `${baseUrl}/auth/google/callback`,
       facebookCallbackUrl: `${baseUrl}/auth/facebook/callback`,
     });
+  });
+
+  app.post('/api/auth/register', (req: Request, res: Response) => {
+    const rawName = typeof req.body?.name === 'string' ? req.body.name : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const district = sanitizeDistrict(req.body?.district);
+    const result = registerUser({ name: rawName, password, district });
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    const token = signSessionToken(result.user.id);
+    res.json({ token, user: result.user });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const rawName = typeof req.body?.name === 'string' ? req.body.name : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = loginUser({ name: rawName, password });
+    if ('error' in result) {
+      res.status(401).json({ error: result.error });
+      return;
+    }
+    const token = signSessionToken(result.user.id);
+    res.json({ token, user: result.user });
   });
 
   app.post('/api/auth/guest', (req: Request, res: Response) => {
@@ -252,6 +291,8 @@ async function startServer() {
     const items = Array.isArray(req.body?.results) ? req.body.results : [req.body];
     let latestUser = authUser;
 
+    let latestProgress: ReturnType<typeof recordMatchResult>['progress'] | undefined;
+
     for (const item of items.slice(0, 20)) {
       if (!item || typeof item !== 'object') continue;
       const kills = Number((item as Record<string, unknown>).kills ?? 0);
@@ -273,22 +314,81 @@ async function startServer() {
         placement: Number.isFinite(placement) ? placement : 50,
       });
       if (result.user) latestUser = result.user;
+      latestProgress = result.progress;
     }
 
     res.json({
       synced: true,
       user: latestUser,
+      progress: latestProgress,
       entries: getLeaderboard('All'),
     });
   });
 
-  // 100% Free Armory, Creature & Loadout Customization
+  // 100% Free Armory, Creature, 7-Slot Skins, Royal Pass, Crates & 1x-10x Spin
   app.get('/api/armory/catalog', (_req: Request, res: Response) => {
     res.json({
       skins: COSMETIC_CATALOG,
       creatures: CREATURE_CATALOG,
+      slotSkins: ALL_SKIN_CATALOG,
       freeToPlay: true,
     });
+  });
+
+  app.get('/api/shop/catalog', (_req: Request, res: Response) => {
+    res.json({
+      catalog: ALL_SKIN_CATALOG,
+      royalPassCost: ROYAL_PASS_COST,
+      classicCrateCost: CLASSIC_CRATE_COST,
+      premiumCrateCost: PREMIUM_CRATE_COST,
+      spinUnitCost: SPIN_UNIT_COST,
+      freeToPlay: true,
+    });
+  });
+
+  app.post('/api/shop/buy-pass', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Register or sign in first.' });
+      return;
+    }
+    const result = buyRoyalPass(user.id);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/shop/open-crate', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Register or sign in first.' });
+      return;
+    }
+    const crateType = req.body?.crateType === 'premium' ? 'premium' : 'classic';
+    const result = openCrate(user.id, crateType);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/shop/spin', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Register or sign in first.' });
+      return;
+    }
+    const rawCount = Number(req.body?.count ?? 1);
+    const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(10, Math.floor(rawCount))) : 1;
+    const result = spinLuckyWheel(user.id, count);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
   });
 
   app.post('/api/profile/customize', (req: Request, res: Response) => {
@@ -298,10 +398,15 @@ async function startServer() {
       return;
     }
     const updated = updateUserCustomization(user.id, {
+      name: typeof req.body?.name === 'string' ? req.body.name : undefined,
       skinId: typeof req.body?.skinId === 'string' ? req.body.skinId : undefined,
       creatureId: typeof req.body?.creatureId === 'string' ? req.body.creatureId : undefined,
       preferredWeapon:
         typeof req.body?.preferredWeapon === 'string' ? req.body.preferredWeapon : undefined,
+      equippedSkins:
+        req.body?.equippedSkins && typeof req.body.equippedSkins === 'object'
+          ? (req.body.equippedSkins as Record<string, unknown>)
+          : undefined,
     });
     res.json({ user: updated });
   });

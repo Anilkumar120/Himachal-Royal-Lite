@@ -1,6 +1,10 @@
 {
   "name": "Himachal Royale Lite",
   "description": "Mobile-ready 3D Battle Royale set across Shimla, Manali, Kangra, Hamirpur, Una, and Sujanpur with multiplayer, offline mountain mode, and regional leaderboards.",
-  "requestFramePermissions": ["camera"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
