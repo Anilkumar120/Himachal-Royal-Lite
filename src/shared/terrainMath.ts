@@ -1,0 +1,150 @@
+import { HIMACHAL_DROP_ZONES, type HimachalDistrict } from './types.ts';
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function hash2(x: number, z: number): number {
+  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+  return s - Math.floor(s);
+}
+
+function valueNoise(x: number, z: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function fbm(x: number, z: number): number {
+  let val = 0;
+  let amp = 0.5;
+  let freq = 1;
+  for (let i = 0; i < 3; i++) {
+    val += amp * (valueNoise(x * freq, z * freq) * 2 - 1);
+    freq *= 2.07;
+    amp *= 0.48;
+  }
+  return val;
+}
+
+export const WATER_LEVEL = 0.2;
+
+export function riverCenterXAtZ(z: number): number {
+  // Smooth S-curve river flowing from Manali side down past Kangra and crossing Una bridge
+  if (z < 0) {
+    return -108 + Math.sin(z * 0.014) * 18;
+  }
+  const t = smoothstep(0, 220, z);
+  return -108 + t * 185 + Math.sin(z * 0.018) * 14;
+}
+
+export function riverDepthFactor(x: number, z: number): number {
+  const cx = riverCenterXAtZ(z);
+  const dist = Math.abs(x - cx);
+  return 1 - smoothstep(6, 17, dist);
+}
+
+interface PlateauSpec {
+  x: number;
+  z: number;
+  targetY: number;
+  innerR: number;
+  outerR: number;
+}
+
+const PLATEAUS: PlateauSpec[] = [
+  // Shimla Ridge
+  { x: 168, z: -152, targetY: 20.5, innerR: 28, outerR: 62 },
+  // Manali Solang Clearing
+  { x: -172, z: -168, targetY: 17.5, innerR: 30, outerR: 64 },
+  // Kangra Fort Plateau
+  { x: -176, z: 36, targetY: 14.0, innerR: 26, outerR: 56 },
+  // Sujanpur Chaugan Meadow (flat open ground)
+  { x: 0, z: -12, targetY: 6.0, innerR: 34, outerR: 68 },
+  // Sujanpur Tira Palace Hill
+  { x: 0, z: -68, targetY: 15.5, innerR: 16, outerR: 38 },
+  // Hamirpur Ridge Compound
+  { x: 168, z: 48, targetY: 11.5, innerR: 26, outerR: 58 },
+  // Una Foothill Plains & Depot
+  { x: 6, z: 184, targetY: 2.8, innerR: 34, outerR: 66 },
+];
+
+export function groundHeightAt(x: number, z: number): number {
+  // Regional North-South elevation tilt (Himalayas high in North, Una plains low in South)
+  const northBias = smoothstep(230, -230, z) * 14.5;
+
+  // Rolling Himalayan ridges
+  const broadHills = fbm(x * 0.0075 + 3.1, z * 0.0075 - 1.7) * 11.5;
+  const localUndulation = fbm(x * 0.022 - 5.2, z * 0.022 + 4.4) * 3.2;
+
+  let h = 4.2 + northBias + broadHills + localUndulation;
+
+  // Flatten playable town & landmark plateaus smoothly
+  for (let i = 0; i < PLATEAUS.length; i++) {
+    const p = PLATEAUS[i];
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < p.outerR) {
+      const w = 1 - smoothstep(p.innerR, p.outerR, d);
+      h = h * (1 - w) + p.targetY * w;
+    }
+  }
+
+  // Carve Beas tributary river channel
+  const rFactor = riverDepthFactor(x, z);
+  if (rFactor > 0.001) {
+    h = h * (1 - rFactor) + -1.6 * rFactor;
+  }
+
+  // Towering Himalayan perimeter mountain ring (natural outdoor boundary)
+  const radial = Math.max(Math.abs(x), Math.abs(z));
+  if (radial > 250) {
+    const rim = smoothstep(250, 345, radial);
+    const crags = Math.abs(fbm(x * 0.02, z * 0.02)) * 24;
+    h += rim * (44 + crags);
+  }
+
+  return h;
+}
+
+export function getDistrictAt(x: number, z: number): HimachalDistrict {
+  let best = HIMACHAL_DROP_ZONES[0].id;
+  let bestD = Infinity;
+  for (const dz of HIMACHAL_DROP_ZONES) {
+    const d = Math.hypot(x - dz.x, z - dz.z);
+    if (d < bestD) {
+      bestD = d;
+      best = dz.id;
+    }
+  }
+  return best;
+}
+
+export function isBridgeDeckAt(x: number, z: number): number | null {
+  // Una steel bridge across the Beas tributary near x in [-26, 48], z in [136, 152]
+  // Wait: let's compute exact river crossing at z = 144
+  const rx = riverCenterXAtZ(144);
+  if (Math.abs(z - 144) <= 5.2 && Math.abs(x - rx) <= 24) {
+    return 3.4;
+  }
+  return null;
+}
+
+export function surfaceHeightAt(x: number, z: number): number {
+  const bridgeY = isBridgeDeckAt(x, z);
+  const groundY = groundHeightAt(x, z);
+  if (bridgeY !== null) {
+    return Math.max(bridgeY, groundY);
+  }
+  return groundY;
+}

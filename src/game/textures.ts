@@ -1,0 +1,345 @@
+import * as THREE from 'three';
+
+export interface ProceduralTextureSet {
+  terrainDetail: THREE.CanvasTexture;
+  stoneMasonry: THREE.CanvasTexture;
+  slateRoof: THREE.CanvasTexture;
+  cedarTimber: THREE.CanvasTexture;
+  pahadiWall: THREE.CanvasTexture;
+  kulluWeave: THREE.CanvasTexture;
+  crateWood: THREE.CanvasTexture;
+  grassBlade: THREE.CanvasTexture;
+  snowSurface: THREE.CanvasTexture;
+  pineBark: THREE.CanvasTexture;
+  pineNeedles: THREE.CanvasTexture;
+  graniteRock: THREE.CanvasTexture;
+  carvedDoor: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+function configureTexture(
+  canvas: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
+  const aniso = Math.min(8, Math.max(1, maxAnisotropy));
+
+  // 1. Terrain micro-detail
+  const terrCanvas = document.createElement('canvas');
+  terrCanvas.width = 256;
+  terrCanvas.height = 256;
+  const tCtx = terrCanvas.getContext('2d')!;
+  tCtx.fillStyle = '#dadfd4';
+  tCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 3600; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const v = 180 + Math.floor(Math.random() * 64);
+    tCtx.fillStyle = `rgb(${v},${v + 5},${v - 7})`;
+    tCtx.fillRect(x, y, 2, 2);
+  }
+  const terrainDetail = configureTexture(terrCanvas, 36, 36, aniso);
+
+  // 2. Stone Masonry
+  const stoneCanvas = document.createElement('canvas');
+  stoneCanvas.width = 256;
+  stoneCanvas.height = 256;
+  const sCtx = stoneCanvas.getContext('2d')!;
+  sCtx.fillStyle = '#8b8579';
+  sCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 8; row++) {
+    const y = row * 32;
+    const offset = (row % 2) * 24;
+    for (let col = -1; col < 6; col++) {
+      const x = col * 48 + offset;
+      const shade = 115 + Math.floor(Math.random() * 38);
+      sCtx.fillStyle = `rgb(${shade + 8}, ${shade + 2}, ${shade - 8})`;
+      sCtx.fillRect(x + 2, y + 2, 44, 28);
+    }
+  }
+  const stoneMasonry = configureTexture(stoneCanvas, 3, 2, aniso);
+
+  // 3. Himalayan Slate Roof Shingles
+  const slateCanvas = document.createElement('canvas');
+  slateCanvas.width = 256;
+  slateCanvas.height = 256;
+  const slCtx = slateCanvas.getContext('2d')!;
+  slCtx.fillStyle = '#334155';
+  slCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 12; row++) {
+    const y = row * 22;
+    for (let col = 0; col < 8; col++) {
+      const x = col * 32 + (row % 2) * 16;
+      const v = 45 + Math.floor(Math.random() * 28);
+      slCtx.fillStyle = `rgb(${v}, ${v + 8}, ${v + 18})`;
+      slCtx.fillRect(x + 1, y + 1, 30, 20);
+    }
+  }
+  const slateRoof = configureTexture(slateCanvas, 3, 3, aniso);
+
+  // 4. Deodar Cedar Timber
+  const woodCanvas = document.createElement('canvas');
+  woodCanvas.width = 256;
+  woodCanvas.height = 256;
+  const wCtx = woodCanvas.getContext('2d')!;
+  wCtx.fillStyle = '#6f4528';
+  wCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 64; i++) {
+    wCtx.fillStyle = i % 2 === 0 ? 'rgba(40,20,8,0.22)' : 'rgba(165,112,68,0.18)';
+    wCtx.fillRect(0, i * 4, 256, 2);
+  }
+  const cedarTimber = configureTexture(woodCanvas, 2, 2, aniso);
+
+  // 5. Traditional Himachal Kath-Kuni House Wall (Alternating Stone & Cedar Beams + Windows)
+  const pahadiCanvas = document.createElement('canvas');
+  pahadiCanvas.width = 256;
+  pahadiCanvas.height = 256;
+  const pCtx = pahadiCanvas.getContext('2d')!;
+  pCtx.fillStyle = '#e7dfd3';
+  pCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    pCtx.fillStyle = '#5c3a21';
+    pCtx.fillRect(0, y, 256, 8);
+    pCtx.fillStyle = '#9b9286';
+    for (let x = 0; x < 256; x += 28) {
+      pCtx.fillRect(x + 2, y + 10, 24, 20);
+    }
+  }
+  pCtx.fillStyle = '#432818';
+  pCtx.fillRect(36, 72, 48, 64);
+  pCtx.fillRect(172, 72, 48, 64);
+  pCtx.fillStyle = '#93c5fd';
+  pCtx.fillRect(44, 80, 32, 48);
+  pCtx.fillRect(180, 80, 32, 48);
+  const pahadiWall = configureTexture(pahadiCanvas, 1, 1, aniso);
+
+  // 6. Kullu Patti Geometric Weave
+  const kCanvas = document.createElement('canvas');
+  kCanvas.width = 128;
+  kCanvas.height = 128;
+  const kCtx = kCanvas.getContext('2d')!;
+  kCtx.fillStyle = '#1e293b';
+  kCtx.fillRect(0, 0, 128, 128);
+  const stripes = ['#dc2626', '#f59e0b', '#10b981', '#f8fafc', '#dc2626'];
+  stripes.forEach((col, i) => {
+    kCtx.fillStyle = col;
+    kCtx.fillRect(0, 22 + i * 16, 128, 10);
+  });
+  kCtx.fillStyle = '#fbbf24';
+  for (let x = 8; x < 128; x += 24) {
+    kCtx.beginPath();
+    kCtx.moveTo(x, 48);
+    kCtx.lineTo(x + 8, 56);
+    kCtx.lineTo(x, 64);
+    kCtx.lineTo(x - 8, 56);
+    kCtx.closePath();
+    kCtx.fill();
+  }
+  const kulluWeave = configureTexture(kCanvas, 2, 1, aniso);
+
+  // 7. Tactical Supply Crate
+  const crCanvas = document.createElement('canvas');
+  crCanvas.width = 128;
+  crCanvas.height = 128;
+  const cCtx = crCanvas.getContext('2d')!;
+  cCtx.fillStyle = '#7c2d12';
+  cCtx.fillRect(0, 0, 128, 128);
+  cCtx.strokeStyle = '#fbbf24';
+  cCtx.lineWidth = 8;
+  cCtx.strokeRect(8, 8, 112, 112);
+  cCtx.fillStyle = '#f59e0b';
+  cCtx.fillRect(28, 58, 72, 12);
+  const crateWood = configureTexture(crCanvas, 1, 1, aniso);
+
+  // 8. Real Grass Tuft Alpha Cutout Texture
+  const gCanvas = document.createElement('canvas');
+  gCanvas.width = 128;
+  gCanvas.height = 128;
+  const gCtx = gCanvas.getContext('2d')!;
+  gCtx.clearRect(0, 0, 128, 128);
+  for (let i = 0; i < 14; i++) {
+    const bx = 12 + i * 8 + (Math.random() - 0.5) * 6;
+    const bh = 68 + Math.random() * 52;
+    const lean = (Math.random() - 0.5) * 26;
+    gCtx.beginPath();
+    gCtx.moveTo(bx - 5, 128);
+    gCtx.quadraticCurveTo(bx + lean * 0.4, 128 - bh * 0.6, bx + lean, 128 - bh);
+    gCtx.lineTo(bx + 5, 128);
+    gCtx.closePath();
+    gCtx.fillStyle = i % 2 === 0 ? '#4d7c0f' : '#65a30d';
+    gCtx.fill();
+  }
+  const grassBlade = new THREE.CanvasTexture(gCanvas);
+  grassBlade.colorSpace = THREE.SRGBColorSpace;
+  grassBlade.anisotropy = aniso;
+
+  // 9. Alpine Snow Surface
+  const snCanvas = document.createElement('canvas');
+  snCanvas.width = 128;
+  snCanvas.height = 128;
+  const snCtx = snCanvas.getContext('2d')!;
+  snCtx.fillStyle = '#f1f5f9';
+  snCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 450; i++) {
+    snCtx.fillStyle = i % 3 === 0 ? '#ffffff' : '#dbeafe';
+    snCtx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  }
+  const snowSurface = configureTexture(snCanvas, 2, 2, aniso);
+
+  // 10. Deep Furrowed Deodar Pine Bark Texture
+  const barkCanvas = document.createElement('canvas');
+  barkCanvas.width = 256;
+  barkCanvas.height = 256;
+  const bCtx = barkCanvas.getContext('2d')!;
+  bCtx.fillStyle = '#4a2e1b';
+  bCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 95; i++) {
+    const bx = Math.random() * 256;
+    const by = Math.random() * 256;
+    const bw = 4 + Math.random() * 10;
+    const bh = 28 + Math.random() * 64;
+    bCtx.fillStyle = i % 3 === 0 ? '#2b180c' : i % 3 === 1 ? '#61402a' : '#73513a';
+    bCtx.fillRect(bx, by, bw, bh);
+  }
+  const pineBark = configureTexture(barkCanvas, 2, 3, aniso);
+
+  // 11. Organic Conifer Pine Needles Foliage Texture
+  const nCanvas = document.createElement('canvas');
+  nCanvas.width = 256;
+  nCanvas.height = 256;
+  const nCtx = nCanvas.getContext('2d')!;
+  nCtx.fillStyle = '#1e3f20';
+  nCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 256;
+    const ang = (Math.random() - 0.5) * 1.6;
+    nCtx.strokeStyle = i % 4 === 0 ? '#3f6a2e' : i % 4 === 1 ? '#295427' : '#142f18';
+    nCtx.lineWidth = 2;
+    nCtx.beginPath();
+    nCtx.moveTo(x, y);
+    nCtx.lineTo(x + Math.cos(ang) * 9, y + Math.sin(ang) * 9);
+    nCtx.stroke();
+  }
+  const pineNeedles = configureTexture(nCanvas, 3, 2, aniso);
+
+  // 12. Himalayan Craggy Granite Rock Texture (Speckled quartz, cracks & alpine moss)
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = 256;
+  rCanvas.height = 256;
+  const rCtx = rCanvas.getContext('2d')!;
+  rCtx.fillStyle = '#6f7378';
+  rCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2400; i++) {
+    const rx = Math.random() * 256;
+    const ry = Math.random() * 256;
+    const tone = 75 + Math.floor(Math.random() * 90);
+    rCtx.fillStyle =
+      i % 19 === 0
+        ? '#516343' // subtle moss speck
+        : `rgb(${tone},${tone + 2},${tone + 5})`;
+    rCtx.fillRect(rx, ry, 2 + (i % 4), 2 + (i % 3));
+  }
+  // Natural fracture cracks
+  rCtx.strokeStyle = 'rgba(30, 32, 36, 0.55)';
+  rCtx.lineWidth = 2;
+  for (let c = 0; c < 12; c++) {
+    rCtx.beginPath();
+    let cx = Math.random() * 256;
+    let cy = Math.random() * 256;
+    rCtx.moveTo(cx, cy);
+    for (let s = 0; s < 4; s++) {
+      cx += (Math.random() - 0.5) * 55;
+      cy += (Math.random() - 0.5) * 55;
+      rCtx.lineTo(cx, cy);
+    }
+    rCtx.stroke();
+  }
+  const graniteRock = configureTexture(rCanvas, 2, 2, aniso);
+
+  // 13. Traditional Carved Himachal Wood Door
+  const dCanvas = document.createElement('canvas');
+  dCanvas.width = 128;
+  dCanvas.height = 256;
+  const dCtx = dCanvas.getContext('2d')!;
+  dCtx.fillStyle = '#5c3419';
+  dCtx.fillRect(0, 0, 128, 256);
+  dCtx.strokeStyle = '#331c0d';
+  dCtx.lineWidth = 8;
+  dCtx.strokeRect(4, 4, 120, 248);
+  dCtx.strokeRect(18, 18, 92, 92);
+  dCtx.strokeRect(18, 128, 92, 108);
+  // Brass handle & iron latch
+  dCtx.fillStyle = '#f59e0b';
+  dCtx.fillRect(92, 118, 14, 24);
+  const carvedDoor = configureTexture(dCanvas, 1, 1, aniso);
+
+  return {
+    terrainDetail,
+    stoneMasonry,
+    slateRoof,
+    cedarTimber,
+    pahadiWall,
+    kulluWeave,
+    crateWood,
+    grassBlade,
+    snowSurface,
+    pineBark,
+    pineNeedles,
+    graniteRock,
+    carvedDoor,
+    dispose: () => {
+      terrainDetail.dispose();
+      stoneMasonry.dispose();
+      slateRoof.dispose();
+      cedarTimber.dispose();
+      pahadiWall.dispose();
+      kulluWeave.dispose();
+      crateWood.dispose();
+      grassBlade.dispose();
+      snowSurface.dispose();
+      pineBark.dispose();
+      pineNeedles.dispose();
+      graniteRock.dispose();
+      carvedDoor.dispose();
+    },
+  };
+}
+
+export function loadFaceCanvasTexture(dataUrl: string): Promise<THREE.CanvasTexture> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#d6a481';
+      ctx.fillRect(0, 0, 256, 256);
+
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 256, 256);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      resolve(tex);
+    };
+    img.onerror = () => reject(new Error('Failed to decode face image'));
+    img.src = dataUrl;
+  });
+}

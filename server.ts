@@ -1,0 +1,345 @@
+import 'dotenv/config';
+import crypto from 'crypto';
+import express, { type Request, type Response } from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import { COSMETIC_CATALOG, CREATURE_CATALOG, type HimachalDistrict } from './src/shared/types.ts';
+import { attachMultiplayerServer } from './server/multiplayer.ts';
+import {
+  createOrUpdateUser,
+  getLeaderboard,
+  getUserById,
+  recordMatchResult,
+  sanitizeDistrict,
+  sanitizeName,
+  signSessionToken,
+  updateUserCustomization,
+  verifySessionToken,
+} from './server/store.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+
+function getAppBaseUrl(): string {
+  const raw = process.env.APP_URL;
+  if (raw && raw.startsWith('http')) {
+    return raw.replace(/\/+$/, '');
+  }
+  return `http://localhost:${PORT}`;
+}
+
+function getBearerUser(req: Request) {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  const uid = verifySessionToken(auth.slice(7).trim());
+  if (!uid) return null;
+  return getUserById(uid);
+}
+
+function oauthCallbackHtml(payload: Record<string, unknown>): string {
+  const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html>
+  <body style="background:#0f1722;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+    <p>Authentication complete. Returning to Himachal Royale Lite...</p>
+    <script>
+      if (window.opener) {
+        window.opener.postMessage(${safeJson}, '*');
+        window.close();
+      } else {
+        window.location.href = '/';
+      }
+    </script>
+  </body>
+</html>`;
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '100kb' }));
+
+  app.get('/api/auth/providers', (_req: Request, res: Response) => {
+    const baseUrl = getAppBaseUrl();
+    res.json({
+      googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      facebookConfigured: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
+      googleCallbackUrl: `${baseUrl}/auth/google/callback`,
+      facebookCallbackUrl: `${baseUrl}/auth/facebook/callback`,
+    });
+  });
+
+  app.post('/api/auth/guest', (req: Request, res: Response) => {
+    const name = sanitizeName(req.body?.name);
+    const district = sanitizeDistrict(req.body?.district);
+    const guestId =
+      typeof req.body?.existingId === 'string' && req.body.existingId.startsWith('guest_')
+        ? req.body.existingId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+        : `guest_${crypto.randomUUID().slice(0, 12)}`;
+
+    const user = createOrUpdateUser({
+      id: guestId,
+      name,
+      provider: 'guest',
+      district,
+    });
+    const token = signSessionToken(user.id);
+    res.json({ token, user });
+  });
+
+  app.get('/api/auth/me', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    res.json({ user });
+  });
+
+  app.get('/api/auth/google/url', (req: Request, res: Response) => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      res.status(503).json({
+        error: 'Google OAuth requires GOOGLE_CLIENT_ID in Secrets (free Guest Login works anytime).',
+        callbackUrl: `${getAppBaseUrl()}/auth/google/callback`,
+      });
+      return;
+    }
+    const district = sanitizeDistrict(req.query.district);
+    const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: `${getAppBaseUrl()}/auth/google/callback`,
+      response_type: 'code',
+      scope: 'openid profile email',
+      state,
+      prompt: 'select_account',
+    });
+    res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
+  });
+
+  app.get(['/auth/google/callback', '/auth/google/callback/'], async (req: Request, res: Response) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!code || !clientId || !clientSecret) {
+      res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Missing Google OAuth credentials or code.' }));
+      return;
+    }
+    let district: HimachalDistrict = 'Shimla';
+    try {
+      if (typeof req.query.state === 'string') {
+        const parsed = JSON.parse(Buffer.from(req.query.state, 'base64url').toString('utf8')) as { district?: string };
+        district = sanitizeDistrict(parsed.district);
+      }
+    } catch {
+      // default district
+    }
+    try {
+      const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: `${getAppBaseUrl()}/auth/google/callback`,
+          grant_type: 'authorization_code',
+        }),
+      });
+      const tokenData = (await tokenResp.json()) as { access_token?: string };
+      if (!tokenData.access_token) {
+        res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Google token exchange failed.' }));
+        return;
+      }
+      const userResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      const gUser = (await userResp.json()) as { id?: string; name?: string };
+      const user = createOrUpdateUser({
+        id: `google_${gUser.id ?? crypto.randomUUID().slice(0, 10)}`,
+        name: gUser.name ?? 'GooglePlayer',
+        provider: 'google',
+        district,
+      });
+      const token = signSessionToken(user.id);
+      res.send(oauthCallbackHtml({ type: 'OAUTH_AUTH_SUCCESS', token, user }));
+    } catch {
+      res.status(500).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Google OAuth error.' }));
+    }
+  });
+
+  app.get('/api/auth/facebook/url', (req: Request, res: Response) => {
+    const appId = process.env.FACEBOOK_APP_ID;
+    if (!appId) {
+      res.status(503).json({
+        error: 'Facebook OAuth requires FACEBOOK_APP_ID in Secrets (free Guest Login works anytime).',
+        callbackUrl: `${getAppBaseUrl()}/auth/facebook/callback`,
+      });
+      return;
+    }
+    const district = sanitizeDistrict(req.query.district);
+    const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
+    const params = new URLSearchParams({
+      client_id: appId,
+      redirect_uri: `${getAppBaseUrl()}/auth/facebook/callback`,
+      response_type: 'code',
+      scope: 'public_profile',
+      state,
+    });
+    res.json({ url: `https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}` });
+  });
+
+  app.get(['/auth/facebook/callback', '/auth/facebook/callback/'], async (req: Request, res: Response) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const appId = process.env.FACEBOOK_APP_ID;
+    const appSecret = process.env.FACEBOOK_APP_SECRET;
+    if (!code || !appId || !appSecret) {
+      res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Missing Facebook App credentials or code.' }));
+      return;
+    }
+    let district: HimachalDistrict = 'Manali';
+    try {
+      if (typeof req.query.state === 'string') {
+        const parsed = JSON.parse(Buffer.from(req.query.state, 'base64url').toString('utf8')) as { district?: string };
+        district = sanitizeDistrict(parsed.district);
+      }
+    } catch {
+      // default district
+    }
+    try {
+      const tokenParams = new URLSearchParams({
+        client_id: appId,
+        redirect_uri: `${getAppBaseUrl()}/auth/facebook/callback`,
+        client_secret: appSecret,
+        code,
+      });
+      const tokenResp = await fetch(`https://graph.facebook.com/v19.0/oauth/access_token?${tokenParams.toString()}`);
+      const tokenData = (await tokenResp.json()) as { access_token?: string };
+      if (!tokenData.access_token) {
+        res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Facebook token exchange failed.' }));
+        return;
+      }
+      const userResp = await fetch(
+        `https://graph.facebook.com/me?fields=id,name&access_token=${encodeURIComponent(tokenData.access_token)}`
+      );
+      const fbUser = (await userResp.json()) as { id?: string; name?: string };
+      const user = createOrUpdateUser({
+        id: `fb_${fbUser.id ?? crypto.randomUUID().slice(0, 10)}`,
+        name: fbUser.name ?? 'FacebookPlayer',
+        provider: 'facebook',
+        district,
+      });
+      const token = signSessionToken(user.id);
+      res.send(oauthCallbackHtml({ type: 'OAUTH_AUTH_SUCCESS', token, user }));
+    } catch {
+      res.status(500).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Facebook OAuth error.' }));
+    }
+  });
+
+  // Regional Himachal Leaderboard
+  app.get('/api/leaderboard', (req: Request, res: Response) => {
+    const district = typeof req.query.district === 'string' ? req.query.district : 'All';
+    res.json({ entries: getLeaderboard(district) });
+  });
+
+  app.post('/api/leaderboard/sync', (req: Request, res: Response) => {
+    const authUser = getBearerUser(req);
+    const items = Array.isArray(req.body?.results) ? req.body.results : [req.body];
+    let latestUser = authUser;
+
+    for (const item of items.slice(0, 20)) {
+      if (!item || typeof item !== 'object') continue;
+      const kills = Number((item as Record<string, unknown>).kills ?? 0);
+      const won = Boolean((item as Record<string, unknown>).won);
+      const placement = Number((item as Record<string, unknown>).placement ?? 50);
+      const playerId = authUser
+        ? authUser.id
+        : typeof (item as Record<string, unknown>).playerId === 'string'
+        ? String((item as Record<string, unknown>).playerId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+        : `offline_${crypto.randomUUID().slice(0, 8)}`;
+
+      const result = recordMatchResult({
+        playerId,
+        name: authUser ? authUser.name : sanitizeName((item as Record<string, unknown>).name),
+        district: authUser ? authUser.district : sanitizeDistrict((item as Record<string, unknown>).district),
+        provider: authUser ? authUser.provider : 'guest',
+        kills: Number.isFinite(kills) ? kills : 0,
+        won,
+        placement: Number.isFinite(placement) ? placement : 50,
+      });
+      if (result.user) latestUser = result.user;
+    }
+
+    res.json({
+      synced: true,
+      user: latestUser,
+      entries: getLeaderboard('All'),
+    });
+  });
+
+  // 100% Free Armory, Creature & Loadout Customization
+  app.get('/api/armory/catalog', (_req: Request, res: Response) => {
+    res.json({
+      skins: COSMETIC_CATALOG,
+      creatures: CREATURE_CATALOG,
+      freeToPlay: true,
+    });
+  });
+
+  app.post('/api/profile/customize', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required' });
+      return;
+    }
+    const updated = updateUserCustomization(user.id, {
+      skinId: typeof req.body?.skinId === 'string' ? req.body.skinId : undefined,
+      creatureId: typeof req.body?.creatureId === 'string' ? req.body.creatureId : undefined,
+      preferredWeapon:
+        typeof req.body?.preferredWeapon === 'string' ? req.body.preferredWeapon : undefined,
+    });
+    res.json({ user: updated });
+  });
+
+  const httpServer = http.createServer(app);
+  attachMultiplayerServer(httpServer);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: {
+          server: httpServer,
+          path: '/__vite_hmr',
+        },
+        hmr: {
+          server: httpServer,
+          path: '/__vite_hmr',
+          overlay: !hmrDisabled,
+        },
+        watch: hmrDisabled ? null : {},
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Himachal Royale Lite server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
