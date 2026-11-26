@@ -2,6 +2,9 @@ class TacticalAudio {
   private ctx: AudioContext | null = null;
   public muted = false;
   public volume = 0.85;
+  public sfxScale = 1;
+  public uiScale = 0.85;
+  public voiceScale = 1;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || this.volume <= 0.01) return null;
@@ -19,11 +22,15 @@ class TacticalAudio {
     return this.ctx;
   }
 
+  private get sfxVol(): number {
+    return this.volume * this.sfxScale;
+  }
+
   public playGunshot(weapon: 'akm47' | 'm416lite' | 'kar98k'): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || this.sfxVol <= 0.01) return;
     const now = ctx.currentTime;
-    const v = this.volume;
+    const v = this.sfxVol;
 
     const dur = weapon === 'kar98k' ? 0.24 : weapon === 'akm47' ? 0.14 : 0.11;
     const bufSize = Math.floor(ctx.sampleRate * dur);
@@ -74,7 +81,7 @@ class TacticalAudio {
     osc.frequency.exponentialRampToValueAtTime(headshot ? 2100 : 520, now + 0.06);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.22 * this.volume, now);
+    gain.gain.setValueAtTime(0.22 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -91,7 +98,7 @@ class TacticalAudio {
     osc.frequency.setValueAtTime(520, now);
     osc.frequency.setValueAtTime(780, now + 0.05);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.15 * this.volume, now);
+    gain.gain.setValueAtTime(0.15 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -108,7 +115,7 @@ class TacticalAudio {
     osc.frequency.setValueAtTime(280, now);
     osc.frequency.setValueAtTime(420, now + 0.1);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.08 * this.volume, now);
+    gain.gain.setValueAtTime(0.08 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -125,7 +132,7 @@ class TacticalAudio {
     osc.frequency.setValueAtTime(open ? 190 : 280, now);
     osc.frequency.exponentialRampToValueAtTime(open ? 320 : 120, now + 0.18);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.2 * this.volume, now);
+    gain.gain.setValueAtTime(0.2 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -152,7 +159,7 @@ class TacticalAudio {
     lp.frequency.exponentialRampToValueAtTime(90, now + dur);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.55 * this.volume, now);
+    gain.gain.setValueAtTime(0.55 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(lp);
     lp.connect(gain);
@@ -177,7 +184,7 @@ class TacticalAudio {
     hp.type = 'highpass';
     hp.frequency.value = 1400;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.24 * this.volume, now);
+    gain.gain.setValueAtTime(0.24 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(hp);
     hp.connect(gain);
@@ -195,7 +202,7 @@ class TacticalAudio {
     osc.frequency.setValueAtTime(660, now + 0.12);
     osc.frequency.setValueAtTime(880, now + 0.24);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.22 * this.volume, now);
+    gain.gain.setValueAtTime(0.22 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -223,7 +230,7 @@ class TacticalAudio {
     filter.Q.value = 1.4;
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.02, Math.min(0.45, volumeScale)) * this.volume, now);
+    gain.gain.setValueAtTime(Math.max(0.02, Math.min(0.45, volumeScale)) * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     noise.connect(filter);
@@ -250,7 +257,7 @@ class TacticalAudio {
     osc.frequency.setValueAtTime(1120, now + 0.06);
     osc.frequency.setValueAtTime(1480, now + 0.12);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.24 * this.volume, now);
+    gain.gain.setValueAtTime(0.24 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -274,7 +281,7 @@ class TacticalAudio {
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(620, now);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.3 * this.volume, now);
+    gain.gain.setValueAtTime(0.3 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
     osc.connect(filter);
     filter.connect(gain);
@@ -296,7 +303,7 @@ class TacticalAudio {
     formant.frequency.setValueAtTime(480, now);
     formant.Q.value = 1.6;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.36 * this.volume, now);
+    gain.gain.setValueAtTime(0.36 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
     osc.connect(formant);
     formant.connect(gain);
@@ -318,7 +325,7 @@ class TacticalAudio {
     filter.frequency.setValueAtTime(920, now);
     filter.Q.value = 1.2;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.22 * this.volume, now);
+    gain.gain.setValueAtTime(0.22 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(filter);
     filter.connect(gain);
@@ -340,7 +347,7 @@ class TacticalAudio {
     filter.frequency.setValueAtTime(1100, now);
     filter.Q.value = 1.4;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28 * this.volume, now);
+    gain.gain.setValueAtTime(0.28 * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
     osc.connect(filter);
     filter.connect(gain);
@@ -368,7 +375,7 @@ class TacticalAudio {
     lp.frequency.exponentialRampToValueAtTime(60, now + dur);
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.08, Math.min(0.6, distScale)) * this.volume, now);
+    gain.gain.setValueAtTime(Math.max(0.08, Math.min(0.6, distScale)) * this.sfxVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     noise.connect(lp);
     lp.connect(gain);
@@ -377,15 +384,16 @@ class TacticalAudio {
   }
 
   public playVoicePack(text: string): void {
+    const voiceVol = this.volume * this.voiceScale;
     const ctx = this.ensureContext();
-    if (ctx) {
+    if (ctx && voiceVol > 0.01) {
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(1050, now);
       osc.frequency.setValueAtTime(1320, now + 0.06);
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.12 * this.volume, now);
+      gain.gain.setValueAtTime(0.12 * voiceVol, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -393,17 +401,72 @@ class TacticalAudio {
       osc.stop(now + 0.15);
     }
 
-    if (!this.muted && this.volume > 0.05 && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (!this.muted && voiceVol > 0.05 && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
         utter.rate = 1.08;
         utter.pitch = 1.0;
-        utter.volume = Math.min(1, this.volume);
+        utter.volume = Math.min(1, voiceVol);
         window.speechSynthesis.speak(utter);
       } catch {
         // ignore speech synthesis restrictions
       }
+    }
+  }
+
+  public playUiClick(): void {
+    const v = this.volume * this.uiScale;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.04);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.08 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.05);
+  }
+
+  public playMarkPing(): void {
+    const v = this.volume * this.uiScale;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1320, now);
+    osc.frequency.setValueAtTime(1760, now + 0.05);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.16 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playHorn(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    for (const freq of [320, 405]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.12 * v, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
     }
   }
 }

@@ -19,6 +19,7 @@ import {
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   normalizeEquippedSkins,
+  SCOPE_MAGNIFICATIONS,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
   type AirDropState,
@@ -26,6 +27,7 @@ import {
   type DoorSyncState,
   type EquippedSkins,
   type FootprintRadarItem,
+  type GameModeVariant,
   type GameSettings,
   type HimachalDistrict,
   type KillEffectEvent,
@@ -39,7 +41,11 @@ import {
   type RedZoneState,
   type RemoteActorState,
   type RoomSnapshot,
+  type ScopeMagnification,
+  type ScopeSensitivityMap,
+  type TacticalMarker,
   type VehicleState,
+  type VibrationSettings,
   type WeaponId,
 } from '../shared/types.ts';
 import { gameAudio } from './audio.ts';
@@ -65,6 +71,18 @@ import { createProceduralTextures, type ProceduralTextureSet } from './textures.
 
 export interface HudSnapshot {
   mapName: 'Himachal Pradesh';
+  modeVariant: GameModeVariant;
+  fps: number;
+  perspective: 'tpp' | 'fpp';
+  activeScope: ScopeMagnification;
+  cantedActive: boolean;
+  tdmBlueScore: number;
+  tdmRedScore: number;
+  tdmRespawnSec: number;
+  lastTrainingHitDmg: number | null;
+  markers: TacticalMarker[];
+  sliding: boolean;
+  autoSprinting: boolean;
   matchPhase: MatchPhase;
   phaseCountdownSec: number;
   planeProgress: number;
@@ -286,6 +304,35 @@ export class GameEngine {
   private outsideZoneAccum = 0;
 
   public mode: 'title' | 'playing' | 'paused' | 'ended' = 'title';
+  private modeVariant: GameModeVariant = 'classic';
+  private perspective: 'tpp' | 'fpp' = 'tpp';
+  private activeScope: ScopeMagnification = 'iron';
+  private cantedActive = false;
+  private tdmBlueScore = 0;
+  private tdmRedScore = 0;
+  private tdmRespawnSec = 0;
+  private tdmArenaCenter = { x: -176, z: 36 };
+  private tdmRespawnQueue: Array<{ bot: LocalBotState; timerSec: number }> = [];
+  private lastTrainingHitDmg: number | null = null;
+  private markers: TacticalMarker[] = [];
+  private trainingDummies: Array<{
+    id: string;
+    group: THREE.Group;
+    homeX: number;
+    baseZ: number;
+    moving: boolean;
+    phase: number;
+  }> = [];
+  private slideTimerSec = 0;
+  private autoSprinting = false;
+  private boostHeld = false;
+  private currentFps = 60;
+  private fpsFrames = 0;
+  private fpsAccumSec = 0;
+  private lastGyroBeta: number | null = null;
+  private lastGyroGamma: number | null = null;
+  private pendingReleaseFire = false;
+  private continuousHealAccum = 0;
   private matchMode: MatchModeId = 'squad';
   private localLevel = 1;
   private matchTierName = getMatchTierForLevel(1).name;
@@ -692,6 +739,15 @@ export class GameEngine {
   public applySettings(next: GameSettings): void {
     this.settings = { ...next };
     gameAudio.volume = this.settings.masterVolume;
+    gameAudio.sfxScale = Math.max(0, Math.min(1, next.audio.sfxVolume / 100));
+    gameAudio.uiScale = Math.max(0, Math.min(1, next.audio.uiVolume / 100));
+    gameAudio.voiceScale = Math.max(0, Math.min(1, next.audio.voiceVolume / 100));
+    this.perspective = next.hudExtras.viewPerspective;
+    this.activeScope = next.hudExtras.activeScope;
+    if (this.renderer) {
+      const bright = THREE.MathUtils.clamp(next.graphics.brightness / 100, 0.5, 1.5);
+      this.renderer.toneMappingExposure = 0.8 + bright * 0.42;
+    }
     this.applyQualitySettings();
     if (!this.settings.peekEnabled) {
       this.targetPeekLean = 0;
@@ -705,12 +761,13 @@ export class GameEngine {
 
   private applyQualitySettings(): void {
     const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
-    const dpr = isLite
+    const renderMult = THREE.MathUtils.clamp((this.settings.graphics?.renderScale ?? 100) / 100, 0.65, 1);
+    const baseDpr = isLite
       ? 1
       : this.settings.quality === 'balanced'
       ? Math.min(window.devicePixelRatio, 1.35)
       : Math.min(window.devicePixelRatio, 2);
-    this.renderer.setPixelRatio(dpr);
+    this.renderer.setPixelRatio(Math.max(0.75, baseDpr * renderMult));
     const shadowsOn = !isLite && this.settings.shadowsEnabled;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -719,6 +776,17 @@ export class GameEngine {
     }
     if (this.sunLight) {
       this.sunLight.castShadow = shadowsOn;
+    }
+  }
+
+  private triggerHaptic(ms: number, category: keyof Omit<VibrationSettings, 'enabled' | 'intensity'>): void {
+    try {
+      const v = this.settings.vibration;
+      if (!v?.enabled || !v[category] || typeof navigator === 'undefined' || !navigator.vibrate) return;
+      const mult = v.intensity === 'light' ? 0.65 : v.intensity === 'strong' ? 1.45 : 1.0;
+      navigator.vibrate(Math.max(8, Math.round(ms * mult)));
+    } catch {
+      // ignore unsupported
     }
   }
 
@@ -746,6 +814,7 @@ export class GameEngine {
   public startMatch(params: {
     offline: boolean;
     matchMode: MatchModeId;
+    modeVariant?: GameModeVariant;
     playerId: string;
     teamId?: string;
     playerName: string;
@@ -765,6 +834,7 @@ export class GameEngine {
     initialDoors?: DoorSyncState[];
   }): void {
     this.isOffline = params.offline;
+    this.modeVariant = params.modeVariant ?? 'classic';
     this.matchMode = params.matchMode;
     this.localPlayerId = params.playerId;
     this.localTeamId = params.teamId ?? 'team_player';
@@ -778,44 +848,83 @@ export class GameEngine {
       params.equippedSkins
     );
 
+    const isTdm = this.modeVariant.startsWith('tdm_');
+    const isTraining = this.modeVariant === 'training';
+
     const route = params.planeRoute ?? createPlaneRoute();
     this.planeStartX = route.startX;
     this.planeStartZ = route.startZ;
     this.planeEndX = route.endX;
     this.planeEndZ = route.endZ;
     this.planeYaw = route.yaw;
-    this.planeProgress = 0;
+    this.planeProgress = isTdm || isTraining ? 1 : 0;
     this.planeX = route.startX;
     this.planeY = 98;
     this.planeZ = route.startZ;
 
-    this.matchPhase = params.matchPhase ?? 'warmup';
-    this.phaseTimerSec = params.phaseCountdownSec ?? WARMUP_SEC;
-    this.playersInPlane = this.matchPhase === 'boarding' || this.matchPhase === 'plane' ? 100 : 0;
+    this.tdmBlueScore = 0;
+    this.tdmRedScore = 0;
+    this.tdmRespawnSec = 0;
+    this.tdmRespawnQueue = [];
+    this.lastTrainingHitDmg = null;
+    this.markers = [];
+    this.slideTimerSec = 0;
+    this.autoSprinting = false;
+    this.cantedActive = false;
+    this.perspective = this.settings.hudExtras.viewPerspective;
+    this.activeScope = this.settings.hudExtras.activeScope;
+    this.clearTrainingDummies();
 
-    if (params.spawnOverride) {
+    if (isTdm || isTraining) {
+      this.matchPhase = 'plane';
+      this.phaseTimerSec = 0;
+      this.playersInPlane = 0;
+    } else {
+      this.matchPhase = params.matchPhase ?? 'warmup';
+      this.phaseTimerSec = params.phaseCountdownSec ?? WARMUP_SEC;
+      this.playersInPlane = this.matchPhase === 'boarding' || this.matchPhase === 'plane' ? 100 : 0;
+    }
+
+    if (isTraining) {
+      this.px = 0;
+      this.pz = -12;
+      this.py = this.walkSurfaceHeightAt(0, -12);
+      this.yaw = 0;
+    } else if (isTdm) {
+      this.tdmArenaCenter =
+        this.modeVariant === 'tdm_hangar'
+          ? { x: 168, z: -152 }
+          : this.modeVariant === 'tdm_ruins'
+          ? { x: 0, z: -12 }
+          : { x: -176, z: 36 };
+      this.px = this.tdmArenaCenter.x - 18;
+      this.pz = this.tdmArenaCenter.z;
+      this.py = this.walkSurfaceHeightAt(this.px, this.pz);
+      this.yaw = -Math.PI / 2;
+    } else if (params.spawnOverride) {
       this.px = params.spawnOverride.x;
       this.pz = params.spawnOverride.z;
       this.py = params.spawnOverride.y;
+      this.yaw = 0;
     } else {
       // 45s Warmup Spawn Arena at Sujanpur Chaugan Meadow (0, -12)
       const ang = Math.random() * Math.PI * 2;
       this.px = Math.cos(ang) * 12;
       this.pz = -12 + Math.sin(ang) * 12;
       this.py = this.walkSurfaceHeightAt(this.px, this.pz);
+      this.yaw = 0;
     }
 
-    this.inPlane = this.matchPhase === 'boarding' || this.matchPhase === 'plane';
+    this.inPlane = !isTdm && !isTraining && (this.matchPhase === 'boarding' || this.matchPhase === 'plane');
     this.freefalling = false;
     this.parachuting = false;
     this.posture = 'stand';
     this.vy = 0;
-    this.yaw = 0;
-    this.pitch = -0.16;
+    this.pitch = -0.06;
     this.activeVehicleId = null;
     this.vehicleSpeed = 0;
     this.hp = 100;
-    this.armor = 25;
+    this.armor = isTdm ? 55 : isTraining ? 100 : 25;
     this.kills = 0;
     this.alive = true;
     this.knocked = false;
@@ -826,18 +935,18 @@ export class GameEngine {
     this.peekLean = 0;
     this.outsideZoneAccum = 0;
 
-    // Reset Gear (post-drop progression: starter mag, upgrade via house/town looting!)
-    this.bagLevel = 0;
-    this.hasScope4x = false;
-    this.hasComp = false;
-    this.hasExtMag = false;
-    this.fragCount = 1;
-    this.smokeCount = 1;
-    this.medkits = 2;
-    this.reserveAmmo = 120;
+    // Reset Gear
+    this.bagLevel = isTraining || isTdm ? 3 : 0;
+    this.hasScope4x = isTraining || isTdm;
+    this.hasComp = isTraining || isTdm;
+    this.hasExtMag = isTraining || isTdm;
+    this.fragCount = isTraining ? 9 : 2;
+    this.smokeCount = isTraining ? 9 : 1;
+    this.medkits = isTraining ? 9 : isTdm ? 4 : 2;
+    this.reserveAmmo = isTraining ? 999 : isTdm ? 400 : 120;
     this.weapon = params.startingWeapon;
     this.localRig.setWeaponVisual(this.weapon);
-    this.localRig.setGearVisual(0, false);
+    this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
     this.localRig.setKnockState(false);
     this.localRig.setPosture('stand');
     this.localRig.setPeekLean(0);
@@ -846,13 +955,13 @@ export class GameEngine {
     this.reloadTimerMs = 0;
     this.scoped = false;
     this.zoneStage = 1;
-    this.zoneX = 0;
-    this.zoneZ = 0;
-    this.zoneRadius = ZONE_SCHEDULE_10MIN[0].startRadius;
+    this.zoneX = isTdm ? this.tdmArenaCenter.x : 0;
+    this.zoneZ = isTdm ? this.tdmArenaCenter.z : 0;
+    this.zoneRadius = isTdm ? 52 : ZONE_SCHEDULE_10MIN[0].startRadius;
     const dzTarget = HIMACHAL_DROP_ZONES[Math.floor(Math.random() * HIMACHAL_DROP_ZONES.length)];
-    this.nextZoneX = dzTarget.x * 0.32;
-    this.nextZoneZ = dzTarget.z * 0.32;
-    this.nextZoneRadius = ZONE_SCHEDULE_10MIN[0].endRadius;
+    this.nextZoneX = isTdm ? this.tdmArenaCenter.x : dzTarget.x * 0.32;
+    this.nextZoneZ = isTdm ? this.tdmArenaCenter.z : dzTarget.z * 0.32;
+    this.nextZoneRadius = isTdm ? 52 : ZONE_SCHEDULE_10MIN[0].endRadius;
     this.spawnedDropStages.clear();
     this.redZone = { active: false, x: 0, z: 0, radius: 46, countdownSec: 32, timerSec: 0 };
     this.redZoneArtilleryAccum = 0;
@@ -902,11 +1011,11 @@ export class GameEngine {
     });
     this.bloodPools = [];
 
-    this.localRig.root.visible = !this.inPlane;
+    this.localRig.root.visible = !this.inPlane && this.perspective === 'tpp';
     this.localRig.setParachuteOpen(false);
     this.cargoPlaneGroup.visible = this.inPlane;
-    this.zoneMesh.visible = true;
-    this.nextZoneMesh.visible = true;
+    this.zoneMesh.visible = !isTraining;
+    this.nextZoneMesh.visible = !isTraining && !isTdm;
     this.redZoneMesh.visible = false;
 
     this.resetRigPool();
@@ -914,7 +1023,16 @@ export class GameEngine {
     this.clearVehicles();
     this.clearAirDrops();
 
-    if (params.offline) {
+    if (isTraining) {
+      this.offlineBots = [];
+      this.totalCount = 1;
+      this.aliveCount = 1;
+      this.spawnTrainingTargets();
+      this.spawnOfflineLoot();
+      this.spawnOfflineVehicles();
+    } else if (isTdm) {
+      this.spawnTdmBots(this.tdmArenaCenter.x, this.tdmArenaCenter.z);
+    } else if (params.offline) {
       this.spawnOfflineBots100(params.dropZone);
       this.spawnOfflineLoot();
       this.spawnOfflineVehicles();
@@ -1128,6 +1246,135 @@ export class GameEngine {
     if (door) {
       door.open = open;
     }
+  }
+
+  private clearTrainingDummies(): void {
+    for (const d of this.trainingDummies) {
+      this.scene.remove(d.group);
+    }
+    this.trainingDummies = [];
+  }
+
+  private spawnTrainingTargets(): void {
+    const specs = [
+      { id: 'td_1', x: -6, z: -28, moving: false },
+      { id: 'td_2', x: 6, z: -28, moving: false },
+      { id: 'td_3', x: -10, z: -40, moving: true },
+      { id: 'td_4', x: 10, z: -40, moving: true },
+      { id: 'td_5', x: -4, z: -56, moving: false },
+      { id: 'td_6', x: 4, z: -56, moving: true },
+      { id: 'td_7', x: 0, z: -74, moving: false },
+      { id: 'td_8', x: 14, z: -64, moving: true },
+    ];
+    for (const sp of specs) {
+      const group = new THREE.Group();
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.1, 1.3, 8),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+      );
+      post.position.y = 0.65;
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 0.9, 0.25),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 })
+      );
+      body.position.y = 1.25;
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.24, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
+      );
+      head.position.y = 1.9;
+      group.add(post, body, head);
+      const y = this.walkSurfaceHeightAt(sp.x, sp.z);
+      group.position.set(sp.x, y, sp.z);
+      this.scene.add(group);
+      this.trainingDummies.push({
+        id: sp.id,
+        group,
+        homeX: sp.x,
+        baseZ: sp.z,
+        moving: sp.moving,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  private spawnTdmBots(cx: number, cz: number): void {
+    const blueNames = ['ShimlaAlpha', 'KulluViper', 'SolangGhost'];
+    const redNames = ['KangraReaper', 'SpitiFury', 'MandiSniper', 'ChambaTitan'];
+    const bots: LocalBotState[] = [];
+    for (let i = 0; i < 3; i++) {
+      const bx = cx - 18 + (i - 1) * 4;
+      const bz = cz + (i - 1) * 6;
+      bots.push({
+        id: `tdm_blue_${i}`,
+        teamId: this.localTeamId,
+        name: blueNames[i],
+        district: 'Kangra',
+        skinId: COSMETIC_CATALOG[i % COSMETIC_CATALOG.length].id,
+        equippedSkins: { ...DEFAULT_EQUIPPED_SKINS, outfit: 'outfit_shimla_coat' },
+        level: this.localLevel,
+        creatureId: CREATURE_CATALOG[i % CREATURE_CATALOG.length].id,
+        isBot: true,
+        x: bx,
+        y: this.walkSurfaceHeightAt(bx, bz),
+        z: bz,
+        yaw: -Math.PI / 2,
+        hp: 100,
+        armor: 50,
+        alive: true,
+        knocked: false,
+        bleedHp: 100,
+        parachuting: false,
+        inPlane: false,
+        posture: 'stand',
+        inVehicleId: null,
+        weapon: ALL_WEAPON_IDS[i % 4],
+        peekLean: 0,
+        kills: 0,
+        targetX: cx + 10,
+        targetZ: cz + (i - 1) * 8,
+        fireCooldownMs: 650,
+        botJumpProgress: 0,
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const rx = cx + 18;
+      const rz = cz + (i - 1.5) * 6;
+      bots.push({
+        id: `tdm_red_${i}`,
+        teamId: 'team_tdm_red',
+        name: redNames[i],
+        district: 'Kangra',
+        skinId: COSMETIC_CATALOG[(i + 1) % COSMETIC_CATALOG.length].id,
+        equippedSkins: { ...DEFAULT_EQUIPPED_SKINS, outfit: 'outfit_royal_shera' },
+        level: this.localLevel,
+        creatureId: CREATURE_CATALOG[(i + 1) % CREATURE_CATALOG.length].id,
+        isBot: true,
+        x: rx,
+        y: this.walkSurfaceHeightAt(rx, rz),
+        z: rz,
+        yaw: Math.PI / 2,
+        hp: 100,
+        armor: 50,
+        alive: true,
+        knocked: false,
+        bleedHp: 100,
+        parachuting: false,
+        inPlane: false,
+        posture: 'stand',
+        inVehicleId: null,
+        weapon: ALL_WEAPON_IDS[(i + 1) % 5],
+        peekLean: 0,
+        kills: 0,
+        targetX: cx - 10,
+        targetZ: cz + (i - 1.5) * 7,
+        fireCooldownMs: 750,
+        botJumpProgress: 0,
+      });
+    }
+    this.offlineBots = bots;
+    this.totalCount = 8;
+    this.aliveCount = 8;
   }
 
   private spawnOfflineBots100(_playerDropZone: HimachalDistrict): void {
@@ -1494,21 +1741,147 @@ export class GameEngine {
   }
 
   // Mobile & UI Controls
+  private getScopeSensMultiplier(map: ScopeSensitivityMap): number {
+    if (!this.scoped) {
+      return this.perspective === 'fpp' ? map.fppNoScope / 100 : map.tppNoScope / 100;
+    }
+    if (this.cantedActive) return map.redDot / 100;
+    switch (this.activeScope) {
+      case '2x':
+        return map.x2 / 100;
+      case '3x':
+        return map.x3 / 100;
+      case '4x':
+        return map.x4 / 100;
+      case '6x':
+        return map.x6 / 100;
+      case '8x':
+        return map.x8 / 100;
+      default:
+        return map.redDot / 100;
+    }
+  }
+
   public setMobileMove(x: number, z: number): void {
     this.mobileMoveX = x;
     this.mobileMoveZ = z;
   }
 
   public addMobileAim(dx: number, dy: number): void {
-    const sens = this.scoped
-      ? 0.0028 * this.settings.scopeSensitivity
-      : 0.0055 * this.settings.lookSensitivity;
-    this.yaw -= dx * sens;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * sens, -0.75, 0.55);
+    const isFiring = this.mouseDownLeft || this.mobileFiring;
+    if (this.scoped && !this.settings.basic.cameraRotWhileAds && !isFiring) {
+      return;
+    }
+    const map = isFiring ? this.settings.sensitivity.ads : this.settings.sensitivity.camera;
+    const scopeMult = this.getScopeSensMultiplier(map);
+    const accel =
+      this.settings.advanced.horizontalSwipeAccel && Math.abs(dx) > 12
+        ? 1 + Math.min(0.45, (Math.abs(dx) - 12) * 0.015)
+        : 1;
+    const baseSens = this.scoped ? 0.0028 * this.settings.scopeSensitivity : 0.0052 * this.settings.lookSensitivity;
+    this.yaw -= dx * baseSens * scopeMult * accel;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * baseSens * scopeMult, -0.78, 0.58);
   }
 
   public setMobileFiring(firing: boolean): void {
+    const spec = WEAPON_SPECS[this.weapon];
+    const releaseMode =
+      (spec.category === 'Sniper' && this.settings.basic.boltActionMode === 'release') ||
+      (spec.category === 'Shotgun' && this.settings.basic.shotgunMode === 'release');
+    if (releaseMode) {
+      if (firing) {
+        this.pendingReleaseFire = true;
+      } else if (this.pendingReleaseFire) {
+        this.pendingReleaseFire = false;
+        this.fireWeapon();
+      }
+      return;
+    }
     this.mobileFiring = firing;
+  }
+
+  public setPerspective(next: 'tpp' | 'fpp'): void {
+    this.perspective = next;
+    this.localRig.root.visible = !this.inPlane && !this.activeVehicleId && next === 'tpp';
+    gameAudio.playUiClick();
+  }
+
+  public togglePerspective(): void {
+    this.setPerspective(this.perspective === 'tpp' ? 'fpp' : 'tpp');
+  }
+
+  public setActiveScope(scope: ScopeMagnification): void {
+    this.activeScope = scope;
+    this.cantedActive = false;
+    gameAudio.playUiClick();
+  }
+
+  public toggleCanted(): void {
+    this.cantedActive = !this.cantedActive;
+    if (this.settings.basic.cantedSightMode === 'use' && this.cantedActive) {
+      this.scoped = true;
+    }
+    gameAudio.playUiClick();
+  }
+
+  public triggerSlide(): void {
+    if (
+      this.mode !== 'playing' ||
+      this.inPlane ||
+      this.freefalling ||
+      this.parachuting ||
+      this.activeVehicleId ||
+      this.knocked
+    ) {
+      return;
+    }
+    const arenaOk = this.modeVariant.startsWith('tdm_') || this.modeVariant === 'training' || this.settings.basic.slideArena;
+    if (!arenaOk) return;
+    if (this.slideTimerSec <= 0) {
+      this.slideTimerSec = 0.65;
+      this.posture = 'crouch';
+      this.localRig.setPosture('crouch');
+      gameAudio.playUiClick();
+    }
+  }
+
+  public toggleAutoSprint(): void {
+    this.autoSprinting = !this.autoSprinting;
+    gameAudio.playUiClick();
+  }
+
+  public placeMarker(kind: TacticalMarker['kind'] = 'enemy'): void {
+    if (this.mode !== 'playing') return;
+    this.camera.getWorldDirection(_rayDir);
+    const mx = THREE.MathUtils.clamp(this.px + _rayDir.x * 28, -250, 250);
+    const mz = THREE.MathUtils.clamp(this.pz + _rayDir.z * 28, -250, 250);
+    const labelMap: Record<TacticalMarker['kind'], string> = {
+      enemy: 'Enemies Ahead!',
+      loot: 'Supplies Here',
+      defend: 'Defend Position',
+      move: 'Move Here',
+    };
+    const next: TacticalMarker = {
+      id: `mk_${Date.now()}`,
+      kind,
+      label: labelMap[kind],
+      x: mx,
+      z: mz,
+      createdAt: Date.now(),
+    };
+    this.markers = [next, ...this.markers].slice(0, 4);
+    gameAudio.playMarkPing();
+    this.triggerHaptic(22, 'ui');
+  }
+
+  public triggerHorn(): void {
+    if (!this.activeVehicleId) return;
+    gameAudio.playHorn();
+    this.triggerHaptic(30, 'vehicle');
+  }
+
+  public setVehicleBoost(active: boolean): void {
+    this.boostHeld = active;
   }
 
   public setPeekInput(dir: -1 | 1, active: boolean): void {
@@ -1523,16 +1896,20 @@ export class GameEngine {
     ) {
       return;
     }
-    if (this.settings.peekMode === 'toggle') {
+    const mode = this.settings.basic?.peekMode ?? (this.settings.peekMode === 'hold' ? 'hold' : 'tap');
+    if (mode === 'tap') {
       if (active) {
         this.targetPeekLean = this.targetPeekLean === dir ? 0 : dir;
       }
     } else {
       this.targetPeekLean = active ? dir : this.targetPeekLean === dir ? 0 : this.targetPeekLean;
     }
+    if (this.settings.basic?.peekOpenScope) {
+      this.scoped = this.targetPeekLean !== 0;
+    }
   }
 
-  public toggleScope(): void {
+  public toggleScope(force?: boolean): void {
     if (
       this.inPlane ||
       this.freefalling ||
@@ -1543,7 +1920,7 @@ export class GameEngine {
     ) {
       return;
     }
-    this.scoped = !this.scoped;
+    this.scoped = typeof force === 'boolean' ? force : !this.scoped;
   }
 
   public switchWeaponById(weaponId: WeaponId): void {
@@ -2009,7 +2386,9 @@ export class GameEngine {
       return;
     }
     if (this.mags[this.weapon] <= 0) {
-      this.triggerReload();
+      if (this.settings.advanced.autoReload) {
+        this.triggerReload();
+      }
       return;
     }
 
@@ -2022,6 +2401,7 @@ export class GameEngine {
       (spec.category === 'Sniper' ? 0.36 : spec.category === 'Shotgun' ? 0.28 : 0.1) * recoilMult * postureMult
     );
     this.muzzleTimer = 0.05;
+    this.triggerHaptic(spec.category === 'Sniper' ? 45 : 18, 'shooting');
     gameAudio.playGunshot(
       spec.category === 'Sniper' ? 'kar98k' : this.weapon === 'akm47' ? 'akm47' : 'm416lite'
     );
@@ -2048,10 +2428,12 @@ export class GameEngine {
       let hitDist = spec.range;
       const hitPoint = _v2;
       let isHeadshot = false;
+      let hitDummy = false;
 
       const enemyList = this.isOffline ? this.offlineBots : this.remoteActors;
       const teamByActorId = new Map<string, string>();
       enemyList.forEach((a) => teamByActorId.set(a.id, a.teamId));
+      const aimConeSq = this.settings.basic.aimAssist ? 0.88 * 0.88 : 0.72 * 0.72;
 
       for (const slot of this.rigPool) {
         if (!slot.assignedActorId || !slot.rig.root.visible) continue;
@@ -2063,11 +2445,28 @@ export class GameEngine {
         const proj = toTarget.dot(_rayDir);
         if (proj < 0 || proj > hitDist) continue;
         const closestSq = toTarget.lengthSq() - proj * proj;
-        if (closestSq < 0.78 * 0.78) {
+        if (closestSq < aimConeSq) {
           hitDist = proj;
           hitId = slot.assignedActorId;
           hitPoint.copy(_rayOrig).addScaledVector(_rayDir, proj);
           isHeadshot = hitPoint.y > slot.rig.root.position.y + 1.45;
+        }
+      }
+
+      if (this.modeVariant === 'training') {
+        for (const td of this.trainingDummies) {
+          _v3.set(td.group.position.x, td.group.position.y + 1.25, td.group.position.z);
+          const toTarget = _v1.copy(_v3).sub(_rayOrig);
+          const proj = toTarget.dot(_rayDir);
+          if (proj < 0 || proj > hitDist) continue;
+          const closestSq = toTarget.lengthSq() - proj * proj;
+          if (closestSq < 0.72 * 0.72) {
+            hitDist = proj;
+            hitId = td.id;
+            hitDummy = true;
+            hitPoint.copy(_rayOrig).addScaledVector(_rayDir, proj);
+            isHeadshot = hitPoint.y > td.group.position.y + 1.65;
+          }
         }
       }
 
@@ -2090,12 +2489,23 @@ export class GameEngine {
           if (blocked) break;
         }
 
-        if (!blocked && this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding') {
+        if (!blocked && (this.modeVariant === 'training' || (this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding'))) {
+          if (hitDummy) {
+            const dmg = Math.round(isHeadshot ? spec.damage * 1.75 : spec.damage);
+            this.lastTrainingHitDmg = dmg;
+            this.spawnSparks(hitPoint.x, hitPoint.y, hitPoint.z, 8);
+            this.hitmarkerState = isHeadshot ? 'head' : 'body';
+            this.hitmarkerTimer = 0.24;
+            gameAudio.playHitmarker(isHeadshot && this.settings.advanced.headshotSound);
+            this.triggerHaptic(28, 'damage');
+            continue;
+          }
           this.spawnBloodSplatter(hitPoint.x, hitPoint.y, hitPoint.z, isHeadshot ? 15 : 10);
           this.hitmarkerState = isHeadshot ? 'head' : 'body';
           this.hitmarkerTimer = 0.22;
-          gameAudio.playHitmarker(isHeadshot);
+          gameAudio.playHitmarker(isHeadshot && this.settings.advanced.headshotSound);
           gameAudio.playEnemyHitCry();
+          this.triggerHaptic(28, 'damage');
           if (spec.category === 'Sniper' || isHeadshot) {
             this.hitstopSec = 0.03;
           }
@@ -2122,81 +2532,124 @@ export class GameEngine {
     bot: LocalBotState,
     dmg: number,
     weaponName: string,
-    isHeadshot = false
+    isHeadshot = false,
+    byLocalPlayer = true
   ): void {
     if (!bot.alive) return;
     this.spawnBloodSplatter(bot.x, bot.y + 1.1, bot.z, 8);
     if (bot.knocked) {
       bot.bleedHp = Math.max(0, bot.bleedHp - dmg);
       if (bot.bleedHp <= 0) {
-        this.eliminateOfflineBot(bot, weaponName, isHeadshot);
+        this.eliminateOfflineBot(bot, weaponName, isHeadshot, byLocalPlayer);
       }
       return;
     }
 
     bot.hp -= dmg;
     if (bot.hp <= 0) {
-      const hasStandingMate = this.offlineBots.some(
-        (m) => m.alive && !m.knocked && m.id !== bot.id && m.teamId === bot.teamId
-      );
-      if (hasStandingMate) {
-        bot.knocked = true;
-        bot.hp = 100;
-        bot.bleedHp = 100;
-        return;
+      if (!this.modeVariant.startsWith('tdm_')) {
+        const hasStandingMate = this.offlineBots.some(
+          (m) => m.alive && !m.knocked && m.id !== bot.id && m.teamId === bot.teamId
+        );
+        if (hasStandingMate) {
+          bot.knocked = true;
+          bot.hp = 100;
+          bot.bleedHp = 100;
+          return;
+        }
       }
-      this.eliminateOfflineBot(bot, weaponName, isHeadshot);
+      this.eliminateOfflineBot(bot, weaponName, isHeadshot, byLocalPlayer);
     }
   }
 
   private eliminateOfflineBot(
     bot: LocalBotState,
     weaponName: string,
-    isHeadshot = false
+    isHeadshot = false,
+    byLocalPlayer = true
   ): void {
     bot.hp = 0;
     bot.alive = false;
     bot.knocked = false;
-    this.kills += 1;
+    if (byLocalPlayer) {
+      this.kills += 1;
+    }
     this.spawnKillShockwave(bot.x, bot.y + 1.0, bot.z);
     this.spawnBloodSplatter(bot.x, bot.y + 1.0, bot.z, 16);
     this.spawnGroundBloodPool(bot.x, bot.z);
-    this.spawnOfflineDeathBox(bot);
+    if (!this.modeVariant.startsWith('tdm_')) {
+      this.spawnOfflineDeathBox(bot);
+    } else {
+      if (bot.teamId === this.localTeamId) {
+        this.tdmRedScore += 1;
+      } else {
+        this.tdmBlueScore += 1;
+      }
+      this.tdmRespawnQueue.push({ bot, timerSec: 3.0 });
+      if (this.tdmBlueScore >= 40) {
+        this.mode = 'ended';
+        this.callbacks.onMatchEnd({
+          won: true,
+          kills: this.kills,
+          placement: 1,
+          winnerName: 'Blue Squad (TDM)',
+        });
+        return;
+      }
+      if (this.tdmRedScore >= 40) {
+        this.mode = 'ended';
+        this.callbacks.onMatchEnd({
+          won: false,
+          kills: this.kills,
+          placement: 2,
+          winnerName: 'Red Squad (TDM)',
+        });
+        return;
+      }
+    }
+
     gameAudio.playKillConfirm();
     gameAudio.playEnemyDeathCry();
-    this.lastKillEvent = {
-      id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      victim: bot.name,
-      weapon: weaponName,
-      headshot: isHeadshot,
-      timestamp: Date.now(),
-    };
-    this.callbacks.onKillFeed({
-      id: `kf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      killer: this.localName,
-      victim: bot.name,
-      weapon: weaponName,
-      timestamp: Date.now(),
-    });
-
-    // Squad wipe rule on bot teams
-    const anyStandingInTeam = this.offlineBots.some(
-      (m) => m.alive && !m.knocked && m.teamId === bot.teamId
-    );
-    if (!anyStandingInTeam) {
-      this.offlineBots.forEach((m) => {
-        if (m.alive && m.teamId === bot.teamId && m.knocked) {
-          m.alive = false;
-          m.knocked = false;
-          this.spawnOfflineDeathBox(m);
-        }
+    if (byLocalPlayer) {
+      this.lastKillEvent = {
+        id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        victim: bot.name,
+        weapon: weaponName,
+        headshot: isHeadshot,
+        timestamp: Date.now(),
+      };
+      this.callbacks.onKillFeed({
+        id: `kf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        killer: this.localName,
+        victim: bot.name,
+        weapon: weaponName,
+        timestamp: Date.now(),
       });
+    }
+
+    if (!this.modeVariant.startsWith('tdm_')) {
+      const anyStandingInTeam = this.offlineBots.some(
+        (m) => m.alive && !m.knocked && m.teamId === bot.teamId
+      );
+      if (!anyStandingInTeam) {
+        this.offlineBots.forEach((m) => {
+          if (m.alive && m.teamId === bot.teamId && m.knocked) {
+            m.alive = false;
+            m.knocked = false;
+            this.spawnOfflineDeathBox(m);
+          }
+        });
+      }
     }
 
     this.recomputeOfflineAliveAndWin();
   }
 
   private recomputeOfflineAliveAndWin(): void {
+    if (this.modeVariant === 'training' || this.modeVariant.startsWith('tdm_')) {
+      this.aliveCount = this.offlineBots.filter((b) => b.alive).length + (this.alive ? 1 : 0);
+      return;
+    }
     const livingBots = this.offlineBots.filter((b) => b.alive);
     this.aliveCount = livingBots.length + (this.alive ? 1 : 0);
     const livingTeams = new Set(livingBots.map((b) => b.teamId));
@@ -2574,6 +3027,77 @@ export class GameEngine {
     if (Math.abs(this.mobileMoveX) > 0.08 || Math.abs(this.mobileMoveZ) > 0.08) {
       strafe = this.mobileMoveX;
       forward = -this.mobileMoveZ;
+    } else if (this.autoSprinting) {
+      forward = 1;
+    }
+
+    // Expire markers older than 18s
+    if (this.markers.length > 0) {
+      const nowMs = Date.now();
+      this.markers = this.markers.filter((m) => nowMs - m.createdAt < 18000);
+    }
+
+    // Animate training dummies if in training mode
+    if (this.modeVariant === 'training') {
+      for (const td of this.trainingDummies) {
+        if (td.moving) {
+          const mx = td.homeX + Math.sin(this.elapsedSec * 1.4 + td.phase) * 5.2;
+          td.group.position.x = mx;
+          td.group.position.y = this.walkSurfaceHeightAt(mx, td.baseZ);
+        }
+      }
+    }
+
+    // TDM Respawn countdowns
+    if (this.modeVariant.startsWith('tdm_')) {
+      if (this.tdmRespawnSec > 0) {
+        this.tdmRespawnSec = Math.max(0, this.tdmRespawnSec - dt);
+        if (this.tdmRespawnSec <= 0) {
+          this.alive = true;
+          this.knocked = false;
+          this.hp = 100;
+          this.armor = 55;
+          this.px = this.tdmArenaCenter.x - 18 + (Math.random() - 0.5) * 6;
+          this.pz = this.tdmArenaCenter.z + (Math.random() - 0.5) * 10;
+          this.py = this.walkSurfaceHeightAt(this.px, this.pz);
+          this.yaw = -Math.PI / 2;
+          this.localRig.root.visible = this.perspective === 'tpp';
+          this.localRig.setKnockState(false);
+        }
+      }
+      for (let i = this.tdmRespawnQueue.length - 1; i >= 0; i--) {
+        const entry = this.tdmRespawnQueue[i];
+        entry.timerSec -= dt;
+        if (entry.timerSec <= 0) {
+          const isBlue = entry.bot.teamId === this.localTeamId;
+          entry.bot.alive = true;
+          entry.bot.knocked = false;
+          entry.bot.hp = 100;
+          entry.bot.armor = 50;
+          entry.bot.x = this.tdmArenaCenter.x + (isBlue ? -18 : 18);
+          entry.bot.z = this.tdmArenaCenter.z + (Math.random() - 0.5) * 14;
+          entry.bot.y = this.walkSurfaceHeightAt(entry.bot.x, entry.bot.z);
+          this.tdmRespawnQueue.splice(i, 1);
+        }
+      }
+    }
+
+    // Continuously use medkits if low HP & setting enabled
+    if (
+      this.settings.advanced.continuouslyUseBandage &&
+      !this.inPlane &&
+      !this.knocked &&
+      this.alive &&
+      this.hp < 70 &&
+      this.medkits > 0
+    ) {
+      this.continuousHealAccum += dt;
+      if (this.continuousHealAccum >= 4.2) {
+        this.continuousHealAccum = 0;
+        this.triggerMedkit();
+      }
+    } else {
+      this.continuousHealAccum = 0;
     }
 
     if (this.inPlane) {
@@ -2582,8 +3106,9 @@ export class GameEngine {
       this.pz = this.planeZ;
       this.localRig.root.visible = false;
     } else if (this.activeVehicleId && !this.knocked) {
-      const accel = forward * 28;
-      this.vehicleSpeed = THREE.MathUtils.clamp(this.vehicleSpeed + accel * dt, -10, 24);
+      const topSpeed = this.boostHeld ? 31 : 24;
+      const accel = forward * (this.boostHeld ? 38 : 28);
+      this.vehicleSpeed = THREE.MathUtils.clamp(this.vehicleSpeed + accel * dt, -10, topSpeed);
       if (Math.abs(forward) < 0.05) {
         this.vehicleSpeed *= Math.pow(0.2, dt);
       }
@@ -2611,14 +3136,23 @@ export class GameEngine {
         veh.group.position.set(this.px, this.py, this.pz);
         veh.group.rotation.y = this.yaw + Math.PI;
       }
-    } else {
+    } else if (!this.tdmRespawnSec) {
+      if (this.slideTimerSec > 0) {
+        this.slideTimerSec = Math.max(0, this.slideTimerSec - dt);
+        forward = 1;
+        if (this.slideTimerSec <= 0 && this.posture === 'crouch') {
+          this.posture = 'stand';
+          this.localRig.setPosture('stand');
+        }
+      }
       const len = Math.hypot(forward, strafe);
       if (len > 1) {
         forward /= len;
         strafe /= len;
       }
+      const sprintThresh = 0.55 + (1 - this.settings.advanced.sprintSensitivity / 100) * 0.4;
       const sprinting =
-        (this.heldKeys.has('ShiftLeft') || len > 0.85) &&
+        (this.heldKeys.has('ShiftLeft') || this.autoSprinting || len > sprintThresh) &&
         !this.knocked &&
         !this.scoped &&
         this.posture === 'stand';
@@ -2626,6 +3160,8 @@ export class GameEngine {
         ? 15
         : this.parachuting
         ? 16
+        : this.slideTimerSec > 0
+        ? 13.8
         : this.knocked
         ? 2.4
         : this.posture === 'prone'
@@ -2673,7 +3209,7 @@ export class GameEngine {
         }
       }
 
-      this.localRig.root.visible = true;
+      this.localRig.root.visible = this.perspective === 'tpp' || this.parachuting || this.freefalling;
       this.localRig.setPosture(this.posture);
       this.localRig.root.position.set(this.px, this.py, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
@@ -2696,24 +3232,25 @@ export class GameEngine {
         }
       }
 
-      // Auto-Loot Setting for non-gun gear/bags/attachments/meds
+      // Auto-Loot Setting respecting BGMI Pick Up sub-toggles & caps
       if (this.settings.autoLoot && !this.freefalling && !this.parachuting && !this.knocked) {
+        const p = this.settings.pickup;
         for (const item of this.lootMeshes.values()) {
           if (item.data.claimed) continue;
           const k = item.data.kind;
           const isUpgradeItem =
-            k === 'medkit' ||
-            k === 'armor' ||
-            k === 'helmet' ||
-            k === 'ammo' ||
-            k === 'frag' ||
-            k === 'smoke' ||
-            (k === 'bag1' && this.bagLevel < 1) ||
-            (k === 'bag2' && this.bagLevel < 2) ||
-            (k === 'bag3' && this.bagLevel < 3) ||
-            (k === 'scope4x' && !this.hasScope4x) ||
-            (k === 'comp' && !this.hasComp) ||
-            (k === 'extmag' && !this.hasExtMag);
+            (k === 'medkit' && p.meds && this.medkits < p.caps.medkits) ||
+            (k === 'armor' && p.armor && this.armor < 100) ||
+            (k === 'helmet' && p.helmet && this.armor < 100) ||
+            (k === 'ammo' && p.ammo && this.reserveAmmo < p.caps.ammo556) ||
+            (k === 'frag' && p.grenades && this.fragCount < p.caps.frags) ||
+            (k === 'smoke' && p.grenades && this.smokeCount < p.caps.smokes) ||
+            (k === 'bag1' && p.backpack && this.bagLevel < 1) ||
+            (k === 'bag2' && p.backpack && this.bagLevel < 2) ||
+            (k === 'bag3' && p.backpack && this.bagLevel < 3) ||
+            (k === 'scope4x' && p.scopes && !this.hasScope4x) ||
+            (k === 'comp' && p.attachments && !this.hasComp) ||
+            (k === 'extmag' && p.attachments && !this.hasExtMag);
           if (!isUpgradeItem) continue;
           const d = Math.hypot(item.data.x - this.px, item.data.z - this.pz);
           if (d < 1.85) {
@@ -2764,7 +3301,8 @@ export class GameEngine {
     }
 
     // Offline 10-Min (600s) 4-Zone Simulation + Zone Air Drops + Red Zone + Squad/Solo AI
-    if (this.isOffline) {
+    if (this.isOffline && this.modeVariant !== 'training') {
+      const isTdm = this.modeVariant.startsWith('tdm_');
       const combatActive = this.matchPhase === 'plane';
       if (combatActive) {
         this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
@@ -2773,27 +3311,29 @@ export class GameEngine {
         ZONE_SCHEDULE_10MIN.find(
           (z) => this.matchElapsedSec >= z.startSec && this.matchElapsedSec <= z.endSec
         ) ?? ZONE_SCHEDULE_10MIN[ZONE_SCHEDULE_10MIN.length - 1];
-      const zp = Math.max(0, Math.min(1, (this.matchElapsedSec - zoneCfg.startSec) / (zoneCfg.endSec - zoneCfg.startSec)));
-      if (this.zoneStage !== zoneCfg.stage) {
-        this.zoneStage = zoneCfg.stage;
-        const nextDz = HIMACHAL_DROP_ZONES[(zoneCfg.stage * 3) % HIMACHAL_DROP_ZONES.length];
-        const shrinkFactor = zoneCfg.stage >= 3 ? 0.14 : 0.28;
-        this.nextZoneX = THREE.MathUtils.lerp(this.zoneX, nextDz.x * shrinkFactor, 0.5);
-        this.nextZoneZ = THREE.MathUtils.lerp(this.zoneZ, nextDz.z * shrinkFactor, 0.5);
-      }
-      this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, 0.08, dt);
-      this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, 0.08, dt);
-      this.zoneRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
-      this.nextZoneRadius = zoneCfg.endRadius;
+      if (!isTdm) {
+        const zp = Math.max(0, Math.min(1, (this.matchElapsedSec - zoneCfg.startSec) / (zoneCfg.endSec - zoneCfg.startSec)));
+        if (this.zoneStage !== zoneCfg.stage) {
+          this.zoneStage = zoneCfg.stage;
+          const nextDz = HIMACHAL_DROP_ZONES[(zoneCfg.stage * 3) % HIMACHAL_DROP_ZONES.length];
+          const shrinkFactor = zoneCfg.stage >= 3 ? 0.14 : 0.28;
+          this.nextZoneX = THREE.MathUtils.lerp(this.zoneX, nextDz.x * shrinkFactor, 0.5);
+          this.nextZoneZ = THREE.MathUtils.lerp(this.zoneZ, nextDz.z * shrinkFactor, 0.5);
+        }
+        this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, 0.08, dt);
+        this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, 0.08, dt);
+        this.zoneRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
+        this.nextZoneRadius = zoneCfg.endRadius;
 
-      // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1, 2, 3, 4)
-      if (combatActive && !this.spawnedDropStages.has(zoneCfg.stage)) {
-        this.spawnedDropStages.add(zoneCfg.stage);
-        this.spawnZoneAirDrop(zoneCfg.stage);
+        // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1, 2, 3, 4)
+        if (combatActive && !this.spawnedDropStages.has(zoneCfg.stage)) {
+          this.spawnedDropStages.add(zoneCfg.stage);
+          this.spawnZoneAirDrop(zoneCfg.stage);
+        }
       }
 
-      // Red Bombing Zone Cycle in Offline Mode
-      if (combatActive && this.planeProgress > 0.2) {
+      // Red Bombing Zone Cycle in Offline Classic BR Mode
+      if (combatActive && !isTdm && this.planeProgress > 0.2) {
         if (this.redZone.active) {
           this.redZone.timerSec = Math.max(0, this.redZone.timerSec - dt);
           this.redZoneArtilleryAccum += dt;
@@ -3006,7 +3546,7 @@ export class GameEngine {
                   );
                 }
                 if (Math.random() < 0.35) {
-                  this.damageOfflineBot(nearestEnemy, 18, WEAPON_SPECS[bot.weapon].name);
+                  this.damageOfflineBot(nearestEnemy, 18, WEAPON_SPECS[bot.weapon].name, false, false);
                 }
               }
             }
@@ -3024,7 +3564,7 @@ export class GameEngine {
             bot.targetZ = Math.max(-235, Math.min(235, bot.z + (Math.random() - 0.5) * 65));
           }
 
-          if (dPlayer > 85 && Math.random() < dt * 0.032) {
+          if (!isTdm && dPlayer > 85 && Math.random() < dt * 0.032) {
             bot.hp -= 35;
             if (bot.hp <= 0) {
               bot.alive = false;
@@ -3061,6 +3601,28 @@ export class GameEngine {
               const hitProb = this.activeVehicleId ? tier.botAccuracy * 0.55 : tier.botAccuracy;
               if (Math.random() < hitProb) {
                 this.applyOfflineDamageToPlayer(8 + Math.floor(this.localLevel / 20), bot.name, bot.x, bot.z);
+              }
+            }
+          } else if (isTdm) {
+            const blueMate = this.offlineBots.find(
+              (m) => m.alive && m.teamId === this.localTeamId && Math.hypot(m.x - bot.x, m.z - bot.z) < 42
+            );
+            if (blueMate) {
+              bot.fireCooldownMs -= dt * 1000;
+              if (bot.fireCooldownMs <= 0) {
+                bot.fireCooldownMs = 900 + Math.random() * 500;
+                const aimLen = Math.hypot(blueMate.x - bot.x, blueMate.y - bot.y, blueMate.z - bot.z) || 1;
+                this.spawnTracer(
+                  bot.x,
+                  bot.y + 1.45,
+                  bot.z,
+                  (blueMate.x - bot.x) / aimLen,
+                  (blueMate.y - bot.y) / aimLen,
+                  (blueMate.z - bot.z) / aimLen
+                );
+                if (Math.random() < 0.25) {
+                  this.damageOfflineBot(blueMate, 16, WEAPON_SPECS[bot.weapon].name, false, false);
+                }
               }
             }
           }
@@ -3165,15 +3727,30 @@ export class GameEngine {
       }
     }
 
-    // Camera Follow (C-130 Cargo Plane Orbit / Freefall / Parachute / Posture + Peek Lean)
+    // Camera Follow (FPP / TPP / C-130 Cargo Plane Orbit / Freefall / Parachute / Posture + Peek Lean)
     const spec = WEAPON_SPECS[this.weapon];
-    const scopeFov = this.hasScope4x ? Math.max(15, spec.scopeZoom * 0.62) : spec.scopeZoom;
+    const selectedScopeSpec = SCOPE_MAGNIFICATIONS.find((s) => s.id === this.activeScope);
+    const scopeFov = this.cantedActive
+      ? 48
+      : selectedScopeSpec
+      ? selectedScopeSpec.fov
+      : this.hasScope4x
+      ? Math.max(15, spec.scopeZoom * 0.62)
+      : spec.scopeZoom;
+    const isFppGround =
+      this.perspective === 'fpp' &&
+      !this.inPlane &&
+      !this.freefalling &&
+      !this.parachuting &&
+      !this.activeVehicleId;
     const targetFov = this.inPlane
       ? 68
       : this.scoped
       ? scopeFov
       : this.activeVehicleId
       ? 68
+      : isFppGround
+      ? 72
       : 62;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 14, dt);
@@ -3192,17 +3769,21 @@ export class GameEngine {
       ? 7.2
       : this.activeVehicleId
       ? 7.8
+      : isFppGround
+      ? 0.12
       : this.scoped
       ? 1.15
       : 4.2;
     const baseRight = this.inPlane
+      ? 0
+      : isFppGround
       ? 0
       : this.scoped
       ? 0.42
       : this.activeVehicleId
       ? 0
       : 0.72;
-    const camRightOffset = baseRight + this.peekLean * 0.92;
+    const camRightOffset = baseRight + this.peekLean * (isFppGround ? 0.48 : 0.92);
     const camHeight = this.inPlane
       ? 5.5
       : this.freefalling
@@ -3214,10 +3795,14 @@ export class GameEngine {
       : this.activeVehicleId
       ? 3.1
       : this.posture === 'prone'
-      ? 0.68
+      ? isFppGround
+        ? 0.44
+        : 0.68
       : this.posture === 'crouch'
-      ? 1.24
-      : 1.78 - Math.abs(this.peekLean) * 0.14;
+      ? isFppGround
+        ? 1.04
+        : 1.24
+      : (isFppGround ? 1.56 : 1.78) - Math.abs(this.peekLean) * 0.14;
 
     this.cameraShake = Math.max(0, this.cameraShake - dt * 2.2);
     const shakeX = (Math.random() - 0.5) * this.cameraShake * 0.25;
@@ -3419,10 +4004,11 @@ export class GameEngine {
     srcX?: number,
     srcZ?: number
   ): void {
-    if (!this.alive || this.matchPhase === 'warmup' || this.matchPhase === 'boarding' || this.inPlane) {
+    if (!this.alive || this.modeVariant === 'training' || this.matchPhase === 'warmup' || this.matchPhase === 'boarding' || this.inPlane) {
       return;
     }
     this.damageFlashSec = 0.9;
+    this.triggerHaptic(50, 'damage');
     this.spawnBloodSplatter(this.px, this.py + 1.15, this.pz, 12);
     if (typeof srcX === 'number' && typeof srcZ === 'number') {
       this.damageIndicatorAngleRad = this.computeRelativeAngle(srcX, srcZ);
@@ -3458,6 +4044,25 @@ export class GameEngine {
     this.cameraShake = Math.max(this.cameraShake, 0.24);
 
     if (this.hp <= 0) {
+      if (this.modeVariant.startsWith('tdm_')) {
+        this.tdmRedScore += 1;
+        gameAudio.playPlayerDeathScream();
+        if (this.tdmRedScore >= 40) {
+          this.alive = false;
+          this.mode = 'ended';
+          this.callbacks.onMatchEnd({
+            won: false,
+            kills: this.kills,
+            placement: 2,
+            winnerName: 'Red Squad (TDM)',
+          });
+          return;
+        }
+        this.alive = false;
+        this.tdmRespawnSec = 3.0;
+        return;
+      }
+
       const hasStandingMate = this.offlineBots.some(
         (m) => m.alive && !m.knocked && m.teamId === this.localTeamId
       );
@@ -3520,6 +4125,18 @@ export class GameEngine {
 
     this.callbacks.onHudUpdate({
       mapName: 'Himachal Pradesh',
+      modeVariant: this.modeVariant,
+      fps: this.currentFps,
+      perspective: this.perspective,
+      activeScope: this.activeScope,
+      cantedActive: this.cantedActive,
+      tdmBlueScore: this.tdmBlueScore,
+      tdmRedScore: this.tdmRedScore,
+      tdmRespawnSec: Math.ceil(this.tdmRespawnSec),
+      lastTrainingHitDmg: this.lastTrainingHitDmg,
+      markers: this.markers,
+      sliding: this.slideTimerSec > 0,
+      autoSprinting: this.autoSprinting,
       matchPhase: this.matchPhase,
       phaseCountdownSec: Math.ceil(this.phaseTimerSec),
       planeProgress: this.planeProgress,
@@ -3570,6 +4187,7 @@ export class GameEngine {
       zoneStage: this.zoneStage,
       remainingSec: Math.max(0, MATCH_DURATION_SEC - Math.floor(this.matchElapsedSec)),
       outsideZoneWarning:
+        this.modeVariant === 'classic' &&
         this.matchPhase === 'plane' &&
         !this.inPlane &&
         !this.freefalling &&
@@ -3620,7 +4238,9 @@ export class GameEngine {
     const tick = () => {
       if (this.disposed) return;
       const now = performance.now();
-      const minInterval = this.settings.fpsCap === 30 ? 32 : 0;
+      const tierFps = this.settings.graphics?.fpsTier ?? this.settings.fpsCap ?? 60;
+      const effectiveFps = this.settings.graphics?.batterySaver ? Math.min(30, tierFps) : tierFps;
+      const minInterval = effectiveFps < 110 ? Math.max(0, Math.floor(1000 / effectiveFps) - 2) : 0;
       if (minInterval > 0 && now - this.lastRenderMs < minInterval) {
         this.frameId = requestAnimationFrame(tick);
         return;
@@ -3628,6 +4248,14 @@ export class GameEngine {
       this.lastRenderMs = now;
       const dt = Math.min((now - this.lastTimeMs) / 1000, 0.05);
       this.lastTimeMs = now;
+
+      this.fpsFrames += 1;
+      this.fpsAccumSec += dt;
+      if (this.fpsAccumSec >= 0.6) {
+        this.currentFps = Math.max(1, Math.round(this.fpsFrames / this.fpsAccumSec));
+        this.fpsFrames = 0;
+        this.fpsAccumSec = 0;
+      }
 
       this.stepSimulation(dt);
       this.renderer.render(this.scene, this.camera);
@@ -3705,11 +4333,23 @@ export class GameEngine {
   private onPointerDown = (e: PointerEvent) => {
     if (this.mode !== 'playing' || e.pointerType === 'touch') return;
     if (e.button === 2) {
-      this.toggleScope();
+      if (this.settings.basic.scopeMode === 'hold') {
+        this.toggleScope(true);
+      } else {
+        this.toggleScope();
+      }
       return;
     }
     if (e.button === 0) {
-      this.mouseDownLeft = true;
+      const spec = WEAPON_SPECS[this.weapon];
+      const releaseMode =
+        (spec.category === 'Sniper' && this.settings.basic.boltActionMode === 'release') ||
+        (spec.category === 'Shotgun' && this.settings.basic.shotgunMode === 'release');
+      if (releaseMode) {
+        this.pendingReleaseFire = true;
+      } else {
+        this.mouseDownLeft = true;
+      }
       this.dragLookActive = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
@@ -3720,7 +4360,14 @@ export class GameEngine {
   };
 
   private onPointerUp = (e: PointerEvent) => {
+    if (e.button === 2 && this.settings.basic.scopeMode === 'hold') {
+      this.toggleScope(false);
+    }
     if (e.button === 0) {
+      if (this.pendingReleaseFire) {
+        this.pendingReleaseFire = false;
+        this.fireWeapon();
+      }
       this.mouseDownLeft = false;
       this.dragLookActive = false;
     }
@@ -3729,11 +4376,15 @@ export class GameEngine {
   private onPointerMove = (e: PointerEvent) => {
     if (this.mode !== 'playing') return;
     if (document.pointerLockElement === this.renderer.domElement) {
+      const isFiring = this.mouseDownLeft || this.mobileFiring;
+      if (this.scoped && !this.settings.basic.cameraRotWhileAds && !isFiring) return;
+      const map = isFiring ? this.settings.sensitivity.ads : this.settings.sensitivity.camera;
+      const scopeMult = this.getScopeSensMultiplier(map);
       const sens = this.scoped
-        ? 0.0014 * this.settings.scopeSensitivity
-        : 0.0026 * this.settings.lookSensitivity;
+        ? 0.0014 * this.settings.scopeSensitivity * scopeMult
+        : 0.0024 * this.settings.lookSensitivity * scopeMult;
       this.yaw -= e.movementX * sens;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * sens, -0.75, 0.55);
+      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * sens, -0.78, 0.58);
     } else if (this.dragLookActive) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -3741,6 +4392,33 @@ export class GameEngine {
       this.lastPointerY = e.clientY;
       this.addMobileAim(dx, dy);
     }
+  };
+
+  private onDeviceOrientation = (e: DeviceOrientationEvent) => {
+    if (this.mode !== 'playing') return;
+    const gMode = this.settings.sensitivity.gyroMode;
+    if (gMode === 'off') return;
+    if (gMode === 'scope' && !this.scoped) {
+      this.lastGyroBeta = null;
+      this.lastGyroGamma = null;
+      return;
+    }
+    if (typeof e.beta !== 'number' || typeof e.gamma !== 'number') return;
+    if (this.lastGyroBeta === null || this.lastGyroGamma === null) {
+      this.lastGyroBeta = e.beta;
+      this.lastGyroGamma = e.gamma;
+      return;
+    }
+    const dBeta = e.beta - this.lastGyroBeta;
+    const dGamma = e.gamma - this.lastGyroGamma;
+    this.lastGyroBeta = e.beta;
+    this.lastGyroGamma = e.gamma;
+    if (Math.abs(dBeta) > 25 || Math.abs(dGamma) > 25) return;
+    const isFiring = this.mouseDownLeft || this.mobileFiring;
+    const gMap = isFiring ? this.settings.sensitivity.adsGyro : this.settings.sensitivity.gyro;
+    const scale = this.getScopeSensMultiplier(gMap) * 0.012 * (this.settings.sensitivity.gyroReverse ? -1 : 1);
+    this.yaw -= dGamma * scale;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dBeta * scale, -0.78, 0.58);
   };
 
   private onPointerLockChange = () => {
@@ -3766,6 +4444,7 @@ export class GameEngine {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('deviceorientation', this.onDeviceOrientation);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     dom.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -3782,6 +4461,7 @@ export class GameEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     dom.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -3802,6 +4482,7 @@ export class GameEngine {
     (this.nextZoneMesh.material as THREE.Material).dispose();
     this.redZoneMesh.geometry.dispose();
     (this.redZoneMesh.material as THREE.Material).dispose();
+    this.clearTrainingDummies();
     this.clearAirDrops();
     this.renderer.dispose();
   }

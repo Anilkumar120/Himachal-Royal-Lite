@@ -21,7 +21,818 @@ export type MatchPhase = 'warmup' | 'boarding' | 'plane' | 'ended';
 
 export type PlayerPosture = 'stand' | 'crouch' | 'prone';
 
-export type FingerPreset = '3finger' | '4finger' | '5finger';
+export type FingerPreset = '2finger' | '3finger' | '4finger' | '5finger' | '6finger';
+
+export type GameModeVariant =
+  | 'classic'
+  | 'tdm_warehouse'
+  | 'tdm_hangar'
+  | 'tdm_ruins'
+  | 'training';
+
+export interface GameModeVariantSpec {
+  id: GameModeVariant;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  description: string;
+}
+
+export const GAME_MODE_VARIANTS: GameModeVariantSpec[] = [
+  {
+    id: 'classic',
+    label: 'Classic Himachal 100P',
+    shortLabel: 'Classic BR',
+    badge: '100P · 10m',
+    description: 'Full 13-district Himachal Pradesh Battle Royale with C-130 plane, 4 blue zones & airdrops.',
+  },
+  {
+    id: 'tdm_warehouse',
+    label: 'TDM: Kangra Warehouse (4v4)',
+    shortLabel: 'TDM Warehouse',
+    badge: '4v4 · 40 Kills',
+    description: 'Fast-paced 4v4 Team Deathmatch inside Kangra Fort warehouse with 3s respawns.',
+  },
+  {
+    id: 'tdm_hangar',
+    label: 'TDM: Shimla Ridge Hangar (4v4)',
+    shortLabel: 'TDM Hangar',
+    badge: '4v4 · 40 Kills',
+    description: 'Close-quarters snow hangar gunfights with slide & crouch peeks.',
+  },
+  {
+    id: 'tdm_ruins',
+    label: 'TDM: Sujanpur Heritage Ruins (4v4)',
+    shortLabel: 'TDM Ruins',
+    badge: '4v4 · 40 Kills',
+    description: 'Mid-range tactical cover lanes across Sujanpur stone ruins.',
+  },
+  {
+    id: 'training',
+    label: 'Solang Training Ground',
+    shortLabel: 'Training',
+    badge: 'Range · Free',
+    description: 'Test every gun, scope (Red Dot–8x), sensitivity & gyro on static/moving targets.',
+  },
+];
+
+export type ScopeMagnification = 'iron' | 'red_dot' | '2x' | '3x' | '4x' | '6x' | '8x';
+
+export interface ScopeMagnificationSpec {
+  id: ScopeMagnification;
+  label: string;
+  fov: number;
+}
+
+export const SCOPE_MAGNIFICATIONS: ScopeMagnificationSpec[] = [
+  { id: 'iron', label: 'Iron', fov: 46 },
+  { id: 'red_dot', label: 'Red Dot', fov: 40 },
+  { id: '2x', label: '2x', fov: 30 },
+  { id: '3x', label: '3x', fov: 22 },
+  { id: '4x', label: '4x', fov: 17 },
+  { id: '6x', label: '6x', fov: 12 },
+  { id: '8x', label: '8x', fov: 9 },
+];
+
+export interface TacticalMarker {
+  id: string;
+  kind: 'enemy' | 'loot' | 'defend' | 'move';
+  label: string;
+  x: number;
+  z: number;
+  createdAt: number;
+}
+
+export type MobileControlId =
+  | 'joystick'
+  | 'fire_left'
+  | 'fire_right'
+  | 'scope'
+  | 'peek_left'
+  | 'peek_right'
+  | 'crouch'
+  | 'prone'
+  | 'jump'
+  | 'reload'
+  | 'medkit'
+  | 'frag'
+  | 'smoke'
+  | 'sprint_lock'
+  | 'fpp_tpp'
+  | 'canted'
+  | 'quick_scope'
+  | 'slide'
+  | 'mark'
+  | 'backpack'
+  | 'door'
+  | 'drive'
+  | 'horn'
+  | 'boost'
+  | 'revive'
+  | 'cancel_throw';
+
+export interface ControlLayoutItem {
+  id: MobileControlId;
+  label: string;
+  xPct: number; // 0..100 from left
+  yPct: number; // 0..100 from top
+  scale: number; // 0.6..1.6
+  opacity?: number; // 0.15..1.0
+  visible?: boolean;
+}
+
+function buildFullLayout(
+  overrides: Partial<Record<MobileControlId, Partial<ControlLayoutItem>>>
+): Record<MobileControlId, ControlLayoutItem> {
+  const base: Record<MobileControlId, ControlLayoutItem> = {
+    joystick: { id: 'joystick', label: 'Move', xPct: 14, yPct: 76, scale: 1.0, opacity: 0.9, visible: true },
+    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 22, yPct: 24, scale: 1.15, opacity: 0.92, visible: true },
+    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 84, yPct: 72, scale: 1.05, opacity: 0.92, visible: true },
+    scope: { id: 'scope', label: 'Scope', xPct: 86, yPct: 48, scale: 1.05, opacity: 0.92, visible: true },
+    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 71, yPct: 48, scale: 0.9, opacity: 0.88, visible: true },
+    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 78, yPct: 41, scale: 0.9, opacity: 0.88, visible: true },
+    crouch: { id: 'crouch', label: 'Crouch', xPct: 75, yPct: 76, scale: 0.95, opacity: 0.88, visible: true },
+    prone: { id: 'prone', label: 'Prone', xPct: 66, yPct: 83, scale: 0.9, opacity: 0.88, visible: true },
+    jump: { id: 'jump', label: 'Jump', xPct: 92, yPct: 58, scale: 0.95, opacity: 0.9, visible: true },
+    reload: { id: 'reload', label: 'Reload', xPct: 92, yPct: 82, scale: 0.9, opacity: 0.9, visible: true },
+    medkit: { id: 'medkit', label: 'Med', xPct: 8, yPct: 57, scale: 0.85, opacity: 0.88, visible: true },
+    frag: { id: 'frag', label: 'Frag', xPct: 8, yPct: 46, scale: 0.85, opacity: 0.88, visible: true },
+    smoke: { id: 'smoke', label: 'Smoke', xPct: 16, yPct: 51, scale: 0.85, opacity: 0.88, visible: true },
+    sprint_lock: { id: 'sprint_lock', label: 'Sprint', xPct: 14, yPct: 59, scale: 0.78, opacity: 0.85, visible: true },
+    fpp_tpp: { id: 'fpp_tpp', label: 'FPP/TPP', xPct: 30, yPct: 86, scale: 0.82, opacity: 0.88, visible: true },
+    canted: { id: 'canted', label: 'Canted', xPct: 93, yPct: 40, scale: 0.78, opacity: 0.85, visible: true },
+    quick_scope: { id: 'quick_scope', label: 'Q-Scope', xPct: 93, yPct: 31, scale: 0.8, opacity: 0.88, visible: true },
+    slide: { id: 'slide', label: 'Slide', xPct: 83, yPct: 86, scale: 0.82, opacity: 0.85, visible: true },
+    mark: { id: 'mark', label: 'Mark', xPct: 79, yPct: 26, scale: 0.8, opacity: 0.88, visible: true },
+    backpack: { id: 'backpack', label: 'Bag', xPct: 25, yPct: 86, scale: 0.82, opacity: 0.9, visible: true },
+    door: { id: 'door', label: 'Door', xPct: 62, yPct: 64, scale: 0.85, opacity: 0.9, visible: true },
+    drive: { id: 'drive', label: 'Drive', xPct: 62, yPct: 54, scale: 0.88, opacity: 0.92, visible: true },
+    horn: { id: 'horn', label: 'Horn', xPct: 72, yPct: 64, scale: 0.82, opacity: 0.9, visible: true },
+    boost: { id: 'boost', label: 'Nitro', xPct: 91, yPct: 69, scale: 0.88, opacity: 0.92, visible: true },
+    revive: { id: 'revive', label: 'Revive', xPct: 52, yPct: 66, scale: 0.95, opacity: 0.95, visible: true },
+    cancel_throw: { id: 'cancel_throw', label: 'Cancel', xPct: 50, yPct: 30, scale: 0.8, opacity: 0.85, visible: false },
+  };
+  for (const key of Object.keys(overrides) as MobileControlId[]) {
+    base[key] = { ...base[key], ...overrides[key] };
+  }
+  return base;
+}
+
+export const MOBILE_PRESET_LAYOUTS: Record<FingerPreset, Record<MobileControlId, ControlLayoutItem>> = {
+  '2finger': buildFullLayout({
+    fire_left: { xPct: 16, yPct: 54, scale: 1.0 },
+    fire_right: { xPct: 84, yPct: 70, scale: 1.2 },
+    scope: { xPct: 90, yPct: 48, scale: 1.05 },
+    peek_left: { xPct: 74, yPct: 54, scale: 0.88 },
+    peek_right: { xPct: 81, yPct: 47, scale: 0.88 },
+    crouch: { xPct: 74, yPct: 78, scale: 0.95 },
+    prone: { xPct: 66, yPct: 84, scale: 0.9 },
+    jump: { xPct: 92, yPct: 60, scale: 0.95 },
+  }),
+  '3finger': buildFullLayout({
+    fire_left: { xPct: 20, yPct: 24, scale: 1.18 },
+    fire_right: { xPct: 84, yPct: 72, scale: 1.02 },
+    scope: { xPct: 86, yPct: 48, scale: 1.05 },
+    peek_left: { xPct: 72, yPct: 50, scale: 0.9 },
+    peek_right: { xPct: 79, yPct: 42, scale: 0.9 },
+  }),
+  '4finger': buildFullLayout({
+    joystick: { xPct: 13, yPct: 77, scale: 1.0 },
+    fire_left: { xPct: 24, yPct: 22, scale: 1.22 },
+    fire_right: { xPct: 73, yPct: 78, scale: 0.88 },
+    scope: { xPct: 76, yPct: 24, scale: 1.2 },
+    peek_left: { xPct: 66, yPct: 35, scale: 0.95 },
+    peek_right: { xPct: 75, yPct: 41, scale: 0.95 },
+    crouch: { xPct: 84, yPct: 54, scale: 1.0 },
+    prone: { xPct: 77, yPct: 63, scale: 0.95 },
+    jump: { xPct: 92, yPct: 53, scale: 1.0 },
+    reload: { xPct: 91, yPct: 76, scale: 0.95 },
+  }),
+  '5finger': buildFullLayout({
+    joystick: { xPct: 13, yPct: 77, scale: 1.0 },
+    fire_left: { xPct: 22, yPct: 20, scale: 1.22 },
+    fire_right: { xPct: 68, yPct: 29, scale: 0.95 },
+    scope: { xPct: 78, yPct: 21, scale: 1.2 },
+    peek_left: { xPct: 63, yPct: 42, scale: 0.95 },
+    peek_right: { xPct: 72, yPct: 42, scale: 0.95 },
+    crouch: { xPct: 84, yPct: 49, scale: 1.0 },
+    prone: { xPct: 74, yPct: 59, scale: 0.95 },
+    jump: { xPct: 91, yPct: 49, scale: 1.0 },
+    reload: { xPct: 91, yPct: 73, scale: 0.95 },
+  }),
+  '6finger': buildFullLayout({
+    joystick: { xPct: 12, yPct: 77, scale: 1.0 },
+    fire_left: { xPct: 21, yPct: 19, scale: 1.22 },
+    fire_right: { xPct: 28, yPct: 30, scale: 0.92 },
+    scope: { xPct: 76, yPct: 19, scale: 1.22 },
+    peek_left: { xPct: 66, yPct: 28, scale: 0.98 },
+    peek_right: { xPct: 75, yPct: 32, scale: 0.98 },
+    crouch: { xPct: 85, yPct: 44, scale: 1.02 },
+    prone: { xPct: 76, yPct: 54, scale: 0.95 },
+    jump: { xPct: 92, yPct: 46, scale: 1.02 },
+    reload: { xPct: 92, yPct: 72, scale: 0.95 },
+    slide: { xPct: 84, yPct: 64, scale: 0.92 },
+  }),
+};
+
+export interface ScopeSensitivityMap {
+  tppNoScope: number;
+  fppNoScope: number;
+  tppAim: number;
+  fppAim: number;
+  redDot: number;
+  x2: number;
+  x3: number;
+  x4: number;
+  x6: number;
+  x8: number;
+}
+
+export interface FreeLookSensitivityMap {
+  tppCharVehicle: number;
+  parachute: number;
+  fppChar: number;
+}
+
+export type SensitivityPresetTier = 'low' | 'medium' | 'high' | 'pro' | 'custom';
+
+export const SENSITIVITY_PRESETS: Record<
+  Exclude<SensitivityPresetTier, 'custom'>,
+  {
+    camera: ScopeSensitivityMap;
+    ads: ScopeSensitivityMap;
+    gyro: ScopeSensitivityMap;
+    adsGyro: ScopeSensitivityMap;
+    freeLook: FreeLookSensitivityMap;
+  }
+> = {
+  low: {
+    camera: { tppNoScope: 70, fppNoScope: 65, tppAim: 45, fppAim: 45, redDot: 35, x2: 26, x3: 18, x4: 14, x6: 10, x8: 8 },
+    ads: { tppNoScope: 70, fppNoScope: 65, tppAim: 45, fppAim: 45, redDot: 36, x2: 26, x3: 18, x4: 14, x6: 10, x8: 8 },
+    gyro: { tppNoScope: 120, fppNoScope: 115, tppAim: 95, fppAim: 95, redDot: 90, x2: 80, x3: 65, x4: 55, x6: 40, x8: 32 },
+    adsGyro: { tppNoScope: 125, fppNoScope: 120, tppAim: 100, fppAim: 100, redDot: 95, x2: 85, x3: 70, x4: 58, x6: 42, x8: 35 },
+    freeLook: { tppCharVehicle: 85, parachute: 85, fppChar: 75 },
+  },
+  medium: {
+    camera: { tppNoScope: 100, fppNoScope: 95, tppAim: 65, fppAim: 65, redDot: 52, x2: 38, x3: 27, x4: 20, x6: 15, x8: 11 },
+    ads: { tppNoScope: 100, fppNoScope: 95, tppAim: 65, fppAim: 65, redDot: 55, x2: 40, x3: 28, x4: 22, x6: 16, x8: 12 },
+    gyro: { tppNoScope: 200, fppNoScope: 190, tppAim: 150, fppAim: 150, redDot: 145, x2: 125, x3: 105, x4: 90, x6: 65, x8: 50 },
+    adsGyro: { tppNoScope: 215, fppNoScope: 205, tppAim: 160, fppAim: 160, redDot: 155, x2: 135, x3: 115, x4: 95, x6: 70, x8: 55 },
+    freeLook: { tppCharVehicle: 110, parachute: 110, fppChar: 95 },
+  },
+  high: {
+    camera: { tppNoScope: 135, fppNoScope: 125, tppAim: 88, fppAim: 88, redDot: 68, x2: 50, x3: 36, x4: 28, x6: 20, x8: 14 },
+    ads: { tppNoScope: 135, fppNoScope: 125, tppAim: 88, fppAim: 88, redDot: 72, x2: 52, x3: 38, x4: 30, x6: 22, x8: 15 },
+    gyro: { tppNoScope: 300, fppNoScope: 285, tppAim: 240, fppAim: 240, redDot: 230, x2: 200, x3: 170, x4: 140, x6: 95, x8: 72 },
+    adsGyro: { tppNoScope: 320, fppNoScope: 300, tppAim: 255, fppAim: 255, redDot: 245, x2: 215, x3: 185, x4: 150, x6: 105, x8: 78 },
+    freeLook: { tppCharVehicle: 140, parachute: 140, fppChar: 120 },
+  },
+  pro: {
+    camera: { tppNoScope: 160, fppNoScope: 150, tppAim: 105, fppAim: 100, redDot: 80, x2: 60, x3: 44, x4: 34, x6: 24, x8: 18 },
+    ads: { tppNoScope: 165, fppNoScope: 155, tppAim: 110, fppAim: 105, redDot: 88, x2: 65, x3: 48, x4: 38, x6: 27, x8: 20 },
+    gyro: { tppNoScope: 380, fppNoScope: 360, tppAim: 300, fppAim: 290, redDot: 310, x2: 270, x3: 230, x4: 195, x6: 130, x8: 92 },
+    adsGyro: { tppNoScope: 400, fppNoScope: 385, tppAim: 320, fppAim: 310, redDot: 340, x2: 295, x3: 250, x4: 215, x6: 145, x8: 105 },
+    freeLook: { tppCharVehicle: 165, parachute: 160, fppChar: 140 },
+  },
+};
+
+export interface BasicControlSettings {
+  aimAssist: boolean;
+  blockedSightWarning: boolean;
+  boltActionMode: 'tap' | 'release';
+  shotgunMode: 'tap' | 'release';
+  peekFire: boolean;
+  peekOpenScope: boolean;
+  leanMode: 'tap' | 'hold' | 'mixed';
+  peekMode: 'tap' | 'hold';
+  cameraRotWhileLean: boolean;
+  scopeMode: 'tap' | 'hold' | 'mixed';
+  cameraRotWhileAds: boolean;
+  quickScopeSwitch: boolean;
+  cantedSightMode: 'use' | 'switch';
+  focalLengthMode: 'tap' | 'hold';
+  leftFireMode: 'always' | 'scope' | 'close';
+  autoOpenDoors: boolean;
+  playEmote: boolean;
+  slideArena: boolean;
+  healingPrompt: boolean;
+  jumpClimb: 'combine' | 'separate';
+  damageEffectColor: 'red' | 'green' | 'yellow';
+}
+
+export interface AdvancedControlSettings {
+  universalMark: boolean;
+  markAssist: boolean;
+  headshotSound: boolean;
+  fireModeDisplay: boolean;
+  mergeCrouchProne: boolean;
+  quickThrow: boolean;
+  throwableWheel: boolean;
+  throwConsumables: boolean;
+  transparentUi: boolean;
+  fppSwap: boolean;
+  fppDynamicHolding: boolean;
+  sprintSensitivity: number;
+  markStyle: 'classic' | 'modern';
+  sprintInterruptsPeek: boolean;
+  mainScreenAudioMarkers: boolean;
+  autoMarkHitLocation: boolean;
+  continuouslyUseBandage: boolean;
+  autoEquipMelee: boolean;
+  horizontalSwipeAccel: boolean;
+  autoReload: boolean;
+  matchAutoRecord: boolean;
+  deathReplay: boolean;
+  highlightMoments: boolean;
+}
+
+export interface SensitivitySettings {
+  presetTier: SensitivityPresetTier;
+  overallScale: number;
+  tdmSeparate: boolean;
+  gyroMode: 'always' | 'scope' | 'off';
+  gyroReverse: boolean;
+  camera: ScopeSensitivityMap;
+  ads: ScopeSensitivityMap;
+  gyro: ScopeSensitivityMap;
+  adsGyro: ScopeSensitivityMap;
+  freeLook: FreeLookSensitivityMap;
+}
+
+export interface PickupSettings {
+  autoPickup: boolean;
+  autoPickupPistols: boolean;
+  stopAutoPickupWhenListCollapsed: boolean;
+  meds: boolean;
+  armor: boolean;
+  helmet: boolean;
+  backpack: boolean;
+  ammo: boolean;
+  grenades: boolean;
+  scopes: boolean;
+  attachments: boolean;
+  autoEquipBestScope: boolean;
+  caps: {
+    medkits: number;
+    bandages: number;
+    ammo556: number;
+    ammo762: number;
+    ammo45: number;
+    ammo12g: number;
+    ammo300: number;
+    frags: number;
+    smokes: number;
+  };
+}
+
+export interface GraphicsSettings {
+  tier: 'smooth' | 'balanced' | 'hd' | 'hdr' | 'uhd';
+  fpsTier: 30 | 40 | 60 | 90 | 120;
+  style: 'classic' | 'colorful' | 'realistic' | 'soft' | 'movie';
+  brightness: number;
+  renderScale: number;
+  colorblindMode: 'normal' | 'deuteranopia' | 'protanopia' | 'tritanopia';
+  notchSafeArea: boolean;
+  autoAdjustGraphics: boolean;
+  antiAliasing: 'close' | '2x' | '4x';
+  showFps: boolean;
+  batterySaver: boolean;
+}
+
+export interface CrosshairSettings {
+  color: 'amber' | 'green' | 'cyan' | 'red' | 'white';
+  hitColor: 'red' | 'green' | 'yellow' | 'cyan';
+  size: number;
+}
+
+export interface AudioSettings {
+  masterVolume: number;
+  sfxVolume: number;
+  musicVolume: number;
+  uiVolume: number;
+  voiceVolume: number;
+  micVolume: number;
+  teammateVolume: number;
+  voiceChannel: 'team' | 'all';
+  micMode: 'open' | 'ptt' | 'off';
+  soundQuality: 'low' | 'high' | 'ultra';
+  soundVisualization: boolean;
+}
+
+export interface VehicleControlSettings {
+  layout: 1 | 2 | 3;
+  cameraSensitivity: number;
+  cameraRotationWhileDriving: boolean;
+  autoGetIn: boolean;
+  buttonScale: number;
+  buttonOpacity: number;
+}
+
+export interface HudExtrasSettings {
+  viewPerspective: 'tpp' | 'fpp';
+  activeScope: ScopeMagnification;
+  compassEnabled: boolean;
+  minimapZoom: number;
+  minimapOpacity: number;
+  minimapNorthLock: boolean;
+  buttonAutoSnap: boolean;
+}
+
+export interface VibrationSettings {
+  enabled: boolean;
+  intensity: 'light' | 'medium' | 'strong';
+  shooting: boolean;
+  damage: boolean;
+  vehicle: boolean;
+  footsteps: boolean;
+  ui: boolean;
+}
+
+export interface PrivacySettings {
+  hideOnlineStatus: boolean;
+  hideMatchHistory: boolean;
+  hideSeasonStats: boolean;
+  hideTierBadge: boolean;
+  allowFriendRequests: boolean;
+  allowClanInvites: boolean;
+  allowSpectators: boolean;
+  allowSpawnIslandShare: boolean;
+}
+
+export interface LanguageRegionSettings {
+  uiLanguage: 'en' | 'hi' | 'pahadi';
+  voicePackLanguage: 'en' | 'hi' | 'pahadi';
+  quickChatLanguage: 'en' | 'hi' | 'pahadi';
+  serverRegion: 'in_himachal' | 'asia' | 'middle_east';
+}
+
+export interface NotificationSettings {
+  friendOnline: boolean;
+  teamInvite: boolean;
+  matchStart: boolean;
+  eventsRewards: boolean;
+  clanWar: boolean;
+}
+
+export interface RankTierInfo {
+  name: 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Crown' | 'Ace' | 'Conqueror';
+  minScore: number;
+  colorHex: string;
+}
+
+export const RANK_TIERS: RankTierInfo[] = [
+  { name: 'Bronze', minScore: 0, colorHex: '#cd7f32' },
+  { name: 'Silver', minScore: 600, colorHex: '#cbd5e1' },
+  { name: 'Gold', minScore: 1200, colorHex: '#f59e0b' },
+  { name: 'Platinum', minScore: 1900, colorHex: '#22d3ee' },
+  { name: 'Diamond', minScore: 2600, colorHex: '#3b82f6' },
+  { name: 'Crown', minScore: 3400, colorHex: '#a855f7' },
+  { name: 'Ace', minScore: 4200, colorHex: '#f43f5e' },
+  { name: 'Conqueror', minScore: 5000, colorHex: '#fde047' },
+];
+
+export function computeRankTier(score: number): RankTierInfo {
+  let matched = RANK_TIERS[0];
+  for (const tier of RANK_TIERS) {
+    if (score >= tier.minScore) matched = tier;
+  }
+  return matched;
+}
+
+export interface FriendEntry {
+  id: string;
+  name: string;
+  district: HimachalDistrict;
+  level: number;
+  status: 'online' | 'in_match' | 'offline';
+}
+
+export interface ClanInfo {
+  id: string;
+  name: string;
+  tag: string;
+  district: HimachalDistrict;
+  level: number;
+  membersCount: number;
+  motto: string;
+}
+
+export interface MissionItem {
+  id: string;
+  title: string;
+  cadence: 'Daily' | 'Weekly';
+  target: number;
+  progress: number;
+  rewardCoins: number;
+  rewardXp: number;
+  claimed: boolean;
+}
+
+export interface GameSettings {
+  quality: QualityTier;
+  fpsCap: 30 | 60;
+  snowEnabled: boolean;
+  shadowsEnabled: boolean;
+  lookSensitivity: number;
+  scopeSensitivity: number;
+  peekEnabled: boolean;
+  peekMode: 'toggle' | 'hold';
+  autoOpenDoors: boolean;
+  autoLoot: boolean;
+  masterVolume: number;
+  voiceChannel: 'team' | 'all';
+  micEnabled: boolean;
+  voiceMuted: boolean;
+  controlMode: 'auto' | 'mobile' | 'desktop';
+  fingerPreset: FingerPreset;
+  mobileLayout: Record<MobileControlId, ControlLayoutItem>;
+  activeLayoutSlot: 0 | 1 | 2;
+  layoutSlots: [
+    Record<MobileControlId, ControlLayoutItem>,
+    Record<MobileControlId, ControlLayoutItem>,
+    Record<MobileControlId, ControlLayoutItem>,
+  ];
+  basic: BasicControlSettings;
+  advanced: AdvancedControlSettings;
+  sensitivity: SensitivitySettings;
+  pickup: PickupSettings;
+  graphics: GraphicsSettings;
+  crosshair: CrosshairSettings;
+  audio: AudioSettings;
+  vehicle: VehicleControlSettings;
+  hudExtras: HudExtrasSettings;
+  vibration: VibrationSettings;
+  privacy: PrivacySettings;
+  language: LanguageRegionSettings;
+  notifications: NotificationSettings;
+}
+
+export const DEFAULT_GAME_SETTINGS: GameSettings = {
+  quality: typeof window !== 'undefined' && window.innerWidth < 900 ? 'lite' : 'balanced',
+  fpsCap: 60,
+  snowEnabled: true,
+  shadowsEnabled: true,
+  lookSensitivity: 1.0,
+  scopeSensitivity: 0.75,
+  peekEnabled: true,
+  peekMode: 'toggle',
+  autoOpenDoors: false,
+  autoLoot: true,
+  masterVolume: 0.85,
+  voiceChannel: 'team',
+  micEnabled: false,
+  voiceMuted: false,
+  controlMode: 'auto',
+  fingerPreset: '4finger',
+  mobileLayout: MOBILE_PRESET_LAYOUTS['4finger'],
+  activeLayoutSlot: 0,
+  layoutSlots: [
+    MOBILE_PRESET_LAYOUTS['4finger'],
+    MOBILE_PRESET_LAYOUTS['3finger'],
+    MOBILE_PRESET_LAYOUTS['5finger'],
+  ],
+  basic: {
+    aimAssist: true,
+    blockedSightWarning: true,
+    boltActionMode: 'tap',
+    shotgunMode: 'tap',
+    peekFire: true,
+    peekOpenScope: false,
+    leanMode: 'mixed',
+    peekMode: 'tap',
+    cameraRotWhileLean: true,
+    scopeMode: 'tap',
+    cameraRotWhileAds: true,
+    quickScopeSwitch: true,
+    cantedSightMode: 'switch',
+    focalLengthMode: 'tap',
+    leftFireMode: 'always',
+    autoOpenDoors: false,
+    playEmote: true,
+    slideArena: true,
+    healingPrompt: true,
+    jumpClimb: 'separate',
+    damageEffectColor: 'red',
+  },
+  advanced: {
+    universalMark: true,
+    markAssist: true,
+    headshotSound: true,
+    fireModeDisplay: true,
+    mergeCrouchProne: false,
+    quickThrow: true,
+    throwableWheel: true,
+    throwConsumables: false,
+    transparentUi: false,
+    fppSwap: true,
+    fppDynamicHolding: true,
+    sprintSensitivity: 72,
+    markStyle: 'modern',
+    sprintInterruptsPeek: false,
+    mainScreenAudioMarkers: true,
+    autoMarkHitLocation: true,
+    continuouslyUseBandage: false,
+    autoEquipMelee: false,
+    horizontalSwipeAccel: true,
+    autoReload: true,
+    matchAutoRecord: false,
+    deathReplay: true,
+    highlightMoments: true,
+  },
+  sensitivity: {
+    presetTier: 'high',
+    overallScale: 100,
+    tdmSeparate: false,
+    gyroMode: 'scope',
+    gyroReverse: false,
+    ...SENSITIVITY_PRESETS.high,
+  },
+  pickup: {
+    autoPickup: true,
+    autoPickupPistols: false,
+    stopAutoPickupWhenListCollapsed: false,
+    meds: true,
+    armor: true,
+    helmet: true,
+    backpack: true,
+    ammo: true,
+    grenades: true,
+    scopes: true,
+    attachments: true,
+    autoEquipBestScope: true,
+    caps: {
+      medkits: 4,
+      bandages: 8,
+      ammo556: 220,
+      ammo762: 200,
+      ammo45: 180,
+      ammo12g: 36,
+      ammo300: 30,
+      frags: 3,
+      smokes: 3,
+    },
+  },
+  graphics: {
+    tier: typeof window !== 'undefined' && window.innerWidth < 900 ? 'smooth' : 'balanced',
+    fpsTier: 60,
+    style: 'colorful',
+    brightness: 105,
+    renderScale: 100,
+    colorblindMode: 'normal',
+    notchSafeArea: true,
+    autoAdjustGraphics: false,
+    antiAliasing: '2x',
+    showFps: true,
+    batterySaver: false,
+  },
+  crosshair: {
+    color: 'amber',
+    hitColor: 'red',
+    size: 1.0,
+  },
+  audio: {
+    masterVolume: 85,
+    sfxVolume: 90,
+    musicVolume: 55,
+    uiVolume: 80,
+    voiceVolume: 90,
+    micVolume: 85,
+    teammateVolume: 90,
+    voiceChannel: 'team',
+    micMode: 'ptt',
+    soundQuality: 'high',
+    soundVisualization: true,
+  },
+  vehicle: {
+    layout: 1,
+    cameraSensitivity: 100,
+    cameraRotationWhileDriving: true,
+    autoGetIn: false,
+    buttonScale: 100,
+    buttonOpacity: 90,
+  },
+  hudExtras: {
+    viewPerspective: 'tpp',
+    activeScope: 'red_dot',
+    compassEnabled: true,
+    minimapZoom: 100,
+    minimapOpacity: 92,
+    minimapNorthLock: true,
+    buttonAutoSnap: false,
+  },
+  vibration: {
+    enabled: true,
+    intensity: 'medium',
+    shooting: true,
+    damage: true,
+    vehicle: true,
+    footsteps: false,
+    ui: true,
+  },
+  privacy: {
+    hideOnlineStatus: false,
+    hideMatchHistory: false,
+    hideSeasonStats: false,
+    hideTierBadge: false,
+    allowFriendRequests: true,
+    allowClanInvites: true,
+    allowSpectators: true,
+    allowSpawnIslandShare: true,
+  },
+  language: {
+    uiLanguage: 'en',
+    voicePackLanguage: 'en',
+    quickChatLanguage: 'en',
+    serverRegion: 'in_himachal',
+  },
+  notifications: {
+    friendOnline: true,
+    teamInvite: true,
+    matchStart: true,
+    eventsRewards: true,
+    clanWar: true,
+  },
+};
+
+export function normalizeGameSettings(raw?: Partial<GameSettings> | null): GameSettings {
+  const preset = raw?.fingerPreset && MOBILE_PRESET_LAYOUTS[raw.fingerPreset]
+    ? raw.fingerPreset
+    : DEFAULT_GAME_SETTINGS.fingerPreset;
+  const presetLayout = MOBILE_PRESET_LAYOUTS[preset];
+  const mergedMobileLayout = { ...presetLayout } as Record<MobileControlId, ControlLayoutItem>;
+  if (raw?.mobileLayout) {
+    for (const key of Object.keys(presetLayout) as MobileControlId[]) {
+      if (raw.mobileLayout[key]) {
+        mergedMobileLayout[key] = { ...presetLayout[key], ...raw.mobileLayout[key] };
+      }
+    }
+  }
+  const slotsRaw = raw?.layoutSlots;
+  const slot0 = { ...mergedMobileLayout, ...(slotsRaw?.[0] ?? {}) };
+  const slot1 = { ...MOBILE_PRESET_LAYOUTS['3finger'], ...(slotsRaw?.[1] ?? {}) };
+  const slot2 = { ...MOBILE_PRESET_LAYOUTS['5finger'], ...(slotsRaw?.[2] ?? {}) };
+  const activeSlot = raw?.activeLayoutSlot === 1 || raw?.activeLayoutSlot === 2 ? raw.activeLayoutSlot : 0;
+
+  return {
+    ...DEFAULT_GAME_SETTINGS,
+    ...(raw ?? {}),
+    fingerPreset: preset,
+    mobileLayout: mergedMobileLayout,
+    activeLayoutSlot: activeSlot,
+    layoutSlots: [slot0, slot1, slot2],
+    basic: { ...DEFAULT_GAME_SETTINGS.basic, ...(raw?.basic ?? {}) },
+    advanced: { ...DEFAULT_GAME_SETTINGS.advanced, ...(raw?.advanced ?? {}) },
+    sensitivity: {
+      ...DEFAULT_GAME_SETTINGS.sensitivity,
+      ...(raw?.sensitivity ?? {}),
+      camera: { ...DEFAULT_GAME_SETTINGS.sensitivity.camera, ...(raw?.sensitivity?.camera ?? {}) },
+      ads: { ...DEFAULT_GAME_SETTINGS.sensitivity.ads, ...(raw?.sensitivity?.ads ?? {}) },
+      gyro: { ...DEFAULT_GAME_SETTINGS.sensitivity.gyro, ...(raw?.sensitivity?.gyro ?? {}) },
+      adsGyro: { ...DEFAULT_GAME_SETTINGS.sensitivity.adsGyro, ...(raw?.sensitivity?.adsGyro ?? {}) },
+      freeLook: { ...DEFAULT_GAME_SETTINGS.sensitivity.freeLook, ...(raw?.sensitivity?.freeLook ?? {}) },
+    },
+    pickup: {
+      ...DEFAULT_GAME_SETTINGS.pickup,
+      ...(raw?.pickup ?? {}),
+      caps: { ...DEFAULT_GAME_SETTINGS.pickup.caps, ...(raw?.pickup?.caps ?? {}) },
+    },
+    graphics: { ...DEFAULT_GAME_SETTINGS.graphics, ...(raw?.graphics ?? {}) },
+    crosshair: { ...DEFAULT_GAME_SETTINGS.crosshair, ...(raw?.crosshair ?? {}) },
+    audio: { ...DEFAULT_GAME_SETTINGS.audio, ...(raw?.audio ?? {}) },
+    vehicle: { ...DEFAULT_GAME_SETTINGS.vehicle, ...(raw?.vehicle ?? {}) },
+    hudExtras: { ...DEFAULT_GAME_SETTINGS.hudExtras, ...(raw?.hudExtras ?? {}) },
+    vibration: { ...DEFAULT_GAME_SETTINGS.vibration, ...(raw?.vibration ?? {}) },
+    privacy: { ...DEFAULT_GAME_SETTINGS.privacy, ...(raw?.privacy ?? {}) },
+    language: { ...DEFAULT_GAME_SETTINGS.language, ...(raw?.language ?? {}) },
+    notifications: { ...DEFAULT_GAME_SETTINGS.notifications, ...(raw?.notifications ?? {}) },
+  };
+}
+
+export function encodeShareCode(prefix: 'HR-SENS' | 'HR-HUD', data: unknown): string {
+  try {
+    const json = JSON.stringify(data);
+    const bytes = new TextEncoder().encode(json);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return `${prefix}-${btoa(bin)}`;
+  } catch {
+    return `${prefix}-ERR`;
+  }
+}
+
+export function decodeShareCode<T>(code: string, prefix: 'HR-SENS' | 'HR-HUD'): T | null {
+  try {
+    const clean = code.trim();
+    if (!clean.startsWith(`${prefix}-`)) return null;
+    const b64 = clean.slice(prefix.length + 1);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
 
 export type MatchModeId =
   | 'squad'
@@ -718,117 +1529,6 @@ export const ZONE_SCHEDULE_10MIN: ZoneStageConfig[] = [
   { stage: 3, startSec: 300, endSec: 450, startRadius: 108, endRadius: 52, dpsOutside: 10.5, label: 'Zone 3 / 4' },
   { stage: 4, startSec: 450, endSec: 600, startRadius: 52, endRadius: 14, dpsOutside: 18.0, label: 'Final Zone 4 / 4' },
 ];
-
-export type MobileControlId =
-  | 'joystick'
-  | 'fire_left'
-  | 'fire_right'
-  | 'scope'
-  | 'peek_left'
-  | 'peek_right'
-  | 'crouch'
-  | 'prone'
-  | 'jump'
-  | 'reload'
-  | 'medkit'
-  | 'frag'
-  | 'smoke';
-
-export interface ControlLayoutItem {
-  id: MobileControlId;
-  label: string;
-  xPct: number; // 0..100 from left
-  yPct: number; // 0..100 from top
-  scale: number; // 0.7..1.4
-}
-
-export const MOBILE_PRESET_LAYOUTS: Record<FingerPreset, Record<MobileControlId, ControlLayoutItem>> = {
-  '3finger': {
-    joystick: { id: 'joystick', label: 'Move', xPct: 14, yPct: 77, scale: 1.0 },
-    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 22, yPct: 24, scale: 1.15 },
-    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 84, yPct: 72, scale: 1.05 },
-    scope: { id: 'scope', label: 'Scope', xPct: 86, yPct: 48, scale: 1.05 },
-    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 72, yPct: 50, scale: 0.9 },
-    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 79, yPct: 42, scale: 0.9 },
-    crouch: { id: 'crouch', label: 'Crouch', xPct: 74, yPct: 76, scale: 0.95 },
-    prone: { id: 'prone', label: 'Prone', xPct: 66, yPct: 83, scale: 0.9 },
-    jump: { id: 'jump', label: 'Jump', xPct: 92, yPct: 58, scale: 0.95 },
-    reload: { id: 'reload', label: 'Reload', xPct: 92, yPct: 82, scale: 0.9 },
-    medkit: { id: 'medkit', label: 'Med', xPct: 8, yPct: 58, scale: 0.85 },
-    frag: { id: 'frag', label: 'Frag', xPct: 8, yPct: 47, scale: 0.85 },
-    smoke: { id: 'smoke', label: 'Smoke', xPct: 16, yPct: 52, scale: 0.85 },
-  },
-  '4finger': {
-    joystick: { id: 'joystick', label: 'Move', xPct: 13, yPct: 77, scale: 1.0 },
-    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 24, yPct: 22, scale: 1.2 },
-    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 73, yPct: 78, scale: 0.85 },
-    scope: { id: 'scope', label: 'Scope', xPct: 75, yPct: 24, scale: 1.2 },
-    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 66, yPct: 35, scale: 0.95 },
-    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 75, yPct: 41, scale: 0.95 },
-    crouch: { id: 'crouch', label: 'Crouch', xPct: 84, yPct: 54, scale: 1.0 },
-    prone: { id: 'prone', label: 'Prone', xPct: 77, yPct: 63, scale: 0.95 },
-    jump: { id: 'jump', label: 'Jump', xPct: 92, yPct: 53, scale: 1.0 },
-    reload: { id: 'reload', label: 'Reload', xPct: 91, yPct: 76, scale: 0.95 },
-    medkit: { id: 'medkit', label: 'Med', xPct: 8, yPct: 56, scale: 0.85 },
-    frag: { id: 'frag', label: 'Frag', xPct: 8, yPct: 44, scale: 0.85 },
-    smoke: { id: 'smoke', label: 'Smoke', xPct: 16, yPct: 50, scale: 0.85 },
-  },
-  '5finger': {
-    joystick: { id: 'joystick', label: 'Move', xPct: 13, yPct: 77, scale: 1.0 },
-    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 23, yPct: 21, scale: 1.2 },
-    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 67, yPct: 30, scale: 0.95 },
-    scope: { id: 'scope', label: 'Scope', xPct: 78, yPct: 21, scale: 1.2 },
-    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 63, yPct: 42, scale: 0.95 },
-    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 72, yPct: 42, scale: 0.95 },
-    crouch: { id: 'crouch', label: 'Crouch', xPct: 83, yPct: 48, scale: 1.0 },
-    prone: { id: 'prone', label: 'Prone', xPct: 74, yPct: 58, scale: 0.95 },
-    jump: { id: 'jump', label: 'Jump', xPct: 91, yPct: 48, scale: 1.0 },
-    reload: { id: 'reload', label: 'Reload', xPct: 91, yPct: 73, scale: 0.95 },
-    medkit: { id: 'medkit', label: 'Med', xPct: 8, yPct: 55, scale: 0.85 },
-    frag: { id: 'frag', label: 'Frag', xPct: 8, yPct: 43, scale: 0.85 },
-    smoke: { id: 'smoke', label: 'Smoke', xPct: 16, yPct: 48, scale: 0.85 },
-  },
-};
-
-export interface GameSettings {
-  quality: QualityTier;
-  fpsCap: 30 | 60;
-  snowEnabled: boolean;
-  shadowsEnabled: boolean;
-  lookSensitivity: number; // 0.5 to 2.0
-  scopeSensitivity: number; // 0.3 to 1.6
-  peekEnabled: boolean;
-  peekMode: 'toggle' | 'hold';
-  autoOpenDoors: boolean;
-  autoLoot: boolean;
-  masterVolume: number; // 0 to 1
-  voiceChannel: 'team' | 'all';
-  micEnabled: boolean;
-  voiceMuted: boolean;
-  controlMode: 'auto' | 'mobile' | 'desktop';
-  fingerPreset: FingerPreset;
-  mobileLayout: Record<MobileControlId, ControlLayoutItem>;
-}
-
-export const DEFAULT_GAME_SETTINGS: GameSettings = {
-  quality: typeof window !== 'undefined' && window.innerWidth < 900 ? 'lite' : 'balanced',
-  fpsCap: 60,
-  snowEnabled: true,
-  shadowsEnabled: true,
-  lookSensitivity: 1.0,
-  scopeSensitivity: 0.75,
-  peekEnabled: true,
-  peekMode: 'toggle',
-  autoOpenDoors: false,
-  autoLoot: true,
-  masterVolume: 0.85,
-  voiceChannel: 'team',
-  micEnabled: false,
-  voiceMuted: false,
-  controlMode: 'auto',
-  fingerPreset: '4finger',
-  mobileLayout: MOBILE_PRESET_LAYOUTS['4finger'],
-};
 
 export interface VoicePackLine {
   id: string;

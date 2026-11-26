@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { HudSnapshot } from '../game/GameEngine.ts';
 import {
+  SCOPE_MAGNIFICATIONS,
   ALL_WEAPON_IDS,
   HIMACHAL_DROP_ZONES,
   VOICE_PACK_LINES,
@@ -34,6 +35,8 @@ import {
   type LootKind,
   type LootNodeState,
   type MobileControlId,
+  type ScopeMagnification,
+  type TacticalMarker,
   type VoiceChatMessage,
   type WeaponId,
 } from '../shared/types.ts';
@@ -72,6 +75,14 @@ interface GameHudProps {
   onToggleDoor: () => void;
   onToggleVehicle: () => void;
   onSwitchWeapon: (weapon: WeaponId) => void;
+  onTogglePerspective: () => void;
+  onSelectScope: (scope: ScopeMagnification) => void;
+  onToggleCanted: () => void;
+  onPlaceMarker: (kind: TacticalMarker['kind']) => void;
+  onTriggerHorn: () => void;
+  onVehicleBoost: (active: boolean) => void;
+  onTriggerSlide: () => void;
+  onToggleAutoSprint: () => void;
 }
 
 function formatLootLabel(kind: LootKind, node?: LootNodeState | null): string {
@@ -142,9 +153,20 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleDoor,
   onToggleVehicle,
   onSwitchWeapon,
+  onTogglePerspective,
+  onSelectScope,
+  onToggleCanted,
+  onPlaceMarker,
+  onTriggerHorn,
+  onVehicleBoost,
+  onTriggerSlide,
+  onToggleAutoSprint,
 }) => {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
   const [voicePackOpen, setVoicePackOpen] = useState(false);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [markMenuOpen, setMarkMenuOpen] = useState(false);
   const [mobileScale, setMobileScale] = useState(1);
 
   const joyPointerIdRef = useRef<number | null>(null);
@@ -252,9 +274,51 @@ export const GameHud: React.FC<GameHudProps> = ({
   const showKillBanner =
     hud.lastKillEvent !== null && Date.now() - hud.lastKillEvent.timestamp < 3200;
   const activeWeaponSpec = WEAPON_SPECS[hud.weapon];
+  const isTdmMode = hud.modeVariant.startsWith('tdm_');
+  const isTrainingMode = hud.modeVariant === 'training';
+  const compassDeg = (((-hud.playerYaw * 180) / Math.PI) % 360 + 360) % 360;
+  const compassCardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const compassDir = compassCardinals[Math.round(compassDeg / 45) % 8];
+
+  const damageHex =
+    settings.basic.damageEffectColor === 'green'
+      ? '#22c55e'
+      : settings.basic.damageEffectColor === 'yellow'
+      ? '#eab308'
+      : '#991b1b';
+  const damageRgb =
+    settings.basic.damageEffectColor === 'green'
+      ? 'rgba(34, 197, 94, 0.72)'
+      : settings.basic.damageEffectColor === 'yellow'
+      ? 'rgba(234, 179, 8, 0.72)'
+      : 'rgba(185, 28, 28, 0.78)';
+  const crosshairHex =
+    settings.crosshair.color === 'green'
+      ? '#4ade80'
+      : settings.crosshair.color === 'cyan'
+      ? '#22d3ee'
+      : settings.crosshair.color === 'red'
+      ? '#f87171'
+      : settings.crosshair.color === 'white'
+      ? '#ffffff'
+      : '#fcd34d';
+  const hitmarkerHex =
+    hud.hitmarker === 'head'
+      ? '#ef4444'
+      : settings.crosshair.hitColor === 'green'
+      ? '#4ade80'
+      : settings.crosshair.hitColor === 'yellow'
+      ? '#facc15'
+      : settings.crosshair.hitColor === 'cyan'
+      ? '#22d3ee'
+      : '#ffffff';
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100">
+    <div
+      className={`pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100 ${
+        settings.graphics.notchSafeArea ? 'px-1' : ''
+      }`}
+    >
       {/* Full-Viewport Touch 360 Camera Layer when in Mobile Touch Control Mode */}
       {useMobileControls && (
         <div
@@ -267,22 +331,21 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
 
-      {/* Hit Receive Crimson Edge Vignette + Blood Splatters + Directional Damage Indicator Arc */}
+      {/* Hit Receive Edge Vignette + Blood Splatters + Directional Damage Indicator Arc */}
       {hud.damageFlashSec > 0 && (
         <div
           className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center overflow-hidden"
           style={{
             opacity: Math.min(0.95, hud.damageFlashSec),
-            boxShadow: 'inset 0 0 105px rgba(185, 28, 28, 0.78)',
+            boxShadow: `inset 0 0 105px ${damageRgb}`,
           }}
         >
-          {/* Screen-edge Blood Splatters when Player Takes Damage */}
           <svg
             viewBox="0 0 400 220"
             preserveAspectRatio="none"
             className="pointer-events-none absolute inset-0 h-full w-full"
           >
-            <g fill="#991b1b" fillOpacity="0.58">
+            <g fill={damageHex} fillOpacity="0.58">
               <circle cx="28" cy="36" r="14" />
               <circle cx="44" cy="46" r="6" />
               <circle cx="20" cy="58" r="5" />
@@ -306,12 +369,67 @@ export const GameHud: React.FC<GameHudProps> = ({
             <path
               d="M 62 22 A 86 86 0 0 1 138 22"
               fill="none"
-              stroke="#ef4444"
+              stroke={damageHex}
               strokeWidth="10"
               strokeLinecap="round"
               strokeOpacity="0.92"
             />
           </svg>
+        </div>
+      )}
+
+      {/* Top-Center Tactical Compass Bar */}
+      {settings.hudExtras.compassEnabled && (
+        <div className="pointer-events-none fixed left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded border border-slate-700/80 bg-slate-950/88 px-3 py-0.5 font-mono text-[10px] font-black text-slate-200">
+          <span className="text-slate-500">{Math.round((compassDeg + 315) % 360)}°</span>
+          <span className="text-amber-400">
+            {compassDir} · {Math.round(compassDeg)}°
+          </span>
+          <span className="text-slate-500">{Math.round((compassDeg + 45) % 360)}°</span>
+        </div>
+      )}
+
+      {/* TDM 40-Kill Scoreboard */}
+      {isTdmMode && (
+        <div className="pointer-events-none fixed left-1/2 top-9 z-10 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-slate-700 bg-slate-950/92 px-4 py-1 text-xs font-black">
+          <span className="text-sky-400">BLUE {hud.tdmBlueScore}</span>
+          <span className="text-[10px] text-slate-400">/ 40</span>
+          <span className="text-rose-400">{hud.tdmRedScore} RED</span>
+        </div>
+      )}
+
+      {/* TDM 3s Respawn Countdown */}
+      {isTdmMode && hud.tdmRespawnSec > 0 && (
+        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55">
+          <div className="rounded-xl border border-sky-400/70 bg-slate-900 px-6 py-4 text-center shadow-2xl">
+            <div className="text-xs font-black uppercase tracking-wider text-sky-300">
+              Eliminated · TDM Respawning
+            </div>
+            <div className="mt-1 font-mono text-3xl font-black text-amber-400">
+              {Math.ceil(hud.tdmRespawnSec)}s
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Training Ground Target Hit Readout */}
+      {isTrainingMode && hud.lastTrainingHitDmg !== null && (
+        <div className="pointer-events-none fixed left-1/2 top-11 z-10 -translate-x-1/2 rounded border border-emerald-400/60 bg-slate-950/90 px-3 py-1 font-mono text-xs font-black text-emerald-300">
+          TARGET HIT: -{hud.lastTrainingHitDmg} DMG · {activeWeaponSpec.name} ({hud.activeScope})
+        </div>
+      )}
+
+      {/* Tactical Marker Pings */}
+      {hud.markers.length > 0 && (
+        <div className="pointer-events-none fixed left-1/2 top-20 z-10 flex -translate-x-1/2 gap-1.5">
+          {hud.markers.slice(0, 2).map((mk) => (
+            <div
+              key={mk.id}
+              className="rounded border border-amber-400/70 bg-slate-950/90 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-300"
+            >
+              [{mk.kind}] {mk.label}
+            </div>
+          ))}
         </div>
       )}
 
@@ -397,16 +515,31 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Center Crosshair & Hitmarker */}
       {onGroundCombat && (
         <div className="fixed left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
-          <div className="relative h-8 w-8">
-            <span className="absolute left-1/2 top-0 h-2 w-0.5 -translate-x-1/2 bg-amber-300/90" />
-            <span className="absolute bottom-0 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-amber-300/90" />
-            <span className="absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-amber-300/90" />
-            <span className="absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-amber-300/90" />
+          <div
+            className="relative h-8 w-8"
+            style={{ transform: `scale(${settings.crosshair.size})` }}
+          >
+            <span
+              className="absolute left-1/2 top-0 h-2 w-0.5 -translate-x-1/2"
+              style={{ backgroundColor: crosshairHex }}
+            />
+            <span
+              className="absolute bottom-0 left-1/2 h-2 w-0.5 -translate-x-1/2"
+              style={{ backgroundColor: crosshairHex }}
+            />
+            <span
+              className="absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2"
+              style={{ backgroundColor: crosshairHex }}
+            />
+            <span
+              className="absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2"
+              style={{ backgroundColor: crosshairHex }}
+            />
             {hud.hitmarker !== 'none' && (
               <svg viewBox="0 0 24 24" className="absolute inset-0 h-8 w-8">
                 <path
                   d="M4 4L9 9M20 4L15 9M4 20L9 15M20 20L15 15"
-                  stroke={hud.hitmarker === 'head' ? '#ef4444' : '#ffffff'}
+                  stroke={hitmarkerHex}
                   strokeWidth="2.8"
                   strokeLinecap="round"
                 />
@@ -416,7 +549,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Top-Left 100-Player Alive / Kills / Zone Timer / Level Tier / Himachal Sector / Controls */}
+      {/* Top-Left 100-Player Alive / Kills / Zone Timer / Level Tier / FPS / Controls */}
       <div className="hr-hud-topbar fixed left-3 top-3 z-10 flex flex-wrap items-center gap-1.5">
         <div className="hr-hud-compact flex items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1.5 text-xs sm:gap-2.5 sm:px-3">
           <div className="flex items-baseline gap-1">
@@ -438,6 +571,12 @@ export const GameHud: React.FC<GameHudProps> = ({
             <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-sky-300">Z{hud.zoneStage}/4</span>
             <span className="tabular-nums text-white">{mins}:{secs}</span>
           </div>
+          {settings.graphics.showFps && (
+            <>
+              <div className="h-4 w-px bg-slate-700" />
+              <span className="font-mono text-[10px] font-black text-emerald-300">{hud.fps} FPS</span>
+            </>
+          )}
           <div className="hidden h-4 w-px bg-slate-700 sm:block" />
           <div className="hidden rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300 sm:block">
             Lv.{hud.playerLevel} · {hud.matchTierName}
@@ -1003,6 +1142,41 @@ export const GameHud: React.FC<GameHudProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
         className="fixed bottom-3 left-1/2 z-10 flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-1.5"
       >
+        {/* Quick Scope Magnification Bar */}
+        {scopeMenuOpen && settings.basic.quickScopeSwitch && (
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-lg border border-slate-700 bg-slate-950/95 p-1">
+            {SCOPE_MAGNIFICATIONS.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => {
+                  onSelectScope(sc.id);
+                  setScopeMenuOpen(false);
+                }}
+                className={`rounded px-2 py-1 text-[10px] font-black uppercase ${
+                  hud.activeScope === sc.id && !hud.cantedActive
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {sc.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                onToggleCanted();
+                setScopeMenuOpen(false);
+              }}
+              className={`rounded px-2 py-1 text-[10px] font-black uppercase ${
+                hud.cantedActive ? 'bg-cyan-400 text-slate-950' : 'text-cyan-300 hover:bg-slate-800'
+              }`}
+            >
+              Canted
+            </button>
+          </div>
+        )}
+
         <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto px-1">
           {ALL_WEAPON_IDS.map((wId) => {
             const spec = WEAPON_SPECS[wId];
@@ -1024,6 +1198,22 @@ export const GameHud: React.FC<GameHudProps> = ({
           })}
           {!useMobileControls && (
             <>
+              <button
+                type="button"
+                onClick={onTogglePerspective}
+                className="shrink-0 rounded border border-sky-500/60 bg-slate-950/85 px-2 py-1 text-[10px] font-black uppercase text-sky-300 hover:bg-sky-950"
+              >
+                {hud.perspective.toUpperCase()}
+              </button>
+              {settings.basic.quickScopeSwitch && (
+                <button
+                  type="button"
+                  onClick={() => setScopeMenuOpen((v) => !v)}
+                  className="shrink-0 rounded border border-amber-500/60 bg-slate-950/85 px-2 py-1 text-[10px] font-black uppercase text-amber-300"
+                >
+                  {hud.cantedActive ? 'Canted' : hud.activeScope.toUpperCase()}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onThrowGrenade('frag')}
@@ -1076,10 +1266,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           <div className="h-5 w-px bg-slate-700" />
 
-          <div className="flex items-center gap-1 text-[10px] font-bold text-purple-300" title="Backpack Level">
+          <button
+            type="button"
+            onClick={() => setBagOpen((v) => !v)}
+            className="flex items-center gap-1 rounded bg-purple-950/60 px-1.5 py-1 text-[10px] font-bold text-purple-300 hover:bg-purple-900/70"
+            title="Open Backpack & Scope Attachments"
+          >
             <Backpack className="h-3.5 w-3.5" />
             <span>Lv.{hud.bagLevel}</span>
-          </div>
+          </button>
           {(hud.hasScope4x || hud.hasComp || hud.hasExtMag) && (
             <div className="hidden items-center gap-1 font-mono text-[9px] font-bold text-cyan-300 sm:flex">
               {hud.hasScope4x && <span className="rounded bg-cyan-950 px-1">4X</span>}
@@ -1254,7 +1449,15 @@ export const GameHud: React.FC<GameHudProps> = ({
           {onGroundCombat && (
             <>
               {(['fire_left', 'fire_right'] as const).map((fid) => {
+                if (
+                  fid === 'fire_left' &&
+                  (settings.basic.leftFireMode === 'close' ||
+                    (settings.basic.leftFireMode === 'scope' && !hud.scoped))
+                ) {
+                  return null;
+                }
                 const item = getLayout(fid);
+                if (item.visible === false) return null;
                 const sz = Math.round(58 * item.scale * mobileScale);
                 return (
                   <button
@@ -1274,6 +1477,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       top: `${item.yPct}%`,
                       width: `${sz}px`,
                       height: `${sz}px`,
+                      opacity: item.opacity ?? 0.92,
                       transform: 'translate(-50%, -50%)',
                     }}
                     className="pointer-events-auto fixed flex touch-none items-center justify-center rounded-full border-2 border-amber-300 bg-amber-500/90 text-[10px] font-black uppercase text-slate-950 shadow-lg active:scale-95"
@@ -1283,9 +1487,119 @@ export const GameHud: React.FC<GameHudProps> = ({
                 );
               })}
 
+              {/* FPP / TPP Switch + Slide + Tactical Mark + Sprint Lock */}
+              {settings.advanced.fppSwap && (() => {
+                const item = getLayout('fpp_tpp');
+                if (!item || item.visible === false) return null;
+                const sz = Math.round(38 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTogglePerspective();
+                    }}
+                    style={{
+                      left: `${item.xPct}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.88,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 text-[8px] font-black uppercase ${presetRing}`}
+                  >
+                    {hud.perspective.toUpperCase()}
+                  </button>
+                );
+              })()}
+
+              {(isTdmMode || isTrainingMode || settings.basic.slideArena) && (() => {
+                const item = getLayout('slide');
+                if (!item || item.visible === false) return null;
+                const sz = Math.round(40 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onTriggerSlide();
+                    }}
+                    style={{
+                      left: `${item.xPct}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.88,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 text-[8px] font-black uppercase ${
+                      hud.sliding ? 'border-amber-300 bg-amber-500 text-slate-950' : presetRing
+                    }`}
+                  >
+                    Slide
+                  </button>
+                );
+              })()}
+
+              {settings.advanced.universalMark && (() => {
+                const item = getLayout('mark');
+                if (!item || item.visible === false) return null;
+                const sz = Math.round(38 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setMarkMenuOpen((v) => !v);
+                    }}
+                    style={{
+                      left: `${item.xPct}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.88,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 text-[8px] font-black uppercase ${presetRing}`}
+                  >
+                    Mark
+                  </button>
+                );
+              })()}
+
+              {(() => {
+                const item = getLayout('sprint_lock');
+                if (!item || item.visible === false) return null;
+                const sz = Math.round(36 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onToggleAutoSprint();
+                    }}
+                    style={{
+                      left: `${item.xPct}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.85,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 text-[7px] font-black uppercase ${
+                      hud.autoSprinting ? 'border-emerald-300 bg-emerald-500 text-slate-950' : presetRing
+                    }`}
+                  >
+                    Run
+                  </button>
+                );
+              })()}
+
               {/* Scope */}
               {(() => {
                 const item = getLayout('scope');
+                if (item.visible === false) return null;
                 const sz = Math.round(50 * item.scale * mobileScale);
                 return (
                   <button
@@ -1299,6 +1613,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       top: `${item.yPct}%`,
                       width: `${sz}px`,
                       height: `${sz}px`,
+                      opacity: item.opacity ?? 0.92,
                       transform: 'translate(-50%, -50%)',
                     }}
                     className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
@@ -1306,6 +1621,32 @@ export const GameHud: React.FC<GameHudProps> = ({
                     }`}
                   >
                     <Crosshair className="h-4 w-4" />
+                  </button>
+                );
+              })()}
+
+              {settings.basic.quickScopeSwitch && (() => {
+                const item = getLayout('quick_scope');
+                if (!item || item.visible === false) return null;
+                const sz = Math.round(38 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setScopeMenuOpen((v) => !v);
+                    }}
+                    style={{
+                      left: `${item.xPct}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.88,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 text-[8px] font-black uppercase ${presetRing}`}
+                  >
+                    {hud.activeScope.replace('red_dot', 'RD')}
                   </button>
                 );
               })()}
@@ -1530,6 +1871,136 @@ export const GameHud: React.FC<GameHudProps> = ({
               })()}
             </>
           )}
+
+          {/* Vehicle Horn & Nitro Boost Buttons when driving */}
+          {hud.inVehicle && (
+            <>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onTriggerHorn();
+                }}
+                style={{ left: '72%', top: '64%', width: '44px', height: '44px', transform: 'translate(-50%, -50%)' }}
+                className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/90 text-[9px] font-black uppercase text-amber-300"
+              >
+                Horn
+              </button>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onVehicleBoost(true);
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  onVehicleBoost(false);
+                }}
+                onPointerCancel={() => onVehicleBoost(false)}
+                style={{ left: '88%', top: '64%', width: '50px', height: '50px', transform: 'translate(-50%, -50%)' }}
+                className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-sky-400 bg-sky-500/30 text-[9px] font-black uppercase text-sky-200"
+              >
+                Nitro
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Mark Radial Strip */}
+      {markMenuOpen && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed left-1/2 top-28 z-30 flex -translate-x-1/2 gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/95 p-1.5 shadow-xl"
+        >
+          {(
+            [
+              { k: 'enemy', lbl: 'Enemy Ahead' },
+              { k: 'loot', lbl: 'Supplies' },
+              { k: 'defend', lbl: 'Defend' },
+              { k: 'move', lbl: 'Move' },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.k}
+              type="button"
+              onClick={() => {
+                onPlaceMarker(m.k);
+                setMarkMenuOpen(false);
+              }}
+              className="rounded bg-slate-800 px-2.5 py-1 text-[10px] font-black uppercase text-amber-300 hover:bg-amber-500 hover:text-slate-950"
+            >
+              {m.lbl}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Backpack & Optics Drawer Modal */}
+      {bagOpen && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-3"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2 text-sm font-black uppercase text-amber-300">
+                <Backpack className="h-4 w-4" />
+                Tactical Backpack (Lv.{hud.bagLevel})
+              </div>
+              <button
+                type="button"
+                onClick={() => setBagOpen(false)}
+                className="rounded bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                <div className="font-bold text-white">
+                  Weapon: {activeWeaponSpec.name} ({activeWeaponSpec.caliber})
+                </div>
+                <div className="mt-1 text-[11px] text-slate-400">
+                  Mag: {hud.ammoInMag} / Reserve: {hud.reserveAmmo} · Armor: {hud.armor} · Medkits: {hud.medkits} · Frags: {hud.fragCount} · Smoke: {hud.smokeCount}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] font-black uppercase text-sky-300">
+                  Equip Optic Magnification
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {SCOPE_MAGNIFICATIONS.map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => onSelectScope(sc.id)}
+                      className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
+                        hud.activeScope === sc.id && !hud.cantedActive
+                          ? 'border-amber-400 bg-amber-500 text-slate-950'
+                          : 'border-slate-700 bg-slate-950 text-slate-300'
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={onToggleCanted}
+                    className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
+                      hud.cantedActive
+                        ? 'border-cyan-400 bg-cyan-500 text-slate-950'
+                        : 'border-slate-700 bg-slate-950 text-cyan-300'
+                    }`}
+                  >
+                    Canted Sight
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

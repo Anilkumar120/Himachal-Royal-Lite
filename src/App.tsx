@@ -13,13 +13,14 @@ import {
   Users,
 } from 'lucide-react';
 import { GameHud } from './components/GameHud.tsx';
+import { BgmiSettingsModal } from './components/BgmiSettingsModal.tsx';
+import { BgmiCustomHudModal } from './components/BgmiCustomHudModal.tsx';
+import { CommunityHubModal } from './components/CommunityHubModal.tsx';
 import {
   ArmoryModal,
   AuthModal,
-  CustomizeControlsModal,
   InGame3DMapModal,
   LeaderboardModal,
-  SettingsModal,
   TacticalMapModal,
 } from './components/HubModals.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
@@ -30,17 +31,18 @@ import { GameEngine, type HudSnapshot } from './game/GameEngine.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import {
   ALL_SKIN_CATALOG,
-  DEFAULT_EQUIPPED_SKINS,
   DEFAULT_GAME_SETTINGS,
+  GAME_MODE_VARIANTS,
   getMatchTierForLevel,
   MATCH_MODES,
-  MOBILE_PRESET_LAYOUTS,
   normalizeEquippedSkins,
+  normalizeGameSettings,
   WEAPON_SPECS,
   xpForLevel,
   type CreatureId,
   type DoorSyncState,
   type EquippedSkins,
+  type GameModeVariant,
   type GameSettings,
   type HimachalDistrict,
   type KillFeedItem,
@@ -48,6 +50,7 @@ import {
   type LootNodeState,
   type MatchModeId,
   type MatchPhase,
+  type MissionItem,
   type PlayerProfile,
   type RoomSnapshot,
   type SkinCategory,
@@ -62,6 +65,18 @@ const DEFAULT_UNLOCKED_SKINS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource ===
 
 const INITIAL_HUD: HudSnapshot = {
   mapName: 'Himachal Pradesh',
+  modeVariant: 'classic',
+  fps: 60,
+  perspective: 'tpp',
+  activeScope: 'red_dot',
+  cantedActive: false,
+  tdmBlueScore: 0,
+  tdmRedScore: 0,
+  tdmRespawnSec: 0,
+  lastTrainingHitDmg: null,
+  markers: [],
+  sliding: false,
+  autoSprinting: false,
   matchPhase: 'warmup',
   phaseCountdownSec: 45,
   planeProgress: 0,
@@ -137,9 +152,16 @@ const INITIAL_HUD: HudSnapshot = {
 
 const PROFILE_CACHE_KEY = 'himachal_profile_cache_v2';
 const FACE_CACHE_KEY = 'himachal_player_face_v1';
-const SETTINGS_CACHE_KEY = 'himachal_game_settings_v1';
+const SETTINGS_CACHE_KEY = 'himachal_game_settings_v2';
+const MISSIONS_CACHE_KEY = 'himachal_missions_v1';
 const OFFLINE_QUEUE_KEY = 'himachal_offline_queue_v1';
 const LEADERBOARD_CACHE_KEY = 'himachal_lb_cache_v1';
+
+const DEFAULT_MISSIONS: MissionItem[] = [
+  { id: 'ms_play_1', title: 'Complete 1 Match in Himachal Pradesh', cadence: 'Daily', target: 1, progress: 0, rewardCoins: 120, rewardXp: 260, claimed: false },
+  { id: 'ms_kills_5', title: 'Eliminate 5 Enemies (BR or TDM)', cadence: 'Daily', target: 5, progress: 0, rewardCoins: 180, rewardXp: 380, claimed: false },
+  { id: 'ms_win_1', title: 'Achieve 1 Victory (Classic or TDM)', cadence: 'Weekly', target: 1, progress: 0, rewardCoins: 400, rewardXp: 850, claimed: false },
+];
 
 interface QueuedMatchResult {
   playerId: string;
@@ -171,19 +193,18 @@ export default function App() {
     try {
       const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
       if (!raw) return DEFAULT_GAME_SETTINGS;
-      const parsed = JSON.parse(raw) as Partial<GameSettings>;
-      const preset = parsed.fingerPreset ?? DEFAULT_GAME_SETTINGS.fingerPreset;
-      return {
-        ...DEFAULT_GAME_SETTINGS,
-        ...parsed,
-        fingerPreset: preset,
-        mobileLayout: {
-          ...MOBILE_PRESET_LAYOUTS[preset],
-          ...(parsed.mobileLayout ?? {}),
-        },
-      };
+      return normalizeGameSettings(JSON.parse(raw) as Partial<GameSettings>);
     } catch {
       return DEFAULT_GAME_SETTINGS;
+    }
+  });
+
+  const [missions, setMissions] = useState<MissionItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(MISSIONS_CACHE_KEY);
+      return raw ? (JSON.parse(raw) as MissionItem[]) : DEFAULT_MISSIONS;
+    } catch {
+      return DEFAULT_MISSIONS;
     }
   });
 
@@ -228,6 +249,7 @@ export default function App() {
 
   const [selectedZone, setSelectedZone] = useState<HimachalDistrict>('Shimla');
   const [selectedMode, setSelectedMode] = useState<MatchModeId>('squad');
+  const [selectedModeVariant, setSelectedModeVariant] = useState<GameModeVariant>('classic');
   const [roomCode, setRoomCode] = useState('HIMACHAL-1');
   const [offlineMode, setOfflineMode] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -242,6 +264,7 @@ export default function App() {
   const [armoryModalOpen, setArmoryModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [customHudModalOpen, setCustomHudModalOpen] = useState(false);
+  const [communityModalOpen, setCommunityModalOpen] = useState(false);
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
@@ -280,6 +303,14 @@ export default function App() {
     }
     engineRef.current?.applySettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MISSIONS_CACHE_KEY, JSON.stringify(missions));
+    } catch {
+      // ignore
+    }
+  }, [missions]);
 
   useEffect(() => {
     engineRef.current?.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl, equippedSkins);
@@ -439,6 +470,14 @@ export default function App() {
     async (res: { won: boolean; kills: number; placement: number; winnerName: string }) => {
       setMatchResult(res);
       setScreenMode('ended');
+      setMissions((prev) =>
+        prev.map((m) => {
+          if (m.id === 'ms_play_1') return { ...m, progress: m.progress + 1 };
+          if (m.id === 'ms_kills_5') return { ...m, progress: m.progress + res.kills };
+          if (m.id === 'ms_win_1' && res.won) return { ...m, progress: m.progress + 1 };
+          return m;
+        })
+      );
 
       const activeUser: PlayerProfile = user ?? {
         id: 'guest_offline_local',
@@ -739,9 +778,11 @@ export default function App() {
     setVoiceMessages((prev) => [msg, ...prev].slice(0, 4));
   }, []);
 
-  const deployMatch = useCallback(async () => {
+  const deployMatch = useCallback(async (overrideVariant?: GameModeVariant) => {
     const engine = engineRef.current;
     if (!engine) return;
+
+    const activeVariant = overrideVariant ?? selectedModeVariant;
 
     // Require registration/login first so player keeps custom name & Level 1-100 progress
     if (!user) {
@@ -762,7 +803,8 @@ export default function App() {
 
     let activeToken = authToken;
     let activeUser = user;
-    if (!activeToken && navigator.onLine && !offlineMode) {
+    const isArenaOrTraining = activeVariant !== 'classic';
+    if (!activeToken && navigator.onLine && !offlineMode && !isArenaOrTraining) {
       const session = await ensureGuestSession();
       activeToken = session.token;
       activeUser = session.profile;
@@ -771,7 +813,7 @@ export default function App() {
     const activeEquipped = normalizeEquippedSkins(activeUser.equippedSkins ?? equippedSkins);
     const activeLevel = activeUser.level ?? 1;
 
-    const useOffline = offlineMode || !navigator.onLine;
+    const useOffline = isArenaOrTraining || offlineMode || !navigator.onLine;
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -781,6 +823,7 @@ export default function App() {
       engine.startMatch({
         offline: true,
         matchMode: selectedMode,
+        modeVariant: activeVariant,
         playerId: activeUser.id,
         playerName: activeUser.name,
         playerLevel: activeLevel,
@@ -963,6 +1006,7 @@ export default function App() {
     roomCode,
     selectedCreature,
     selectedMode,
+    selectedModeVariant,
     selectedSkin,
     selectedWeapon,
     selectedZone,
@@ -980,6 +1024,7 @@ export default function App() {
         !armoryModalOpen &&
         !settingsModalOpen &&
         !customHudModalOpen &&
+        !communityModalOpen &&
         (e.code === 'Enter' || e.code === 'Space')
       ) {
         e.preventDefault();
@@ -997,6 +1042,7 @@ export default function App() {
     armoryModalOpen,
     settingsModalOpen,
     customHudModalOpen,
+    communityModalOpen,
     deployMatch,
   ]);
 
@@ -1063,13 +1109,56 @@ export default function App() {
     setScreenMode('title');
   };
 
+  const handleClaimMission = (missionId: string) => {
+    const target = missions.find((m) => m.id === missionId);
+    if (!target || target.claimed || target.progress < target.target) return;
+    setMissions((prev) =>
+      prev.map((m) => (m.id === missionId ? { ...m, claimed: true } : m))
+    );
+    if (user) {
+      setUser({
+        ...user,
+        coins: (user.coins ?? 0) + target.rewardCoins,
+        xp: (user.xp ?? 0) + target.rewardXp,
+      });
+    }
+  };
+
   const activeModeSpec = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
+  const activeVariantSpec =
+    GAME_MODE_VARIANTS.find((v) => v.id === selectedModeVariant) ?? GAME_MODE_VARIANTS[0];
   const isMobileUi =
     settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
 
+  const canvasBrightness = settings.graphics.brightness / 100;
+  const styleFilter =
+    settings.graphics.style === 'colorful'
+      ? 'saturate(1.22) contrast(1.04)'
+      : settings.graphics.style === 'movie'
+      ? 'contrast(1.12) sepia(0.08)'
+      : settings.graphics.style === 'soft'
+      ? 'saturate(0.92) contrast(0.95)'
+      : settings.graphics.style === 'realistic'
+      ? 'contrast(1.06)'
+      : '';
+  const colorblindFilter =
+    settings.graphics.colorblindMode === 'deuteranopia'
+      ? 'hue-rotate(-14deg)'
+      : settings.graphics.colorblindMode === 'protanopia'
+      ? 'hue-rotate(16deg)'
+      : settings.graphics.colorblindMode === 'tritanopia'
+      ? 'hue-rotate(36deg)'
+      : '';
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#0f1722] font-sans text-slate-100">
-      <div ref={canvasMountRef} className="absolute inset-0 h-full w-full" />
+      <div
+        ref={canvasMountRef}
+        className="absolute inset-0 h-full w-full"
+        style={{
+          filter: `brightness(${canvasBrightness}) ${styleFilter} ${colorblindFilter}`.trim(),
+        }}
+      />
 
       <OfflineIndicator pendingSyncCount={pendingSyncCount} />
       <PWAUpdateBanner />
@@ -1159,34 +1248,54 @@ export default function App() {
               <rect x="120" y="114" width="320" height="2" fill="#f59e0b" fillOpacity="0.45" />
             </svg>
 
-            {/* Quick Mode Selector on Title Screen */}
+            {/* Game Mode Variant Selector: Classic BR / TDM Warehouse / Hangar / Ruins / Training */}
             <div className="pointer-events-auto mt-1 flex flex-wrap justify-center gap-1.5">
-              {MATCH_MODES.map((m) => (
+              {GAME_MODE_VARIANTS.map((v) => (
                 <button
-                  key={m.id}
+                  key={v.id}
                   type="button"
-                  onClick={() => setSelectedMode(m.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide transition sm:px-3 sm:py-1.5 ${
-                    selectedMode === m.id
-                      ? 'border-amber-400 bg-amber-500 text-slate-950'
+                  onClick={() => setSelectedModeVariant(v.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-wide transition sm:text-[11px] ${
+                    selectedModeVariant === v.id
+                      ? 'border-sky-400 bg-sky-500 text-slate-950'
                       : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
                   }`}
                 >
-                  {m.shortLabel}
+                  {v.shortLabel}
                 </button>
               ))}
             </div>
 
+            {/* Squad Size Selector on Title Screen */}
+            {selectedModeVariant === 'classic' && (
+              <div className="pointer-events-auto mt-1.5 flex flex-wrap justify-center gap-1.5">
+                {MATCH_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMode(m.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide transition sm:px-3 sm:py-1.5 ${
+                      selectedMode === m.id
+                        ? 'border-amber-400 bg-amber-500 text-slate-950'
+                        : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {m.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
               <button
                 type="button"
-                onClick={deployMatch}
+                onClick={() => deployMatch()}
                 className="flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500 px-6 py-3 text-xs font-black uppercase tracking-widest text-slate-950 shadow-xl transition hover:bg-amber-400 active:scale-95 sm:px-8 sm:py-3.5 sm:text-sm"
               >
                 <Play className="h-4 w-4 fill-slate-950" />
                 {user
-                  ? `Play (${activeModeSpec.shortLabel} · Lv.${user.level ?? 1})`
-                  : `Register & Play (${activeModeSpec.shortLabel})`}
+                  ? `Play ${activeVariantSpec.shortLabel} (${selectedModeVariant === 'classic' ? activeModeSpec.shortLabel : activeVariantSpec.badge})`
+                  : `Register & Play (${activeVariantSpec.shortLabel})`}
               </button>
               <button
                 type="button"
@@ -1261,11 +1370,20 @@ export default function App() {
             <div className="h-4 w-px bg-slate-700" />
             <button
               type="button"
+              onClick={() => setCommunityModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-800 sm:px-3"
+            >
+              <Shield className="h-3.5 w-3.5" />
+              Rank &amp; Missions
+            </button>
+            <div className="h-4 w-px bg-slate-700" />
+            <button
+              type="button"
               onClick={() => setSettingsModalOpen(true)}
               className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold uppercase text-amber-300 hover:bg-slate-800 sm:px-3"
             >
               <Settings className="h-3.5 w-3.5" />
-              {settings.quality} · {settings.controlMode}
+              {settings.graphics.tier} · {settings.graphics.fpsTier}FPS
             </button>
           </div>
         </div>
@@ -1319,6 +1437,14 @@ export default function App() {
             onToggleDoor={() => engineRef.current?.toggleNearbyDoor()}
             onToggleVehicle={() => engineRef.current?.toggleVehicle()}
             onSwitchWeapon={(w) => engineRef.current?.switchWeaponById(w)}
+            onTogglePerspective={() => engineRef.current?.togglePerspective()}
+            onSelectScope={(sc) => engineRef.current?.setActiveScope(sc)}
+            onToggleCanted={() => engineRef.current?.toggleCanted()}
+            onPlaceMarker={(kind) => engineRef.current?.placeMarker(kind)}
+            onTriggerHorn={() => engineRef.current?.triggerHorn()}
+            onVehicleBoost={(active) => engineRef.current?.setVehicleBoost(active)}
+            onTriggerSlide={() => engineRef.current?.triggerSlide()}
+            onToggleAutoSprint={() => engineRef.current?.toggleAutoSprint()}
           />
           <InGame3DMapModal
             open={inGameMapOpen}
@@ -1420,7 +1546,7 @@ export default function App() {
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={deployMatch}
+                onClick={() => deployMatch()}
                 className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-500 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -1535,7 +1661,7 @@ export default function App() {
         onRenamePlayer={handleRenamePlayer}
       />
 
-      <SettingsModal
+      <BgmiSettingsModal
         open={settingsModalOpen}
         settings={settings}
         user={user}
@@ -1549,18 +1675,45 @@ export default function App() {
         onClose={() => setSettingsModalOpen(false)}
       />
 
-      <CustomizeControlsModal
+      <BgmiCustomHudModal
         open={customHudModalOpen}
         fingerPreset={settings.fingerPreset}
-        layout={settings.mobileLayout}
-        onSave={(preset, layout) =>
-          setSettings((prev) => ({
-            ...prev,
-            fingerPreset: preset,
-            mobileLayout: layout,
-          }))
+        activeSlot={settings.activeLayoutSlot}
+        layoutSlots={settings.layoutSlots}
+        onSave={(preset, slotIndex, layout) =>
+          setSettings((prev) => {
+            const nextSlots = [...prev.layoutSlots] as GameSettings['layoutSlots'];
+            nextSlots[slotIndex] = layout;
+            return {
+              ...prev,
+              fingerPreset: preset,
+              activeLayoutSlot: slotIndex,
+              mobileLayout: layout,
+              layoutSlots: nextSlots,
+            };
+          })
         }
         onClose={() => setCustomHudModalOpen(false)}
+      />
+
+      <CommunityHubModal
+        open={communityModalOpen}
+        user={user}
+        missions={missions}
+        onClaimMission={handleClaimMission}
+        onStartCustomRoom={(preset) => {
+          if (preset === 'tdm_40') {
+            setSelectedModeVariant('tdm_warehouse');
+            deployMatch('tdm_warehouse');
+          } else if (preset === 'sniper_only') {
+            setSelectedModeVariant('training');
+            deployMatch('training');
+          } else {
+            setSelectedModeVariant('classic');
+            deployMatch('classic');
+          }
+        }}
+        onClose={() => setCommunityModalOpen(false)}
       />
     </div>
   );
