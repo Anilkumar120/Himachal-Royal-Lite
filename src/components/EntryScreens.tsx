@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { HimachalCrest } from './HimachalCrest.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { requestAppFullscreen } from '../utils/fullscreen.ts';
 import {
   HIMACHAL_DROP_ZONES,
   type HimachalDistrict,
@@ -73,7 +74,12 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
       <div className="flex w-full max-w-sm flex-col items-center gap-3 pb-2">
         <button
           type="button"
-          onClick={onComplete}
+          onClick={() => {
+            if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+              void requestAppFullscreen(false);
+            }
+            onComplete();
+          }}
           className="font-display w-full max-w-[270px] rounded-md border-2 border-amber-300/85 bg-slate-950/80 px-8 py-3 text-2xl font-extrabold uppercase tracking-[0.2em] text-white shadow-[0_0_24px_rgba(245,158,11,0.45)] transition hover:border-amber-200 hover:bg-amber-500 hover:text-slate-950 active:scale-95"
         >
           PRESS TO START
@@ -179,6 +185,9 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
       setPolicyWarning('Enter a password (at least 4 characters).');
       return;
     }
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+      void requestAppFullscreen(false);
+    }
     setBusyAction(mode);
     try {
       if (mode === 'login') {
@@ -193,6 +202,9 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
 
   const handleGuest = async () => {
     if (!checkConsent()) return;
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+      void requestAppFullscreen(false);
+    }
     setBusyAction('guest');
     try {
       await onGuestContinue();

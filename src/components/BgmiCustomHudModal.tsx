@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, RotateCcw, Upload, X } from 'lucide-react';
+import { ControlButtonIcon } from './ControlIcons.tsx';
 import {
   decodeShareCode,
   encodeShareCode,
@@ -312,7 +313,10 @@ export const BgmiCustomHudModal: React.FC<BgmiCustomHudModalProps> = ({
         {(Object.values(draft) as ControlLayoutItem[]).map((item) => {
           const isSelected = selectedId === item.id;
           const isHidden = item.visible === false;
-          const sizePx = Math.round((item.id === 'joystick' ? 88 : 48) * item.scale);
+          const isFire = item.id === 'fire_left' || item.id === 'fire_right';
+          const isJoy = item.id === 'joystick';
+          const basePx = isJoy ? 92 : isFire ? 62 : 48;
+          const sizePx = Math.round(basePx * item.scale);
           return (
             <button
               key={item.id}
@@ -331,13 +335,45 @@ export const BgmiCustomHudModal: React.FC<BgmiCustomHudModalProps> = ({
                 transform: 'translate(-50%, -50%)',
                 opacity: isHidden ? 0.25 : item.opacity ?? 0.9,
               }}
-              className={`absolute flex cursor-grab items-center justify-center rounded-full border-2 text-center text-[10px] font-black uppercase leading-tight active:cursor-grabbing ${
+              className={`absolute flex cursor-grab flex-col items-center justify-center rounded-full border-2 text-center active:cursor-grabbing ${
                 isSelected
-                  ? 'z-20 border-[#e5a93c] bg-amber-500/35 text-white ring-2 ring-amber-400/60'
-                  : 'z-10 border-cyan-300/75 bg-slate-950/80 text-cyan-100'
+                  ? 'z-20 border-[#f5b922] bg-amber-500/30 text-white shadow-[0_0_16px_rgba(245,185,34,0.55)] ring-2 ring-amber-400/70'
+                  : isFire || isJoy
+                  ? 'z-10 border-amber-400/90 bg-slate-950/82 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.35)] ring-2 ring-amber-300/30'
+                  : 'z-10 border-slate-200/80 bg-slate-950/80 text-white'
               }`}
+              title={item.label}
             >
-              {item.label}
+              {isJoy ? (
+                <>
+                  <div className="pointer-events-none absolute inset-2 rounded-full border border-slate-400/40" />
+                  <span className="pointer-events-none absolute top-1 text-[7px] leading-none text-amber-300">
+                    ▲
+                  </span>
+                  <span className="pointer-events-none absolute bottom-1 text-[7px] leading-none text-amber-300">
+                    ▼
+                  </span>
+                  <span className="pointer-events-none absolute left-1 text-[7px] leading-none text-amber-300">
+                    ◄
+                  </span>
+                  <span className="pointer-events-none absolute right-1 text-[7px] leading-none text-amber-300">
+                    ►
+                  </span>
+                  <div className="h-8 w-8 rounded-full border-2 border-amber-200/80 bg-slate-900/90" />
+                </>
+              ) : isFire ? (
+                <>
+                  <span className="pointer-events-none absolute inset-1 rounded-full border border-amber-200/50" />
+                  <ControlButtonIcon id={item.id} className="h-[64%] w-[64%]" />
+                </>
+              ) : (
+                <>
+                  <ControlButtonIcon id={item.id} className="h-[54%] w-[54%]" />
+                  <span className="mt-0.5 max-w-[90%] truncate text-[7px] font-black uppercase leading-none text-slate-200">
+                    {item.label}
+                  </span>
+                </>
+              )}
             </button>
           );
         })}

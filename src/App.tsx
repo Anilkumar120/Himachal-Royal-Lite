@@ -25,8 +25,9 @@ import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWAUpdateBanner } from './components/PWAInstallButton.tsx';
 import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
 import { gameAudio } from './game/audio.ts';
-import { GameEngine, type HudSnapshot } from './game/GameEngine.ts';
+import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
+import { requestAppFullscreen } from './utils/fullscreen.ts';
 import {
   ALL_SKIN_CATALOG,
   DEFAULT_GAME_SETTINGS,
@@ -249,6 +250,7 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const [entryStage, setEntryStage] = useState<'splash' | 'login' | 'lobby'>('splash');
   const [screenMode, setScreenMode] = useState<'title' | 'playing' | 'paused' | 'ended'>('title');
+  const [lobbyFocus, setLobbyFocus] = useState<LobbyCameraFocus>('hero');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
@@ -340,12 +342,24 @@ export default function App() {
       faceDataUrl,
       equippedSkins,
       selectedPet,
-      selectedPetVariant
+      selectedPetVariant,
+      selectedWeapon
     );
-  }, [selectedSkin, selectedCreature, faceDataUrl, equippedSkins, selectedPet, selectedPetVariant]);
+  }, [
+    selectedSkin,
+    selectedCreature,
+    faceDataUrl,
+    equippedSkins,
+    selectedPet,
+    selectedPetVariant,
+    selectedWeapon,
+  ]);
 
   useEffect(() => {
     engineRef.current?.setLobbyStage(screenMode === 'title' ? entryStage : 'lobby');
+    if (screenMode === 'title' && entryStage === 'lobby') {
+      setLobbyFocus('hero');
+    }
   }, [entryStage, screenMode]);
 
   useEffect(() => {
@@ -642,7 +656,8 @@ export default function App() {
       faceDataUrl,
       equippedSkins,
       selectedPet,
-      selectedPetVariant
+      selectedPetVariant,
+      selectedWeapon
     );
     engine.setLobbyStage('splash');
 
@@ -834,6 +849,10 @@ export default function App() {
   const deployMatch = useCallback(async (overrideVariant?: GameModeVariant) => {
     const engine = engineRef.current;
     if (!engine) return;
+
+    if (isTouchDevice || settingsRef.current.controlMode === 'mobile') {
+      void requestAppFullscreen(isTouchDevice);
+    }
 
     const activeVariant = overrideVariant ?? selectedModeVariant;
 
@@ -1309,7 +1328,22 @@ export default function App() {
           offlineMode={offlineMode}
           roomCode={roomCode}
           isOnline={isOnline}
+          activeLobbyFocus={lobbyFocus}
+          onSelectLobbyFocus={(focus) => {
+            setLobbyFocus(focus);
+            engineRef.current?.setLobbyCameraFocus(focus);
+          }}
           onRotateLobby={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
+          onLobbyTap={(x, y) => {
+            const res = engineRef.current?.handleLobbyTap(x, y);
+            if (res && res.focus !== lobbyFocus) {
+              setLobbyFocus(res.focus);
+            }
+          }}
+          onLobbyHover={(x, y) =>
+            engineRef.current?.handleLobbyPointerMove(x, y) ?? 'none'
+          }
+          onLobbyParallax={(nx, ny) => engineRef.current?.setLobbyParallax(nx, ny)}
           onDeploy={() => deployMatch()}
           onOpenAuth={() => {
             setAuthPromptReason(null);

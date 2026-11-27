@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import gsap from 'gsap';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   WATER_LEVEL,
@@ -251,11 +252,15 @@ const WARMUP_SEC = 45;
 const BOARDING_SEC = 10;
 const PLANE_SEC = 38;
 
+export type LobbyCameraFocus = 'hero' | 'face' | 'weapon' | 'pet' | 'wide';
+
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _rayOrig = new THREE.Vector3();
+const _lobbyRaycaster = new THREE.Raycaster();
+const _lobbyPointerNdc = new THREE.Vector2();
 
 function detectSoftwareGl(): boolean {
   try {
@@ -302,8 +307,38 @@ export class GameEngine {
 
   private localRig!: CharacterRig;
   private lobbyShowcaseGroup?: THREE.Group;
+  private lobbyRimLight: THREE.PointLight | null = null;
+  private lobbyGoldEdgeMat: THREE.MeshStandardMaterial | null = null;
   private lobbyStage: 'splash' | 'login' | 'lobby' = 'splash';
   private lobbyYaw = 0.28;
+  private lobbyFocus: LobbyCameraFocus = 'hero';
+  private lobbyHoverTarget: 'none' | 'hero' | 'pet' = 'none';
+  private lastHoverCastMs = 0;
+  private lobbyPetAnimUntil = 0;
+  private lobbyPetAction: 'jump' | 'dance' | 'love' = 'jump';
+  private lobbyCamState = {
+    dist: 4.3,
+    height: 1.48,
+    camXOff: -0.15,
+    lookXOff: 0.08,
+    lookYOff: 1.02,
+    fov: 62,
+    parallaxX: 0,
+    parallaxY: 0,
+    heroScale: 1,
+    spinOffset: 0,
+    petJumpY: 0,
+    petScale: 1,
+    rimIntensity: 2.2,
+    goldEmissive: 0.25,
+  };
+  private weaponSpringState = {
+    drawDrop: 0,
+    drawTilt: 0,
+    recoilZ: 0,
+    recoilPitch: 0,
+    inspectTilt: 0,
+  };
   private lobbyPetRig: PetRig | null = null;
   private inGamePetRig: PetRig | null = null;
   private localPet: PetId = 'snow_leopard';
@@ -624,34 +659,46 @@ export class GameEngine {
     this.localRig.root.visible = false;
     this.scene.add(this.localRig.root);
 
-    // 3D Lobby Showcase Pedestal (near Shimla Ridge backdrop)
+    // 3D Lobby Showcase Mountain Overlook Road Pad (near Shimla Ridge backdrop)
     const pedGroup = new THREE.Group();
     const pedX = 168;
     const pedZ = -140;
     const pedY = surfaceHeightAt(pedX, pedZ);
     pedGroup.position.set(pedX, pedY, pedZ);
-    const stoneBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.4, 2.85, 0.42, 24),
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.18 })
+    const roadPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.85, 4.15, 0.16, 36),
+      new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88, metalness: 0.12 })
     );
-    stoneBase.position.y = 0.21;
-    stoneBase.receiveShadow = true;
-    const goldRim = new THREE.Mesh(
-      new THREE.TorusGeometry(2.42, 0.055, 8, 32),
-      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.32, metalness: 0.78 })
+    roadPad.position.y = 0.0;
+    roadPad.receiveShadow = true;
+    const roadInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.45, 3.55, 0.04, 32),
+      new THREE.MeshStandardMaterial({ color: 0x2b3648, roughness: 0.84, metalness: 0.14 })
     );
-    goldRim.rotation.x = Math.PI / 2;
-    goldRim.position.y = 0.42;
-    const snowTrim = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.34, 2.38, 0.08, 24),
-      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.9 })
+    roadInner.position.y = 0.07;
+    roadInner.receiveShadow = true;
+    const goldEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      roughness: 0.35,
+      metalness: 0.72,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.25,
+      side: THREE.DoubleSide,
+    });
+    const goldEdge = new THREE.Mesh(
+      new THREE.RingGeometry(3.46, 3.56, 48),
+      goldEdgeMat
     );
-    snowTrim.position.y = 0.43;
-    snowTrim.receiveShadow = true;
-    pedGroup.add(stoneBase, goldRim, snowTrim);
+    goldEdge.rotation.x = -Math.PI / 2;
+    goldEdge.position.y = 0.092;
+    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 2.2, 11, 1.6);
+    sunsetRimLight.position.set(1.8, 2.2, 2.4);
+    pedGroup.add(roadPad, roadInner, goldEdge, sunsetRimLight);
     pedGroup.visible = false;
     this.scene.add(pedGroup);
     this.lobbyShowcaseGroup = pedGroup;
+    this.lobbyRimLight = sunsetRimLight;
+    this.lobbyGoldEdgeMat = goldEdgeMat;
     this.rebuildPetRigs();
 
     for (let i = 0; i < MAX_ACTIVE_RIGS; i++) {
@@ -894,6 +941,7 @@ export class GameEngine {
   }
 
   public setLobbyStage(stage: 'splash' | 'login' | 'lobby'): void {
+    const prevStage = this.lobbyStage;
     this.lobbyStage = stage;
     const showShowcase = this.mode === 'title' && stage === 'lobby';
     if (this.lobbyShowcaseGroup) {
@@ -910,6 +958,229 @@ export class GameEngine {
     if (this.lobbyPetRig) {
       this.lobbyPetRig.root.visible = showShowcase;
     }
+    if (showShowcase && prevStage !== 'lobby') {
+      this.lobbyFocus = 'hero';
+      gsap.killTweensOf(this.lobbyCamState);
+      gsap.fromTo(
+        this.lobbyCamState,
+        {
+          dist: 6.4,
+          height: 2.05,
+          camXOff: -0.22,
+          lookXOff: 0.05,
+          lookYOff: 1.08,
+          fov: 66,
+          heroScale: 0.92,
+          rimIntensity: 3.4,
+          goldEmissive: 0.55,
+        },
+        {
+          dist: 4.3,
+          height: 1.48,
+          camXOff: -0.15,
+          lookXOff: 0.08,
+          lookYOff: 1.02,
+          fov: 62,
+          heroScale: 1,
+          rimIntensity: 2.2,
+          goldEmissive: 0.25,
+          duration: 0.85,
+          ease: 'power3.out',
+          overwrite: 'auto',
+        }
+      );
+    }
+  }
+
+  public getLobbyCameraFocus(): LobbyCameraFocus {
+    return this.lobbyFocus;
+  }
+
+  public setLobbyCameraFocus(focus: LobbyCameraFocus): void {
+    this.lobbyFocus = focus;
+    const preset =
+      focus === 'face'
+        ? { dist: 1.65, height: 1.66, camXOff: 0.04, lookXOff: 0.0, lookYOff: 1.54, fov: 46 }
+        : focus === 'weapon'
+        ? { dist: 2.15, height: 1.24, camXOff: -0.36, lookXOff: 0.08, lookYOff: 1.12, fov: 50 }
+        : focus === 'pet'
+        ? { dist: 2.35, height: 0.92, camXOff: 0.65, lookXOff: 0.78, lookYOff: 0.42, fov: 52 }
+        : focus === 'wide'
+        ? { dist: 6.2, height: 2.12, camXOff: -0.2, lookXOff: 0.05, lookYOff: 0.95, fov: 66 }
+        : { dist: 4.3, height: 1.48, camXOff: -0.15, lookXOff: 0.08, lookYOff: 1.02, fov: 62 };
+
+    gsap.to(this.lobbyCamState, {
+      ...preset,
+      duration: 0.72,
+      ease: 'power3.out',
+      overwrite: 'auto',
+    });
+    gsap.fromTo(
+      this.lobbyCamState,
+      { rimIntensity: 3.2, goldEmissive: 0.52 },
+      { rimIntensity: 2.2, goldEmissive: 0.25, duration: 0.65, ease: 'power2.out', overwrite: 'auto' }
+    );
+  }
+
+  public setLobbyParallax(normX: number, normY: number): void {
+    if (this.mode !== 'title' || this.lobbyStage !== 'lobby') return;
+    const clampedX = Math.max(-1, Math.min(1, normX));
+    const clampedY = Math.max(-1, Math.min(1, normY));
+    gsap.to(this.lobbyCamState, {
+      parallaxX: clampedX * 0.24,
+      parallaxY: -clampedY * 0.12,
+      duration: 0.45,
+      ease: 'power2.out',
+      overwrite: 'auto',
+    });
+  }
+
+  public triggerEquipFlourish(): void {
+    if (this.mode !== 'title' || this.lobbyStage !== 'lobby') return;
+    const baseSpin = this.lobbyCamState.spinOffset;
+    gsap.fromTo(
+      this.lobbyCamState,
+      { spinOffset: baseSpin, heroScale: 1.06, rimIntensity: 4.1, goldEmissive: 0.85 },
+      {
+        spinOffset: baseSpin + Math.PI * 2,
+        heroScale: 1,
+        rimIntensity: 2.2,
+        goldEmissive: 0.25,
+        duration: 0.85,
+        ease: 'power2.inOut',
+        overwrite: 'auto',
+      }
+    );
+  }
+
+  private getCanvasNdc(clientX: number, clientY: number): boolean {
+    const dom = this.renderer?.domElement;
+    if (!dom) return false;
+    const rect = dom.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    _lobbyPointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _lobbyPointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    return true;
+  }
+
+  public handleLobbyPointerMove(clientX: number, clientY: number): 'none' | 'hero' | 'pet' {
+    if (this.mode !== 'title' || this.lobbyStage !== 'lobby') return 'none';
+    const now = performance.now();
+    if (now - this.lastHoverCastMs < 55) return this.lobbyHoverTarget;
+    this.lastHoverCastMs = now;
+    if (!this.getCanvasNdc(clientX, clientY)) return this.lobbyHoverTarget;
+
+    _lobbyRaycaster.setFromCamera(_lobbyPointerNdc, this.camera);
+    let nextTarget: 'none' | 'hero' | 'pet' = 'none';
+    if (this.lobbyPetRig && this.lobbyPetRig.root.visible) {
+      const petHits = _lobbyRaycaster.intersectObject(this.lobbyPetRig.root, true);
+      if (petHits.length > 0) nextTarget = 'pet';
+    }
+    if (nextTarget === 'none' && this.localRig?.root.visible) {
+      const heroHits = _lobbyRaycaster.intersectObject(this.localRig.root, true);
+      if (heroHits.length > 0) nextTarget = 'hero';
+    }
+
+    if (nextTarget !== this.lobbyHoverTarget) {
+      this.lobbyHoverTarget = nextTarget;
+      gsap.to(this.lobbyCamState, {
+        rimIntensity: nextTarget === 'none' ? 2.2 : 3.6,
+        goldEmissive: nextTarget === 'none' ? 0.25 : 0.65,
+        duration: 0.3,
+        ease: 'power2.out',
+        overwrite: 'auto',
+      });
+    }
+    return nextTarget;
+  }
+
+  public handleLobbyTap(
+    clientX: number,
+    clientY: number
+  ): { target: 'hero' | 'pet' | 'ground' | 'none'; focus: LobbyCameraFocus } {
+    if (this.mode !== 'title' || this.lobbyStage !== 'lobby') {
+      return { target: 'none', focus: this.lobbyFocus };
+    }
+    if (!this.getCanvasNdc(clientX, clientY)) {
+      return { target: 'none', focus: this.lobbyFocus };
+    }
+
+    _lobbyRaycaster.setFromCamera(_lobbyPointerNdc, this.camera);
+
+    // 1. Check Companion Pet First
+    if (this.lobbyPetRig && this.lobbyPetRig.root.visible) {
+      const petHits = _lobbyRaycaster.intersectObject(this.lobbyPetRig.root, true);
+      if (petHits.length > 0) {
+        gameAudio.playPickup();
+        this.lobbyPetAction = this.localPet === 'parrot' ? 'dance' : 'jump';
+        this.lobbyPetAnimUntil = this.elapsedSec + 1.85;
+        gsap.killTweensOf(this.lobbyCamState, 'petJumpY,petScale');
+        const tl = gsap.timeline();
+        tl.to(this.lobbyCamState, {
+          petJumpY: 0.44,
+          petScale: 1.14,
+          rimIntensity: 3.8,
+          goldEmissive: 0.75,
+          duration: 0.22,
+          ease: 'power2.out',
+        }).to(this.lobbyCamState, {
+          petJumpY: 0,
+          petScale: 1,
+          rimIntensity: 2.2,
+          goldEmissive: 0.25,
+          duration: 0.62,
+          ease: 'elastic.out(1, 0.45)',
+        });
+        return { target: 'pet', focus: this.lobbyFocus };
+      }
+    }
+
+    // 2. Check Hero Operator
+    if (this.localRig?.root.visible) {
+      const heroHits = _lobbyRaycaster.intersectObject(this.localRig.root, true);
+      if (heroHits.length > 0) {
+        gameAudio.playUiClick();
+        const pedY = (this.lobbyShowcaseGroup?.position.y ?? 0) + 0.09;
+        const hitRelY = heroHits[0].point.y - pedY;
+        if (hitRelY > 1.38 && this.lobbyFocus !== 'face') {
+          this.setLobbyCameraFocus('face');
+          gsap.fromTo(
+            this.lobbyCamState,
+            { heroScale: 1.03 },
+            { heroScale: 1, duration: 0.4, ease: 'back.out(2)', overwrite: 'auto' }
+          );
+        } else {
+          const baseSpin = this.lobbyCamState.spinOffset;
+          gsap.fromTo(
+            this.lobbyCamState,
+            { spinOffset: baseSpin, heroScale: 1.05, rimIntensity: 4.0, goldEmissive: 0.8 },
+            {
+              spinOffset: baseSpin + Math.PI * 2,
+              heroScale: 1,
+              rimIntensity: 2.2,
+              goldEmissive: 0.25,
+              duration: 0.82,
+              ease: 'power2.inOut',
+              overwrite: 'auto',
+            }
+          );
+          gsap.fromTo(
+            this.weaponSpringState,
+            { inspectTilt: -0.26 },
+            { inspectTilt: 0, duration: 0.65, ease: 'elastic.out(1, 0.55)', overwrite: 'auto' }
+          );
+        }
+        return { target: 'hero', focus: this.lobbyFocus };
+      }
+    }
+
+    // 3. Tapped empty mountain/ground while zoomed in -> return smoothly to Hero overview
+    if (this.lobbyFocus !== 'hero') {
+      gameAudio.playUiClick();
+      this.setLobbyCameraFocus('hero');
+      return { target: 'ground', focus: 'hero' };
+    }
+    return { target: 'none', focus: this.lobbyFocus };
   }
 
   public rotateLobbyYaw(deltaX: number): void {
@@ -922,8 +1193,19 @@ export class GameEngine {
     faceDataUrl?: string,
     equippedSkins?: Partial<EquippedSkins>,
     petId?: PetId,
-    petVariant?: PetVariantId
+    petVariant?: PetVariantId,
+    preferredWeapon?: WeaponId
   ): void {
+    const changed =
+      this.localSkin !== skinId ||
+      this.localCreature !== creatureId ||
+      (preferredWeapon !== undefined && preferredWeapon !== this.weapon) ||
+      (petId !== undefined && petId !== this.localPet) ||
+      (petVariant !== undefined && petVariant !== this.localPetVariant) ||
+      (equippedSkins !== undefined &&
+        JSON.stringify(normalizeEquippedSkins(equippedSkins)) !==
+          JSON.stringify(this.localEquippedSkins));
+
     this.localSkin = skinId;
     this.localCreature = creatureId;
     if (equippedSkins) {
@@ -931,6 +1213,10 @@ export class GameEngine {
     }
     this.localRig?.setAppearance(skinId, creatureId, this.localEquippedSkins);
     this.localRig?.setFacePhoto(faceDataUrl);
+    if (preferredWeapon && this.mode === 'title') {
+      this.weapon = preferredWeapon;
+      this.localRig?.setWeaponVisual(preferredWeapon);
+    }
 
     if (petId !== undefined || petVariant !== undefined) {
       const nextPet = petId ?? this.localPet;
@@ -944,6 +1230,10 @@ export class GameEngine {
         this.lobbyPetRig?.setVariant(nextVar);
         this.inGamePetRig?.setVariant(nextVar);
       }
+    }
+
+    if (changed && this.mode === 'title' && this.lobbyStage === 'lobby') {
+      this.triggerEquipFlourish();
     }
   }
 
@@ -1247,6 +1537,11 @@ export class GameEngine {
       }
     }
     if (mode === 'title') {
+      gsap.killTweensOf(this.weaponSpringState);
+      this.weaponSpringState.drawDrop = 0;
+      this.weaponSpringState.drawTilt = 0;
+      this.weaponSpringState.recoilZ = 0;
+      this.weaponSpringState.recoilPitch = 0;
       if (this.inGamePetRig) this.inGamePetRig.root.visible = false;
       this.cargoPlaneGroup.visible = false;
       this.zoneMesh.visible = false;
@@ -2165,6 +2460,11 @@ export class GameEngine {
     this.localRig.setWeaponVisual(slotWep);
     this.reloadTimerMs = 0;
     this.scoped = false;
+    gsap.fromTo(
+      this.weaponSpringState,
+      { drawDrop: -0.14, drawTilt: -0.34 },
+      { drawDrop: 0, drawTilt: 0, duration: 0.28, ease: 'back.out(1.7)', overwrite: 'auto' }
+    );
     gameAudio.playUiClick();
     this.emitHudNow();
   }
@@ -2837,6 +3137,12 @@ export class GameEngine {
       (spec.category === 'Sniper' ? 0.36 : spec.category === 'Shotgun' ? 0.28 : 0.1) * recoilMult * postureMult
     );
     this.muzzleTimer = 0.05;
+    const kick = spec.category === 'Sniper' ? 0.08 : spec.category === 'Shotgun' ? 0.065 : 0.032;
+    gsap.fromTo(
+      this.weaponSpringState,
+      { recoilZ: -kick, recoilPitch: -kick * 2.4 },
+      { recoilZ: 0, recoilPitch: 0, duration: 0.16, ease: 'power2.out', overwrite: 'auto' }
+    );
     this.triggerHaptic(spec.category === 'Sniper' ? 45 : 18, 'shooting');
     gameAudio.playGunshot(
       spec.category === 'Sniper' ? 'kar98k' : armed === 'akm47' ? 'akm47' : 'm416lite'
@@ -3320,28 +3626,52 @@ export class GameEngine {
     if (this.mode === 'title') {
       if (this.lobbyStage === 'lobby' && this.lobbyShowcaseGroup) {
         const pedX = this.lobbyShowcaseGroup.position.x;
-        const pedY = this.lobbyShowcaseGroup.position.y + 0.46;
+        const pedY = this.lobbyShowcaseGroup.position.y + 0.09;
         const pedZ = this.lobbyShowcaseGroup.position.z;
+        const cs = this.lobbyCamState;
         this.localRig.root.visible = true;
         this.localRig.root.position.set(pedX, pedY, pedZ);
-        this.localRig.root.rotation.y = Math.PI + this.lobbyYaw;
+        this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
+        this.localRig.root.scale.setScalar(cs.heroScale);
         this.localRig.animateStride(0, this.elapsedSec);
+        this.localRig.gunGroup.rotation.x = this.weaponSpringState.inspectTilt;
+        this.localRig.gunGroup.rotation.z = 0;
         if (this.lobbyPetRig) {
           this.lobbyPetRig.root.visible = true;
-          const petOffX = 1.05;
-          const petOffZ = 0.28;
+          const petOffX = 0.85;
+          const petOffZ = 0.18;
           const sinL = Math.sin(this.lobbyYaw);
           const cosL = Math.cos(this.lobbyYaw);
           this.lobbyPetRig.root.position.set(
             pedX + petOffX * cosL - petOffZ * sinL,
-            pedY,
+            pedY + cs.petJumpY,
             pedZ + petOffX * sinL + petOffZ * cosL
           );
-          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.12;
-          this.lobbyPetRig.animate(this.elapsedSec, 'idle', 0);
+          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.16;
+          this.lobbyPetRig.root.scale.setScalar(cs.petScale);
+          const petReacting = this.elapsedSec < this.lobbyPetAnimUntil;
+          this.lobbyPetRig.animate(
+            this.elapsedSec,
+            petReacting ? this.lobbyPetAction : 'idle',
+            petReacting ? 1 : 0
+          );
         }
-        this.camera.position.set(pedX - 0.5, pedY + 1.8, pedZ - 4.9);
-        this.camera.lookAt(pedX + 0.42, pedY + 1.12, pedZ);
+        if (this.lobbyRimLight) {
+          this.lobbyRimLight.intensity = cs.rimIntensity;
+        }
+        if (this.lobbyGoldEdgeMat) {
+          this.lobbyGoldEdgeMat.emissiveIntensity = cs.goldEmissive;
+        }
+        if (Math.abs(this.camera.fov - cs.fov) > 0.05) {
+          this.camera.fov = cs.fov;
+          this.camera.updateProjectionMatrix();
+        }
+        this.camera.position.set(
+          pedX + cs.camXOff + cs.parallaxX,
+          pedY + cs.height + cs.parallaxY,
+          pedZ - cs.dist
+        );
+        this.camera.lookAt(pedX + cs.lookXOff, pedY + cs.lookYOff, pedZ);
         return;
       }
       if (this.localRig) this.localRig.root.visible = false;
@@ -3721,7 +4051,12 @@ export class GameEngine {
       this.localRig.setPosture(this.posture);
       this.localRig.root.position.set(this.px, this.py, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
+      this.localRig.root.scale.setScalar(1);
       this.localRig.animateStride(this.knocked ? len * 0.5 : len, this.elapsedSec);
+      this.localRig.gunGroup.position.y += this.weaponSpringState.drawDrop;
+      this.localRig.gunGroup.position.z = 0.32 + this.weaponSpringState.recoilZ;
+      this.localRig.gunGroup.rotation.x = this.weaponSpringState.recoilPitch;
+      this.localRig.gunGroup.rotation.z = this.weaponSpringState.drawTilt;
 
       if ((this.mouseDownLeft || this.mobileFiring) && !this.knocked && !this.freefalling && !this.parachuting) {
         this.fireWeapon();
@@ -5094,6 +5429,8 @@ export class GameEngine {
 
   public dispose(): void {
     this.disposed = true;
+    gsap.killTweensOf(this.lobbyCamState);
+    gsap.killTweensOf(this.weaponSpringState);
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     const dom = this.renderer?.domElement;

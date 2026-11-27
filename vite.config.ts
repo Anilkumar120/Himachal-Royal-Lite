@@ -20,8 +20,8 @@ export default defineConfig(() => {
           description: 'Mobile-first 3D Battle Royale set across Himachal Pradesh (Shimla, Manali, Kangra, Hamirpur, Una, Sujanpur, Mandi, Chamba, Solan, Bilaspur, Kinnaur, Lahaul-Spiti).',
           theme_color: '#0f1722',
           background_color: '#0f1722',
-          display: 'standalone',
-          display_override: ['standalone', 'minimal-ui'],
+          display: 'fullscreen',
+          display_override: ['fullscreen', 'standalone'],
           launch_handler: {
             client_mode: 'focus-existing',
           },
