@@ -19,13 +19,16 @@ import {
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   normalizeEquippedSkins,
+  PRIMARY_WEAPON_IDS,
   SCOPE_MAGNIFICATIONS,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
+  type ActiveWeaponSlot,
   type AirDropState,
   type CreatureId,
   type DoorSyncState,
   type EquippedSkins,
+  type EquippedWeaponSlots,
   type FootprintRadarItem,
   type GameModeVariant,
   type GameSettings,
@@ -36,6 +39,8 @@ import {
   type LootNodeState,
   type MatchModeId,
   type MatchPhase,
+  type PetId,
+  type PetVariantId,
   type PlayerPosture,
   type QualityTier,
   type RedZoneState,
@@ -54,10 +59,12 @@ import {
   createAnimalRig,
   createCargoPlaneGroup,
   createOperatorRig,
+  createPetRig,
   createVehicleGroup,
   type AirDropRig,
   type AnimalRig,
   type CharacterRig,
+  type PetRig,
 } from './characters.ts';
 import {
   buildHimachalLandmarks,
@@ -105,9 +112,20 @@ export interface HudSnapshot {
   totalCount: number;
   kills: number;
   weapon: WeaponId;
+  weaponSlots: EquippedWeaponSlots;
+  activeSlot: ActiveWeaponSlot;
+  armedWeapon: WeaponId | null;
   ammoInMag: number;
   reserveAmmo: number;
   medkits: number;
+  firstAids: number;
+  bandages: number;
+  coolDrinks: number;
+  painkillers: number;
+  boost: number;
+  vestLevel: number;
+  helmetLevel: number;
+  helmetHp: number;
   bagLevel: number;
   hasScope4x: boolean;
   hasComp: boolean;
@@ -122,6 +140,7 @@ export interface HudSnapshot {
   reviveProgress: number;
   nearbyKnockedTeammate: { id: string; name: string } | null;
   parachuting: boolean;
+  parachuteAltM: number;
   inVehicle: VehicleState | null;
   nearbyVehicle: VehicleState | null;
   nearbyDoor: { id: string; open: boolean } | null;
@@ -159,6 +178,7 @@ export interface HudSnapshot {
     alive: boolean;
     knocked: boolean;
     bleedHp: number;
+    squadNumber?: number;
   }>;
   actorsForMinimap: Array<{
     x: number;
@@ -166,6 +186,7 @@ export interface HudSnapshot {
     alive: boolean;
     isTeammate: boolean;
     knocked: boolean;
+    squadNumber?: number;
   }>;
 }
 
@@ -175,6 +196,7 @@ export interface EngineCallbacks {
   onMatchEnd: (result: { won: boolean; kills: number; placement: number; winnerName: string }) => void;
   onPauseRequest: () => void;
   onMapToggle?: () => void;
+  onRenderError?: (message: string) => void;
   sendWsMessage?: (payload: Record<string, unknown>) => void;
 }
 
@@ -210,6 +232,8 @@ interface LocalBotState extends RemoteActorState {
   targetZ: number;
   fireCooldownMs: number;
   botJumpProgress: number;
+  zoneDmgAccum: number;
+  stuckSec: number;
 }
 
 interface PooledRigSlot {
@@ -277,6 +301,13 @@ export class GameEngine {
   private snowPositions!: Float32Array;
 
   private localRig!: CharacterRig;
+  private lobbyShowcaseGroup?: THREE.Group;
+  private lobbyStage: 'splash' | 'login' | 'lobby' = 'splash';
+  private lobbyYaw = 0.28;
+  private lobbyPetRig: PetRig | null = null;
+  private inGamePetRig: PetRig | null = null;
+  private localPet: PetId = 'snow_leopard';
+  private localPetVariant: PetVariantId = 'snow';
   private rigPool: PooledRigSlot[] = [];
   private vehicleMeshes = new Map<string, { group: THREE.Group; state: VehicleState }>();
   private airDropRigs = new Map<string, { state: AirDropState; rig: AirDropRig }>();
@@ -385,6 +416,8 @@ export class GameEngine {
 
   // Weapons, Bags, Attachments & Grenades
   private weapon: WeaponId = 'm416lite';
+  private weaponSlots: EquippedWeaponSlots = { slot1: null, slot2: null, slot3: null };
+  private activeSlot: ActiveWeaponSlot = 1;
   private mags: Record<WeaponId, number> = {
     akm47: 30,
     m416lite: 36,
@@ -394,15 +427,27 @@ export class GameEngine {
     s12k: 8,
     kar98k: 5,
     awm: 5,
+    p92: 15,
+    knife: 0,
   };
   private reserveAmmo = 120;
-  private medkits = 2;
+  private medkits = 0;
+  private firstAids = 0;
+  private bandages = 0;
+  private coolDrinks = 0;
+  private painkillers = 0;
+  private boost = 0;
+  private boostHealAccum = 0;
+  private vestLevel = 0;
+  private helmetLevel = 0;
+  private helmetHp = 0;
   private bagLevel = 0;
   private hasScope4x = false;
   private hasComp = false;
   private hasExtMag = false;
-  private fragCount = 1;
-  private smokeCount = 1;
+  private fragCount = 0;
+  private smokeCount = 0;
+  private vehicleHitCooldowns = new Map<string, number>();
 
   private reloadTimerMs = 0;
   private fireCooldownMs = 0;
@@ -458,9 +503,15 @@ export class GameEngine {
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
 
-    this.initScene();
-    this.bindInputs();
-    this.startLoop();
+    try {
+      this.initScene();
+      this.bindInputs();
+      this.startLoop();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebGL 3D context failed to initialize.';
+      this.disposed = true;
+      this.callbacks.onRenderError?.(msg);
+    }
   }
 
   private initScene(): void {
@@ -572,6 +623,36 @@ export class GameEngine {
     this.localRig = createOperatorRig(this.localSkin, this.localCreature, this.textures, !isLite);
     this.localRig.root.visible = false;
     this.scene.add(this.localRig.root);
+
+    // 3D Lobby Showcase Pedestal (near Shimla Ridge backdrop)
+    const pedGroup = new THREE.Group();
+    const pedX = 168;
+    const pedZ = -140;
+    const pedY = surfaceHeightAt(pedX, pedZ);
+    pedGroup.position.set(pedX, pedY, pedZ);
+    const stoneBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.4, 2.85, 0.42, 24),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.18 })
+    );
+    stoneBase.position.y = 0.21;
+    stoneBase.receiveShadow = true;
+    const goldRim = new THREE.Mesh(
+      new THREE.TorusGeometry(2.42, 0.055, 8, 32),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.32, metalness: 0.78 })
+    );
+    goldRim.rotation.x = Math.PI / 2;
+    goldRim.position.y = 0.42;
+    const snowTrim = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.34, 2.38, 0.08, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.9 })
+    );
+    snowTrim.position.y = 0.43;
+    snowTrim.receiveShadow = true;
+    pedGroup.add(stoneBase, goldRim, snowTrim);
+    pedGroup.visible = false;
+    this.scene.add(pedGroup);
+    this.lobbyShowcaseGroup = pedGroup;
+    this.rebuildPetRigs();
 
     for (let i = 0; i < MAX_ACTIVE_RIGS; i++) {
       const rig = createOperatorRig('default', 'commando', this.textures, false);
@@ -790,11 +871,58 @@ export class GameEngine {
     }
   }
 
+  private rebuildPetRigs(): void {
+    if (!this.scene) return;
+    if (this.lobbyPetRig) {
+      this.scene.remove(this.lobbyPetRig.root);
+      this.lobbyPetRig = null;
+    }
+    if (this.inGamePetRig) {
+      this.scene.remove(this.inGamePetRig.root);
+      this.inGamePetRig = null;
+    }
+    if (this.localPet !== 'none') {
+      const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
+      this.lobbyPetRig = createPetRig(this.localPet, this.localPetVariant, !isLite);
+      this.lobbyPetRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby';
+      this.scene.add(this.lobbyPetRig.root);
+
+      this.inGamePetRig = createPetRig(this.localPet, this.localPetVariant, false);
+      this.inGamePetRig.root.visible = false;
+      this.scene.add(this.inGamePetRig.root);
+    }
+  }
+
+  public setLobbyStage(stage: 'splash' | 'login' | 'lobby'): void {
+    this.lobbyStage = stage;
+    const showShowcase = this.mode === 'title' && stage === 'lobby';
+    if (this.lobbyShowcaseGroup) {
+      this.lobbyShowcaseGroup.visible = showShowcase;
+    }
+    if (this.localRig && this.mode === 'title') {
+      this.localRig.root.visible = showShowcase;
+      this.localRig.setPosture('stand');
+      this.localRig.setKnockState(false);
+      this.localRig.setParachuteOpen(false);
+      this.localRig.setUnarmed(false);
+      this.localRig.setGearLevels(2, 0, 1, false);
+    }
+    if (this.lobbyPetRig) {
+      this.lobbyPetRig.root.visible = showShowcase;
+    }
+  }
+
+  public rotateLobbyYaw(deltaX: number): void {
+    this.lobbyYaw += deltaX * 0.01;
+  }
+
   public setLocalAppearance(
     skinId: string,
     creatureId: CreatureId,
     faceDataUrl?: string,
-    equippedSkins?: Partial<EquippedSkins>
+    equippedSkins?: Partial<EquippedSkins>,
+    petId?: PetId,
+    petVariant?: PetVariantId
   ): void {
     this.localSkin = skinId;
     this.localCreature = creatureId;
@@ -803,6 +931,20 @@ export class GameEngine {
     }
     this.localRig?.setAppearance(skinId, creatureId, this.localEquippedSkins);
     this.localRig?.setFacePhoto(faceDataUrl);
+
+    if (petId !== undefined || petVariant !== undefined) {
+      const nextPet = petId ?? this.localPet;
+      const nextVar = petVariant ?? this.localPetVariant;
+      const petChanged = nextPet !== this.localPet;
+      this.localPet = nextPet;
+      this.localPetVariant = nextVar;
+      if (petChanged || (!this.lobbyPetRig && nextPet !== 'none')) {
+        this.rebuildPetRigs();
+      } else {
+        this.lobbyPetRig?.setVariant(nextVar);
+        this.inGamePetRig?.setVariant(nextVar);
+      }
+    }
   }
 
   private walkSurfaceHeightAt(x: number, z: number): number {
@@ -823,6 +965,8 @@ export class GameEngine {
     equippedSkins?: Partial<EquippedSkins>;
     creatureId: CreatureId;
     startingWeapon: WeaponId;
+    petId?: PetId;
+    petVariant?: PetVariantId;
     faceDataUrl?: string;
     dropZone: HimachalDistrict;
     matchPhase?: MatchPhase;
@@ -845,11 +989,17 @@ export class GameEngine {
       params.skinId,
       params.creatureId,
       params.faceDataUrl,
-      params.equippedSkins
+      params.equippedSkins,
+      params.petId,
+      params.petVariant
     );
+
+    if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
+    if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
 
     const isTdm = this.modeVariant.startsWith('tdm_');
     const isTraining = this.modeVariant === 'training';
+    const isClassicUnarmed = !isTdm && !isTraining;
 
     const route = params.planeRoute ?? createPlaneRoute();
     this.planeStartX = route.startX;
@@ -873,6 +1023,7 @@ export class GameEngine {
     this.cantedActive = false;
     this.perspective = this.settings.hudExtras.viewPerspective;
     this.activeScope = this.settings.hudExtras.activeScope;
+    this.vehicleHitCooldowns.clear();
     this.clearTrainingDummies();
 
     if (isTdm || isTraining) {
@@ -907,7 +1058,6 @@ export class GameEngine {
       this.py = params.spawnOverride.y;
       this.yaw = 0;
     } else {
-      // 45s Warmup Spawn Arena at Sujanpur Chaugan Meadow (0, -12)
       const ang = Math.random() * Math.PI * 2;
       this.px = Math.cos(ang) * 12;
       this.pz = -12 + Math.sin(ang) * 12;
@@ -924,7 +1074,6 @@ export class GameEngine {
     this.activeVehicleId = null;
     this.vehicleSpeed = 0;
     this.hp = 100;
-    this.armor = isTdm ? 55 : isTraining ? 100 : 25;
     this.kills = 0;
     this.alive = true;
     this.knocked = false;
@@ -935,23 +1084,64 @@ export class GameEngine {
     this.peekLean = 0;
     this.outsideZoneAccum = 0;
 
-    // Reset Gear
-    this.bagLevel = isTraining || isTdm ? 3 : 0;
-    this.hasScope4x = isTraining || isTdm;
-    this.hasComp = isTraining || isTdm;
-    this.hasExtMag = isTraining || isTdm;
-    this.fragCount = isTraining ? 9 : 2;
-    this.smokeCount = isTraining ? 9 : 1;
-    this.medkits = isTraining ? 9 : isTdm ? 4 : 2;
-    this.reserveAmmo = isTraining ? 999 : isTdm ? 400 : 120;
-    this.weapon = params.startingWeapon;
-    this.localRig.setWeaponVisual(this.weapon);
-    this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
+    // Reset Gear: Classic BR drops empty-handed (0 guns, 0 vest/helmet/bag/meds/nades); TDM/Training spawn kitted
+    if (isClassicUnarmed) {
+      this.weaponSlots = { slot1: null, slot2: null, slot3: null };
+      this.activeSlot = 0;
+      this.weapon = params.startingWeapon;
+      this.armor = 0;
+      this.vestLevel = 0;
+      this.helmetLevel = 0;
+      this.helmetHp = 0;
+      this.bagLevel = 0;
+      this.hasScope4x = false;
+      this.hasComp = false;
+      this.hasExtMag = false;
+      this.fragCount = 0;
+      this.smokeCount = 0;
+      this.medkits = 0;
+      this.firstAids = 0;
+      this.bandages = 0;
+      this.coolDrinks = 0;
+      this.painkillers = 0;
+      this.boost = 0;
+      this.boostHealAccum = 0;
+      this.reserveAmmo = 0;
+      this.localRig.setUnarmed(true);
+      this.localRig.setGearLevels(0, 0, 0, false);
+    } else {
+      const primary1 = PRIMARY_WEAPON_IDS.includes(params.startingWeapon) ? params.startingWeapon : 'm416lite';
+      const primary2: WeaponId = primary1 === 'awm' ? 'm416lite' : 'kar98k';
+      this.weaponSlots = { slot1: primary1, slot2: primary2, slot3: 'p92' };
+      this.activeSlot = 1;
+      this.weapon = primary1;
+      this.armor = 100;
+      this.vestLevel = 3;
+      this.helmetLevel = 3;
+      this.helmetHp = 100;
+      this.bagLevel = 3;
+      this.hasScope4x = true;
+      this.hasComp = true;
+      this.hasExtMag = true;
+      this.fragCount = isTraining ? 9 : 2;
+      this.smokeCount = isTraining ? 9 : 2;
+      this.medkits = isTraining ? 9 : 2;
+      this.firstAids = isTraining ? 9 : 3;
+      this.bandages = isTraining ? 9 : 5;
+      this.coolDrinks = isTraining ? 9 : 2;
+      this.painkillers = isTraining ? 9 : 2;
+      this.boost = 0;
+      this.boostHealAccum = 0;
+      this.reserveAmmo = isTraining ? 999 : 400;
+      this.localRig.setUnarmed(false);
+      this.localRig.setWeaponVisual(primary1);
+      this.localRig.setGearLevels(3, 3, 3, true);
+    }
     this.localRig.setKnockState(false);
     this.localRig.setPosture('stand');
     this.localRig.setPeekLean(0);
 
-    this.mags = { akm47: 30, m416lite: 36, scarl: 30, ump45: 35, m249: 100, s12k: 8, kar98k: 5, awm: 5 };
+    this.mags = { akm47: 30, m416lite: 36, scarl: 30, ump45: 35, m249: 100, s12k: 8, kar98k: 5, awm: 5, p92: 15, knife: 0 };
     this.reloadTimerMs = 0;
     this.scoped = false;
     this.zoneStage = 1;
@@ -1057,13 +1247,14 @@ export class GameEngine {
       }
     }
     if (mode === 'title') {
-      this.localRig.root.visible = false;
+      if (this.inGamePetRig) this.inGamePetRig.root.visible = false;
       this.cargoPlaneGroup.visible = false;
       this.zoneMesh.visible = false;
       this.nextZoneMesh.visible = false;
       this.redZoneMesh.visible = false;
       this.clearAirDrops();
       this.resetRigPool();
+      this.setLobbyStage(this.lobbyStage);
     }
   }
 
@@ -1130,12 +1321,13 @@ export class GameEngine {
 
   private spawnOfflineLoot(): void {
     const indoorPool: LootKind[] = [
-      'bag2', 'bag3', 'scope4x', 'comp', 'extmag', 'frag', 'smoke',
-      'medkit', 'armor', 'helmet', 'm416lite', 'akm47', 'kar98k', 'awm', 'bag1',
+      'bag2', 'bag3', 'vest2', 'vest3', 'helmet2', 'helmet3', 'scope4x', 'comp', 'extmag', 'frag', 'smoke',
+      'firstaid', 'medkit', 'painkiller', 'cooldrink', 'm416lite', 'akm47', 'kar98k', 'awm', 'p92', 'knife',
     ];
     const outdoorPool: LootKind[] = [
-      ...ALL_WEAPON_IDS,
-      'medkit', 'armor', 'helmet', 'ammo', 'bag1', 'bag2', 'frag', 'smoke', 'scope4x', 'comp', 'extmag',
+      ...PRIMARY_WEAPON_IDS,
+      'p92', 'knife', 'firstaid', 'bandage', 'cooldrink', 'painkiller', 'medkit',
+      'vest1', 'vest2', 'helmet1', 'helmet2', 'ammo', 'bag1', 'bag2', 'frag', 'smoke', 'scope4x', 'comp', 'extmag',
     ];
     let idx = 0;
 
@@ -1174,9 +1366,20 @@ export class GameEngine {
   }
 
   private getLootBeaconColor(kind: LootKind): number {
-    if (kind === 'death_box') return 0x10b981;
-    if (kind === 'medkit') return 0x10b981;
-    if (kind === 'armor' || kind === 'helmet') return 0x38bdf8;
+    if (kind === 'death_box' || kind === 'medkit' || kind === 'firstaid' || kind === 'bandage') return 0x10b981;
+    if (kind === 'cooldrink' || kind === 'painkiller') return 0x06b6d4;
+    if (
+      kind === 'armor' ||
+      kind === 'vest1' ||
+      kind === 'vest2' ||
+      kind === 'vest3' ||
+      kind === 'helmet' ||
+      kind === 'helmet1' ||
+      kind === 'helmet2' ||
+      kind === 'helmet3'
+    ) {
+      return 0x38bdf8;
+    }
     if (kind === 'bag1' || kind === 'bag2' || kind === 'bag3') return 0xa855f7;
     if (kind === 'scope4x' || kind === 'comp' || kind === 'extmag') return 0x22d3ee;
     if (kind === 'frag' || kind === 'smoke') return 0xf97316;
@@ -1335,6 +1538,8 @@ export class GameEngine {
         targetZ: cz + (i - 1) * 8,
         fireCooldownMs: 650,
         botJumpProgress: 0,
+        zoneDmgAccum: 0,
+        stuckSec: 0,
       });
     }
     for (let i = 0; i < 4; i++) {
@@ -1370,6 +1575,8 @@ export class GameEngine {
         targetZ: cz + (i - 1.5) * 7,
         fireCooldownMs: 750,
         botJumpProgress: 0,
+        zoneDmgAccum: 0,
+        stuckSec: 0,
       });
     }
     this.offlineBots = bots;
@@ -1449,6 +1656,8 @@ export class GameEngine {
         targetZ: -12 + (Math.random() - 0.5) * 32,
         fireCooldownMs: tier.botReactionMs + (i % 15) * 160,
         botJumpProgress: 0.08 + ((teamIdx * 0.137 + (i % 5) * 0.02) % 0.82),
+        zoneDmgAccum: 0,
+        stuckSec: 0,
       };
     });
     this.totalCount = 100;
@@ -1923,15 +2132,78 @@ export class GameEngine {
     this.scoped = typeof force === 'boolean' ? force : !this.scoped;
   }
 
-  public switchWeaponById(weaponId: WeaponId): void {
+  private getArmedWeapon(): WeaponId | null {
+    if (this.activeSlot === 1) return this.weaponSlots.slot1;
+    if (this.activeSlot === 2) return this.weaponSlots.slot2;
+    if (this.activeSlot === 3) return this.weaponSlots.slot3;
+    return null;
+  }
+
+  public selectWeaponSlot(slot: ActiveWeaponSlot): void {
     if (this.knocked) return;
-    this.weapon = weaponId;
-    this.localRig.setWeaponVisual(weaponId);
+    if (slot === 0) {
+      this.activeSlot = 0;
+      this.localRig.setUnarmed(true);
+      this.reloadTimerMs = 0;
+      this.scoped = false;
+      gameAudio.playUiClick();
+      this.emitHudNow();
+      return;
+    }
+    const slotWep = slot === 1 ? this.weaponSlots.slot1 : slot === 2 ? this.weaponSlots.slot2 : this.weaponSlots.slot3;
+    if (!slotWep) {
+      this.activeSlot = 0;
+      this.localRig.setUnarmed(true);
+      this.reloadTimerMs = 0;
+      this.scoped = false;
+      this.emitHudNow();
+      return;
+    }
+    this.activeSlot = slot;
+    this.weapon = slotWep;
+    this.localRig.setUnarmed(false);
+    this.localRig.setWeaponVisual(slotWep);
     this.reloadTimerMs = 0;
     this.scoped = false;
+    gameAudio.playUiClick();
+    this.emitHudNow();
+  }
+
+  public switchWeaponById(weaponId: WeaponId): void {
+    if (this.knocked) return;
+    const isSidearm = weaponId === 'p92' || weaponId === 'knife';
+    if (isSidearm) {
+      this.weaponSlots.slot3 = weaponId;
+      this.selectWeaponSlot(3);
+      return;
+    }
+    if (this.weaponSlots.slot1 === weaponId) {
+      this.selectWeaponSlot(1);
+    } else if (this.weaponSlots.slot2 === weaponId) {
+      this.selectWeaponSlot(2);
+    } else if (!this.weaponSlots.slot1) {
+      this.weaponSlots.slot1 = weaponId;
+      this.selectWeaponSlot(1);
+    } else if (!this.weaponSlots.slot2) {
+      this.weaponSlots.slot2 = weaponId;
+      this.selectWeaponSlot(2);
+    } else {
+      const targetSlot: 1 | 2 = this.activeSlot === 2 ? 2 : 1;
+      if (targetSlot === 1) this.weaponSlots.slot1 = weaponId;
+      else this.weaponSlots.slot2 = weaponId;
+      this.selectWeaponSlot(targetSlot);
+    }
   }
 
   public switchWeapon(slotNum: number): void {
+    if (slotNum === 0) {
+      this.selectWeaponSlot(0);
+      return;
+    }
+    if (slotNum === 1 || slotNum === 2 || slotNum === 3) {
+      this.selectWeaponSlot(slotNum);
+      return;
+    }
     const found = ALL_WEAPON_IDS.find((w) => WEAPON_SPECS[w].slot === slotNum);
     if (found) this.switchWeaponById(found);
   }
@@ -2023,7 +2295,10 @@ export class GameEngine {
   }
 
   public triggerReload(): void {
+    const armed = this.getArmedWeapon();
     if (
+      !armed ||
+      armed === 'knife' ||
       this.mode !== 'playing' ||
       this.inPlane ||
       this.knocked ||
@@ -2032,17 +2307,52 @@ export class GameEngine {
     ) {
       return;
     }
-    const spec = WEAPON_SPECS[this.weapon];
-    if (this.mags[this.weapon] >= this.getEffectiveMagSize(this.weapon)) return;
+    this.weapon = armed;
+    const spec = WEAPON_SPECS[armed];
+    if (this.mags[armed] >= this.getEffectiveMagSize(armed)) return;
     this.reloadTimerMs = spec.reloadMs;
     gameAudio.playReload();
   }
 
-  public triggerMedkit(): void {
-    if (this.mode !== 'playing' || this.inPlane || this.knocked || this.medkits <= 0 || this.hp >= 100) return;
-    this.medkits -= 1;
-    this.hp = Math.min(100, this.hp + 45);
+  public useConsumable(kind: 'medkit' | 'firstaid' | 'bandage' | 'cooldrink' | 'painkiller'): void {
+    if (this.mode !== 'playing' || this.inPlane || this.knocked) return;
+    if (kind === 'medkit') {
+      if (this.medkits <= 0 || this.hp >= 100) return;
+      this.medkits -= 1;
+      this.hp = 100;
+    } else if (kind === 'firstaid') {
+      if (this.firstAids <= 0 || this.hp >= 75) return;
+      this.firstAids -= 1;
+      this.hp = Math.min(75, this.hp + 50);
+    } else if (kind === 'bandage') {
+      if (this.bandages <= 0 || this.hp >= 75) return;
+      this.bandages -= 1;
+      this.hp = Math.min(75, this.hp + 15);
+    } else if (kind === 'cooldrink') {
+      if (this.coolDrinks <= 0 || this.boost >= 100) return;
+      this.coolDrinks -= 1;
+      this.boost = Math.min(100, this.boost + 40);
+    } else if (kind === 'painkiller') {
+      if (this.painkillers <= 0 || this.boost >= 100) return;
+      this.painkillers -= 1;
+      this.boost = Math.min(100, this.boost + 60);
+    }
     gameAudio.playPickup();
+    this.emitHudNow();
+  }
+
+  public triggerMedkit(): void {
+    if (this.medkits > 0 && this.hp < 100) {
+      this.useConsumable('medkit');
+    } else if (this.firstAids > 0 && this.hp < 75) {
+      this.useConsumable('firstaid');
+    } else if (this.bandages > 0 && this.hp < 75) {
+      this.useConsumable('bandage');
+    } else if (this.coolDrinks > 0 && this.boost < 100) {
+      this.useConsumable('cooldrink');
+    } else if (this.painkillers > 0 && this.boost < 100) {
+      this.useConsumable('painkiller');
+    }
   }
 
   public throwGrenade(kind: 'frag' | 'smoke'): void {
@@ -2187,16 +2497,19 @@ export class GameEngine {
     }
     gameAudio.playPickup();
     const rewardWeapon: WeaponId = this.weapon === 'awm' ? 'm249' : 'awm';
-    this.switchWeaponById(rewardWeapon);
+    this.equipPickedUpWeapon(rewardWeapon);
     this.hasExtMag = true;
     this.hasComp = true;
     this.hasScope4x = true;
     this.bagLevel = 3;
+    this.vestLevel = 3;
+    this.helmetLevel = 3;
     this.armor = 100;
+    this.helmetHp = 100;
     this.medkits = Math.min(10, this.medkits + 2);
     this.reserveAmmo = Math.min(500, this.reserveAmmo + 120);
     this.mags[rewardWeapon] = this.getEffectiveMagSize(rewardWeapon);
-    this.localRig.setGearVisual(3, true);
+    this.localRig.setGearLevels(3, 3, 3, true);
 
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'airdrop:claim', dropId: drop.id });
@@ -2286,10 +2599,30 @@ export class GameEngine {
     const k = node.kind;
     if (k === 'medkit') {
       this.medkits = Math.min(caps.maxMeds, this.medkits + 1);
-    } else if (k === 'armor') {
-      this.armor = Math.min(100, this.armor + 50);
-    } else if (k === 'helmet') {
-      this.armor = Math.min(100, this.armor + 35);
+    } else if (k === 'firstaid') {
+      this.firstAids = Math.min(caps.maxMeds + 2, this.firstAids + 1);
+    } else if (k === 'bandage') {
+      this.bandages = Math.min(15, this.bandages + 2);
+    } else if (k === 'cooldrink') {
+      this.coolDrinks = Math.min(8, this.coolDrinks + 1);
+    } else if (k === 'painkiller') {
+      this.painkillers = Math.min(6, this.painkillers + 1);
+    } else if (k === 'vest1' || k === 'vest2' || k === 'vest3' || k === 'armor') {
+      const lvl = k === 'vest3' ? 3 : k === 'vest2' ? 2 : k === 'vest1' ? 1 : Math.max(this.vestLevel, 2);
+      const maxArm = lvl === 1 ? 40 : lvl === 2 ? 75 : 100;
+      if (lvl >= this.vestLevel) {
+        this.vestLevel = lvl;
+        this.armor = Math.max(this.armor, maxArm);
+        this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+      }
+    } else if (k === 'helmet1' || k === 'helmet2' || k === 'helmet3' || k === 'helmet') {
+      const lvl = k === 'helmet3' ? 3 : k === 'helmet2' ? 2 : k === 'helmet1' ? 1 : Math.max(this.helmetLevel, 2);
+      const maxH = lvl === 1 ? 40 : lvl === 2 ? 75 : 100;
+      if (lvl >= this.helmetLevel) {
+        this.helmetLevel = lvl;
+        this.helmetHp = Math.max(this.helmetHp, maxH);
+        this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+      }
     } else if (k === 'ammo') {
       this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + 60);
     } else if (k === 'frag') {
@@ -2298,40 +2631,95 @@ export class GameEngine {
       this.smokeCount = Math.min(caps.maxNades, this.smokeCount + 1);
     } else if (k === 'bag1') {
       this.bagLevel = Math.max(this.bagLevel, 1);
-      this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
+      this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
     } else if (k === 'bag2') {
       this.bagLevel = Math.max(this.bagLevel, 2);
-      this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
+      this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
     } else if (k === 'bag3') {
       this.bagLevel = 3;
-      this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
+      this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
     } else if (k === 'scope4x') {
       this.hasScope4x = true;
-      this.localRig.setGearVisual(this.bagLevel, true);
+      this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, true);
     } else if (k === 'comp') {
       this.hasComp = true;
     } else if (k === 'extmag') {
       this.hasExtMag = true;
-      this.mags[this.weapon] = this.getEffectiveMagSize(this.weapon);
+      if (this.getArmedWeapon()) {
+        this.mags[this.weapon] = this.getEffectiveMagSize(this.weapon);
+      }
     } else if (k === 'death_box') {
       const dl = node.deathLoot;
       if (dl) {
-        this.medkits = Math.min(caps.maxMeds, this.medkits + dl.medkits);
+        this.firstAids = Math.min(caps.maxMeds + 2, this.firstAids + dl.medkits);
         this.armor = Math.min(100, this.armor + dl.armorBoost);
+        this.vestLevel = Math.max(this.vestLevel, dl.armorBoost >= 50 ? 2 : 1);
         this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + dl.ammo);
         if (dl.bagLevel > this.bagLevel) {
           this.bagLevel = Math.min(3, dl.bagLevel);
-          this.localRig.setGearVisual(this.bagLevel, this.hasScope4x);
         }
+        this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
         if (dl.weapon) {
-          this.switchWeaponById(dl.weapon);
-          this.mags[dl.weapon] = this.getEffectiveMagSize(dl.weapon);
+          this.equipPickedUpWeapon(dl.weapon);
         }
       }
+    } else if (ALL_WEAPON_IDS.includes(k as WeaponId)) {
+      const picked = k as WeaponId;
+      this.equipPickedUpWeapon(picked);
+      if (picked !== 'knife') {
+        this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + 45);
+      }
+    }
+  }
+
+  private equipPickedUpWeapon(picked: WeaponId): void {
+    const isSidearm = picked === 'p92' || picked === 'knife';
+    if (isSidearm) {
+      const old = this.weaponSlots.slot3;
+      if (old && old !== picked) {
+        this.addLootMesh({
+          id: `drop_w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: old,
+          x: this.px + 0.9,
+          y: this.walkSurfaceHeightAt(this.px + 0.9, this.pz + 0.6),
+          z: this.pz + 0.6,
+          claimed: false,
+        });
+      }
+      this.weaponSlots.slot3 = picked;
+      this.mags[picked] = this.getEffectiveMagSize(picked);
+      if (this.activeSlot === 0 || this.activeSlot === 3) {
+        this.selectWeaponSlot(3);
+      }
+      return;
+    }
+
+    // Primary slot 1 or slot 2 (drop old weapon onto map if replacing)
+    if (!this.weaponSlots.slot1) {
+      this.weaponSlots.slot1 = picked;
+      this.mags[picked] = this.getEffectiveMagSize(picked);
+      this.selectWeaponSlot(1);
+    } else if (!this.weaponSlots.slot2 && this.weaponSlots.slot1 !== picked) {
+      this.weaponSlots.slot2 = picked;
+      this.mags[picked] = this.getEffectiveMagSize(picked);
+      this.selectWeaponSlot(2);
     } else {
-      this.switchWeaponById(k);
-      this.mags[k] = this.getEffectiveMagSize(k);
-      this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + 45);
+      const replaceSlot: 1 | 2 = this.activeSlot === 2 ? 2 : 1;
+      const old = replaceSlot === 1 ? this.weaponSlots.slot1 : this.weaponSlots.slot2;
+      if (old && old !== picked) {
+        this.addLootMesh({
+          id: `drop_w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: old,
+          x: this.px + 0.85,
+          y: this.walkSurfaceHeightAt(this.px + 0.85, this.pz + 0.85),
+          z: this.pz + 0.85,
+          claimed: false,
+        });
+      }
+      if (replaceSlot === 1) this.weaponSlots.slot1 = picked;
+      else this.weaponSlots.slot2 = picked;
+      this.mags[picked] = this.getEffectiveMagSize(picked);
+      this.selectWeaponSlot(replaceSlot);
     }
   }
 
@@ -2373,7 +2761,7 @@ export class GameEngine {
   }
 
   private fireWeapon(): void {
-    const spec = WEAPON_SPECS[this.weapon];
+    const armed = this.getArmedWeapon();
     if (
       this.fireCooldownMs > 0 ||
       this.reloadTimerMs > 0 ||
@@ -2385,14 +2773,62 @@ export class GameEngine {
     ) {
       return;
     }
-    if (this.mags[this.weapon] <= 0) {
+
+    // Melee Attack: Fists (unarmed) or Knife
+    if (!armed || armed === 'knife') {
+      const meleeDmg = armed === 'knife' ? 65 : 28;
+      const meleeRange = armed === 'knife' ? 3.1 : 2.8;
+      const meleeLabel = armed === 'knife' ? 'Pahadi Knife' : 'Fists';
+      this.fireCooldownMs = armed === 'knife' ? 390 : 420;
+      this.triggerHaptic(24, 'shooting');
+      gameAudio.playUiClick();
+
+      this.camera.getWorldPosition(_rayOrig);
+      this.camera.getWorldDirection(_rayDir);
+      const enemyList = this.isOffline ? this.offlineBots : this.remoteActors;
+      const teamByActorId = new Map<string, string>();
+      enemyList.forEach((a) => teamByActorId.set(a.id, a.teamId));
+
+      let bestId: string | null = null;
+      let bestDist = meleeRange;
+      for (const slot of this.rigPool) {
+        if (!slot.assignedActorId || !slot.rig.root.visible) continue;
+        if (teamByActorId.get(slot.assignedActorId) === this.localTeamId) continue;
+        const dist = Math.hypot(
+          slot.rig.root.position.x - this.px,
+          slot.rig.root.position.z - this.pz
+        );
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestId = slot.assignedActorId;
+        }
+      }
+      if (bestId && this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding') {
+        this.hitmarkerState = 'body';
+        this.hitmarkerTimer = 0.22;
+        gameAudio.playHitmarker(false);
+        this.spawnBloodSplatter(this.px - Math.sin(this.yaw) * 1.4, this.py + 1.1, this.pz - Math.cos(this.yaw) * 1.4, 9);
+        if (this.isOffline) {
+          const bot = this.offlineBots.find((b) => b.id === bestId);
+          if (bot && bot.alive) {
+            this.damageOfflineBot(bot, meleeDmg, meleeLabel, false, true);
+          }
+        } else {
+          this.callbacks.sendWsMessage?.({ type: 'hit', targetId: bestId, headshot: false });
+        }
+      }
+      return;
+    }
+
+    const spec = WEAPON_SPECS[armed];
+    if (this.mags[armed] <= 0) {
       if (this.settings.advanced.autoReload) {
         this.triggerReload();
       }
       return;
     }
 
-    this.mags[this.weapon] -= 1;
+    this.mags[armed] -= 1;
     this.fireCooldownMs = spec.fireRateMs;
     const recoilMult = this.hasComp ? 0.62 : 1.0;
     const postureMult = this.posture === 'prone' ? 0.48 : this.posture === 'crouch' ? 0.72 : 1.0;
@@ -2403,7 +2839,7 @@ export class GameEngine {
     this.muzzleTimer = 0.05;
     this.triggerHaptic(spec.category === 'Sniper' ? 45 : 18, 'shooting');
     gameAudio.playGunshot(
-      spec.category === 'Sniper' ? 'kar98k' : this.weapon === 'akm47' ? 'akm47' : 'm416lite'
+      spec.category === 'Sniper' ? 'kar98k' : armed === 'akm47' ? 'akm47' : 'm416lite'
     );
 
     const pellets = spec.pellets ?? 1;
@@ -2882,6 +3318,35 @@ export class GameEngine {
     this.updateGrenadesAndEffects(dt);
 
     if (this.mode === 'title') {
+      if (this.lobbyStage === 'lobby' && this.lobbyShowcaseGroup) {
+        const pedX = this.lobbyShowcaseGroup.position.x;
+        const pedY = this.lobbyShowcaseGroup.position.y + 0.46;
+        const pedZ = this.lobbyShowcaseGroup.position.z;
+        this.localRig.root.visible = true;
+        this.localRig.root.position.set(pedX, pedY, pedZ);
+        this.localRig.root.rotation.y = Math.PI + this.lobbyYaw;
+        this.localRig.animateStride(0, this.elapsedSec);
+        if (this.lobbyPetRig) {
+          this.lobbyPetRig.root.visible = true;
+          const petOffX = 1.05;
+          const petOffZ = 0.28;
+          const sinL = Math.sin(this.lobbyYaw);
+          const cosL = Math.cos(this.lobbyYaw);
+          this.lobbyPetRig.root.position.set(
+            pedX + petOffX * cosL - petOffZ * sinL,
+            pedY,
+            pedZ + petOffX * sinL + petOffZ * cosL
+          );
+          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.12;
+          this.lobbyPetRig.animate(this.elapsedSec, 'idle', 0);
+        }
+        this.camera.position.set(pedX - 0.5, pedY + 1.8, pedZ - 4.9);
+        this.camera.lookAt(pedX + 0.42, pedY + 1.12, pedZ);
+        return;
+      }
+      if (this.localRig) this.localRig.root.visible = false;
+      if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+      if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
       const t = this.elapsedSec * 0.14;
       const camX = 115 + Math.cos(t) * 95;
       const camZ = -95 + Math.sin(t) * 95;
@@ -3136,6 +3601,45 @@ export class GameEngine {
         veh.group.position.set(this.px, this.py, this.pz);
         veh.group.rotation.y = this.yaw + Math.PI;
       }
+
+      // Tick cooldowns & apply Vehicle Ramming Damage when speed > 4.2
+      for (const [cid, rem] of this.vehicleHitCooldowns.entries()) {
+        if (rem - dt <= 0) this.vehicleHitCooldowns.delete(cid);
+        else this.vehicleHitCooldowns.set(cid, rem - dt);
+      }
+      if (
+        Math.abs(this.vehicleSpeed) > 4.2 &&
+        (this.modeVariant === 'training' || (this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding'))
+      ) {
+        const hitDmg = Math.round(44 + Math.abs(this.vehicleSpeed) * 3.2);
+        if (this.isOffline) {
+          for (const bot of this.offlineBots) {
+            if (!bot.alive || bot.inPlane || bot.parachuting || bot.teamId === this.localTeamId) continue;
+            if (this.vehicleHitCooldowns.has(bot.id)) continue;
+            if (Math.hypot(bot.x - this.px, bot.z - this.pz) < 2.45) {
+              this.vehicleHitCooldowns.set(bot.id, 0.7);
+              this.hitmarkerState = 'body';
+              this.hitmarkerTimer = 0.25;
+              gameAudio.playHitmarker(false);
+              this.triggerHaptic(45, 'vehicle');
+              this.damageOfflineBot(bot, hitDmg, 'Vehicle Impact', false, true);
+            }
+          }
+        } else {
+          for (const ra of this.remoteActors) {
+            if (!ra.alive || ra.inPlane || ra.parachuting || ra.inVehicleId || ra.teamId === this.localTeamId) continue;
+            if (this.vehicleHitCooldowns.has(ra.id)) continue;
+            if (Math.hypot(ra.x - this.px, ra.z - this.pz) < 2.45) {
+              this.vehicleHitCooldowns.set(ra.id, 0.7);
+              this.hitmarkerState = 'body';
+              this.hitmarkerTimer = 0.25;
+              gameAudio.playHitmarker(false);
+              this.triggerHaptic(45, 'vehicle');
+              this.callbacks.sendWsMessage?.({ type: 'vehicle:hit', targetId: ra.id, damage: hitDmg });
+            }
+          }
+        }
+      }
     } else if (!this.tdmRespawnSec) {
       if (this.slideTimerSec > 0) {
         this.slideTimerSec = Math.max(0, this.slideTimerSec - dt);
@@ -3156,7 +3660,7 @@ export class GameEngine {
         !this.knocked &&
         !this.scoped &&
         this.posture === 'stand';
-      const moveSpeed = this.freefalling
+      const baseMoveSpeed = this.freefalling
         ? 15
         : this.parachuting
         ? 16
@@ -3173,6 +3677,10 @@ export class GameEngine {
         : sprinting
         ? 10.6
         : 7.4;
+      const moveSpeed =
+        !this.freefalling && !this.parachuting && !this.knocked && this.boost >= 60
+          ? baseMoveSpeed * 1.12
+          : baseMoveSpeed;
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
 
@@ -3232,6 +3740,37 @@ export class GameEngine {
         }
       }
 
+      // Boost Passive HP Regen when Boost > 0
+      if (this.boost > 0 && this.alive && !this.knocked) {
+        this.boost = Math.max(0, this.boost - 2.5 * dt);
+        if (this.hp < 100) {
+          this.boostHealAccum += (this.boost >= 60 ? 3.2 : 2.2) * dt;
+          if (this.boostHealAccum >= 1.0) {
+            const heal = Math.floor(this.boostHealAccum);
+            this.boostHealAccum -= heal;
+            this.hp = Math.min(100, this.hp + heal);
+          }
+        }
+      }
+
+      // Position & animate 3D Pet Companion beside player on ground
+      if (this.inGamePetRig) {
+        const showPet =
+          this.alive && !this.inPlane && !this.freefalling && !this.parachuting && !this.activeVehicleId;
+        this.inGamePetRig.root.visible = showPet;
+        if (showPet) {
+          const petX = this.px + cosY * 1.15 + sinY * 0.75;
+          const petZ = this.pz - sinY * 1.15 + cosY * 0.75;
+          const petY = this.walkSurfaceHeightAt(petX, petZ);
+          this.inGamePetRig.root.position.x = THREE.MathUtils.damp(this.inGamePetRig.root.position.x || petX, petX, 8, dt);
+          this.inGamePetRig.root.position.z = THREE.MathUtils.damp(this.inGamePetRig.root.position.z || petZ, petZ, 8, dt);
+          this.inGamePetRig.root.position.y = petY;
+          this.inGamePetRig.root.rotation.y = this.yaw + Math.PI;
+          const petAnim = len > 0.2 ? (this.localPet === 'parrot' ? 'fly' : 'run') : 'idle';
+          this.inGamePetRig.animate(this.elapsedSec, petAnim, len);
+        }
+      }
+
       // Auto-Loot Setting respecting BGMI Pick Up sub-toggles & caps
       if (this.settings.autoLoot && !this.freefalling && !this.parachuting && !this.knocked) {
         const p = this.settings.pickup;
@@ -3240,8 +3779,16 @@ export class GameEngine {
           const k = item.data.kind;
           const isUpgradeItem =
             (k === 'medkit' && p.meds && this.medkits < p.caps.medkits) ||
-            (k === 'armor' && p.armor && this.armor < 100) ||
-            (k === 'helmet' && p.helmet && this.armor < 100) ||
+            (k === 'firstaid' && p.meds && this.firstAids < p.caps.medkits + 2) ||
+            (k === 'bandage' && p.meds && this.bandages < p.caps.bandages) ||
+            (k === 'cooldrink' && p.meds && this.coolDrinks < 4) ||
+            (k === 'painkiller' && p.meds && this.painkillers < 3) ||
+            ((k === 'vest1' || k === 'vest2' || k === 'vest3' || k === 'armor') &&
+              p.armor &&
+              ((k === 'vest3' && this.vestLevel < 3) || (k === 'vest2' && this.vestLevel < 2) || this.armor < 40)) ||
+            ((k === 'helmet1' || k === 'helmet2' || k === 'helmet3' || k === 'helmet') &&
+              p.helmet &&
+              ((k === 'helmet3' && this.helmetLevel < 3) || (k === 'helmet2' && this.helmetLevel < 2) || this.helmetHp < 40)) ||
             (k === 'ammo' && p.ammo && this.reserveAmmo < p.caps.ammo556) ||
             (k === 'frag' && p.grenades && this.fragCount < p.caps.frags) ||
             (k === 'smoke' && p.grenades && this.smokeCount < p.caps.smokes) ||
@@ -3250,7 +3797,8 @@ export class GameEngine {
             (k === 'bag3' && p.backpack && this.bagLevel < 3) ||
             (k === 'scope4x' && p.scopes && !this.hasScope4x) ||
             (k === 'comp' && p.attachments && !this.hasComp) ||
-            (k === 'extmag' && p.attachments && !this.hasExtMag);
+            (k === 'extmag' && p.attachments && !this.hasExtMag) ||
+            (PRIMARY_WEAPON_IDS.includes(k as WeaponId) && (!this.weaponSlots.slot1 || !this.weaponSlots.slot2));
           if (!isUpgradeItem) continue;
           const d = Math.hypot(item.data.x - this.px, item.data.z - this.pz);
           if (d < 1.85) {
@@ -3483,12 +4031,15 @@ export class GameEngine {
         }
 
         const dZone = Math.hypot(bot.x - this.zoneX, bot.z - this.zoneZ);
-        if (dZone > this.zoneRadius + 6 && Math.random() < dt * 0.65) {
-          bot.hp -= zoneCfg.dpsOutside;
-          if (bot.hp <= 0) {
-            bot.alive = false;
-            continue;
+        if (dZone > this.zoneRadius + 4) {
+          bot.zoneDmgAccum += dt;
+          if (bot.zoneDmgAccum >= 1.0) {
+            bot.zoneDmgAccum -= 1.0;
+            this.damageOfflineBot(bot, Math.max(2, Math.round(zoneCfg.dpsOutside)), `Zone ${zoneCfg.stage}`, false, false);
+            if (!bot.alive) continue;
           }
+        } else {
+          bot.zoneDmgAccum = 0;
         }
 
         const dPlayer = Math.hypot(this.px - bot.x, this.pz - bot.z);
@@ -3510,7 +4061,7 @@ export class GameEngine {
             }
           } else {
             let nearestEnemy: LocalBotState | null = null;
-            let nearestED = 52;
+            let nearestED = this.aliveCount <= 16 ? 240 : 58;
             for (const other of this.offlineBots) {
               if (!other.alive || other.inPlane || other.parachuting || other.teamId === this.localTeamId) continue;
               const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
@@ -3529,11 +4080,11 @@ export class GameEngine {
               bot.targetX = nearestEnemy.x;
               bot.targetZ = nearestEnemy.z;
             }
-            if (nearestEnemy) {
+            if (nearestEnemy && nearestED < 68) {
               bot.yaw = Math.atan2(nearestEnemy.x - bot.x, nearestEnemy.z - bot.z);
               bot.fireCooldownMs -= dt * 1000;
               if (bot.fireCooldownMs <= 0) {
-                bot.fireCooldownMs = 850 + Math.random() * 600;
+                bot.fireCooldownMs = 820 + Math.random() * 580;
                 const aimLen = Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y, nearestEnemy.z - bot.z) || 1;
                 if (dPlayer < 65) {
                   this.spawnTracer(
@@ -3545,32 +4096,51 @@ export class GameEngine {
                     (nearestEnemy.z - bot.z) / aimLen
                   );
                 }
-                if (Math.random() < 0.35) {
-                  this.damageOfflineBot(nearestEnemy, 18, WEAPON_SPECS[bot.weapon].name, false, false);
+                if (Math.random() < 0.38) {
+                  this.damageOfflineBot(nearestEnemy, 20, WEAPON_SPECS[bot.weapon].name, false, false);
                 }
               }
             }
           }
         } else {
-          // Enemy bot logic
+          // Enemy bot logic: endgame convergence + active bot-vs-bot combat so last 4-5 bots never stall
+          let nearestBotEnemy: LocalBotState | null = null;
+          let nearestBotDist = this.aliveCount <= 16 ? 240 : 65;
+          for (const other of this.offlineBots) {
+            if (!other.alive || other.inPlane || other.parachuting || other.id === bot.id || other.teamId === bot.teamId) {
+              continue;
+            }
+            const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
+            if (ed < nearestBotDist) {
+              nearestBotDist = ed;
+              nearestBotEnemy = other;
+            }
+          }
+
+          const playerTargetable = !this.inPlane && !this.freefalling && !this.parachuting && this.alive;
+          const playerRange = this.aliveCount <= 16 ? 260 : 72;
+
           if (dZone > this.zoneRadius * 0.85) {
-            bot.targetX = this.zoneX + (Math.random() - 0.5) * 45;
-            bot.targetZ = this.zoneZ + (Math.random() - 0.5) * 45;
-          } else if (dPlayer < 65 && !this.inPlane && !this.freefalling && !this.parachuting && this.alive) {
+            bot.targetX = this.zoneX + (Math.random() - 0.5) * Math.max(12, this.zoneRadius * 0.4);
+            bot.targetZ = this.zoneZ + (Math.random() - 0.5) * Math.max(12, this.zoneRadius * 0.4);
+          } else if (playerTargetable && dPlayer < playerRange && (!nearestBotEnemy || dPlayer <= nearestBotDist)) {
             bot.targetX = this.px;
             bot.targetZ = this.pz;
+          } else if (nearestBotEnemy) {
+            bot.targetX = nearestBotEnemy.x;
+            bot.targetZ = nearestBotEnemy.z;
+          } else if (this.aliveCount <= 16) {
+            bot.targetX = this.zoneX + Math.cos(i * 1.7) * Math.max(8, this.zoneRadius * 0.45);
+            bot.targetZ = this.zoneZ + Math.sin(i * 1.7) * Math.max(8, this.zoneRadius * 0.45);
           } else if (Math.hypot(bot.targetX - bot.x, bot.targetZ - bot.z) < 5) {
             bot.targetX = Math.max(-235, Math.min(235, bot.x + (Math.random() - 0.5) * 65));
             bot.targetZ = Math.max(-235, Math.min(235, bot.z + (Math.random() - 0.5) * 65));
           }
 
-          if (!isTdm && dPlayer > 85 && Math.random() < dt * 0.032) {
-            bot.hp -= 35;
-            if (bot.hp <= 0) {
-              bot.alive = false;
-              this.spawnOfflineDeathBox(bot);
-              continue;
-            }
+          // Distant attrition early-mid game only when > 18 alive
+          if (!isTdm && this.aliveCount > 18 && dPlayer > 90 && Math.random() < dt * 0.025) {
+            this.damageOfflineBot(bot, 38, 'Skirmish', false, false);
+            if (!bot.alive) continue;
           }
 
           // Enemy bots also loot nearby unclaimed Death Boxes!
@@ -3584,7 +4154,7 @@ export class GameEngine {
             }
           }
 
-          if (dPlayer < 60 && !this.inPlane && !this.freefalling && !this.parachuting && this.alive) {
+          if (playerTargetable && dPlayer < 62 && (!nearestBotEnemy || dPlayer <= nearestBotDist + 8)) {
             const tier = getMatchTierForLevel(this.localLevel);
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
@@ -3603,26 +4173,23 @@ export class GameEngine {
                 this.applyOfflineDamageToPlayer(8 + Math.floor(this.localLevel / 20), bot.name, bot.x, bot.z);
               }
             }
-          } else if (isTdm) {
-            const blueMate = this.offlineBots.find(
-              (m) => m.alive && m.teamId === this.localTeamId && Math.hypot(m.x - bot.x, m.z - bot.z) < 42
-            );
-            if (blueMate) {
-              bot.fireCooldownMs -= dt * 1000;
-              if (bot.fireCooldownMs <= 0) {
-                bot.fireCooldownMs = 900 + Math.random() * 500;
-                const aimLen = Math.hypot(blueMate.x - bot.x, blueMate.y - bot.y, blueMate.z - bot.z) || 1;
+          } else if (nearestBotEnemy && nearestBotDist < 62) {
+            bot.fireCooldownMs -= dt * 1000;
+            if (bot.fireCooldownMs <= 0) {
+              bot.fireCooldownMs = 820 + Math.random() * 520;
+              const aimLen = Math.hypot(nearestBotEnemy.x - bot.x, nearestBotEnemy.y - bot.y, nearestBotEnemy.z - bot.z) || 1;
+              if (dPlayer < 75) {
                 this.spawnTracer(
                   bot.x,
                   bot.y + 1.45,
                   bot.z,
-                  (blueMate.x - bot.x) / aimLen,
-                  (blueMate.y - bot.y) / aimLen,
-                  (blueMate.z - bot.z) / aimLen
+                  (nearestBotEnemy.x - bot.x) / aimLen,
+                  (nearestBotEnemy.y - bot.y) / aimLen,
+                  (nearestBotEnemy.z - bot.z) / aimLen
                 );
-                if (Math.random() < 0.25) {
-                  this.damageOfflineBot(blueMate, 16, WEAPON_SPECS[bot.weapon].name, false, false);
-                }
+              }
+              if (Math.random() < 0.34) {
+                this.damageOfflineBot(nearestBotEnemy, 18, WEAPON_SPECS[bot.weapon].name, false, false);
               }
             }
           }
@@ -3632,9 +4199,23 @@ export class GameEngine {
         const dz = bot.targetZ - bot.z;
         const dist = Math.hypot(dx, dz) || 1;
         if (dist > 1.8) {
-          const stepX = bot.x + (dx / dist) * 4.5 * dt;
-          const stepZ = bot.z + (dz / dist) * 4.5 * dt;
+          const speed = 4.6;
+          let stepX = bot.x + (dx / dist) * speed * dt;
+          let stepZ = bot.z + (dz / dist) * speed * dt;
+          if (bot.stuckSec > 0.35) {
+            const sideSign = i % 2 === 0 ? 1 : -1;
+            stepX = bot.x + (-dz / dist) * speed * dt * sideSign;
+            stepZ = bot.z + (dx / dist) * speed * dt * sideSign;
+          }
+          const prevX = bot.x;
+          const prevZ = bot.z;
           const resolvedBot = this.resolveEntityCollisions(stepX, stepZ, bot.y, 0.55);
+          const moved = Math.hypot(resolvedBot.x - prevX, resolvedBot.z - prevZ);
+          if (moved < 0.08 * dt) {
+            bot.stuckSec = Math.min(2.0, bot.stuckSec + dt);
+          } else {
+            bot.stuckSec = Math.max(0, bot.stuckSec - dt * 1.5);
+          }
           bot.x = resolvedBot.x;
           bot.z = resolvedBot.z;
           bot.y = this.walkSurfaceHeightAt(bot.x, bot.z);
@@ -3812,14 +4393,42 @@ export class GameEngine {
     const anchorY = this.inPlane ? this.planeY : this.py;
     const anchorZ = this.inPlane ? this.planeZ : this.pz;
 
-    const desiredCamX =
+    let desiredCamX =
       anchorX + sinY * camDist * Math.cos(this.pitch) + cosY * camRightOffset + shakeX;
-    const desiredCamZ =
+    let desiredCamZ =
       anchorZ + cosY * camDist * Math.cos(this.pitch) - sinY * camRightOffset;
-    const desiredCamY = Math.max(
+    let desiredCamY = Math.max(
       this.walkSurfaceHeightAt(desiredCamX, desiredCamZ) + 0.55,
       anchorY + camHeight - Math.sin(this.pitch) * camDist + shakeY
     );
+
+    // Peek & shoulder camera raycast anti-clip clamp against solid walls/rocks
+    if (!this.inPlane && !this.freefalling && !this.parachuting) {
+      const headX = anchorX;
+      const headY = anchorY + camHeight;
+      const headZ = anchorZ;
+      for (let s = 1; s <= 10; s++) {
+        const t = s / 10;
+        const sx = THREE.MathUtils.lerp(headX, desiredCamX, t);
+        const sy = THREE.MathUtils.lerp(headY, desiredCamY, t);
+        const sz = THREE.MathUtils.lerp(headZ, desiredCamZ, t);
+        let hitWall = false;
+        for (const b of this.colliders) {
+          if (!this.isColliderBlocking(b)) continue;
+          if (sx >= b.minX - 0.16 && sx <= b.maxX + 0.16 && sz >= b.minZ - 0.16 && sz <= b.maxZ + 0.16 && sy <= b.topY + 0.15) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          const safeT = Math.max(0.18, (s - 1) / 10 - 0.05);
+          desiredCamX = THREE.MathUtils.lerp(headX, desiredCamX, safeT);
+          desiredCamY = THREE.MathUtils.lerp(headY, desiredCamY, safeT);
+          desiredCamZ = THREE.MathUtils.lerp(headZ, desiredCamZ, safeT);
+          break;
+        }
+      }
+    }
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 18, dt);
     this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 18, dt);
@@ -4100,12 +4709,21 @@ export class GameEngine {
       ? this.offlineBots
       : this.remoteActors.filter((a) => a.id !== this.localPlayerId);
 
+    const teammateIndexMap = new Map<string, number>();
+    let mateIdx = 2;
+    for (const a of sourceActors) {
+      if (a.teamId === this.localTeamId) {
+        teammateIndexMap.set(a.id, mateIdx++);
+      }
+    }
+
     const actorsForMinimap = sourceActors.map((a) => ({
       x: a.x,
       z: a.z,
       alive: a.alive,
       isTeammate: a.teamId === this.localTeamId,
       knocked: a.knocked,
+      squadNumber: teammateIndexMap.get(a.id),
     }));
 
     const squadmates = sourceActors
@@ -4117,11 +4735,13 @@ export class GameEngine {
         alive: a.alive,
         knocked: a.knocked,
         bleedHp: Math.round(a.bleedHp),
+        squadNumber: teammateIndexMap.get(a.id),
       }));
 
     const activeVeh = this.activeVehicleId ? this.vehicleMeshes.get(this.activeVehicleId)?.state ?? null : null;
     const door = this.findNearestDoor();
     const knockedMate = this.findNearestKnockedTeammate();
+    const armed = this.getArmedWeapon();
 
     this.callbacks.onHudUpdate({
       mapName: 'Himachal Pradesh',
@@ -4159,9 +4779,20 @@ export class GameEngine {
       totalCount: this.totalCount,
       kills: this.kills,
       weapon: this.weapon,
-      ammoInMag: this.mags[this.weapon],
+      weaponSlots: { ...this.weaponSlots },
+      activeSlot: this.activeSlot,
+      armedWeapon: armed,
+      ammoInMag: armed ? this.mags[armed] : 0,
       reserveAmmo: this.reserveAmmo,
       medkits: this.medkits,
+      firstAids: this.firstAids,
+      bandages: this.bandages,
+      coolDrinks: this.coolDrinks,
+      painkillers: this.painkillers,
+      boost: Math.round(this.boost),
+      vestLevel: this.vestLevel,
+      helmetLevel: this.helmetLevel,
+      helmetHp: Math.round(this.helmetHp),
       bagLevel: this.bagLevel,
       hasScope4x: this.hasScope4x,
       hasComp: this.hasComp,
@@ -4176,6 +4807,13 @@ export class GameEngine {
       reviveProgress: this.reviveProgress,
       nearbyKnockedTeammate: knockedMate ? { id: knockedMate.id, name: knockedMate.name } : null,
       parachuting: this.parachuting,
+      parachuteAltM: Math.max(
+        0,
+        Math.min(
+          1400,
+          Math.round(((this.py - this.walkSurfaceHeightAt(this.px, this.pz)) / 92) * 1400)
+        )
+      ),
       inVehicle: activeVeh,
       nearbyVehicle: activeVeh ? null : this.findNearestVehicle(),
       nearbyDoor: door ? { id: door.id, open: door.open } : null,
@@ -4304,9 +4942,11 @@ export class GameEngine {
       this.setPeekInput(1, true);
     } else if (e.code === 'KeyM' && !e.repeat) {
       this.callbacks.onMapToggle?.();
+    } else if (e.code === 'KeyX' && !e.repeat) {
+      this.selectWeaponSlot(0);
     } else if (e.code.startsWith('Digit')) {
       const num = Number(e.code.replace('Digit', ''));
-      if (num >= 1 && num <= 8) this.switchWeapon(num);
+      if (num >= 1 && num <= 3) this.selectWeaponSlot(num as ActiveWeaponSlot);
     } else if (e.code === 'Escape') {
       this.callbacks.onPauseRequest();
     }
@@ -4456,34 +5096,38 @@ export class GameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
-    const dom = this.renderer.domElement;
+    const dom = this.renderer?.domElement;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
-    dom.removeEventListener('pointerdown', this.onPointerDown);
+    if (dom) {
+      dom.removeEventListener('pointerdown', this.onPointerDown);
+      dom.removeEventListener('contextmenu', this.onContextMenu);
+    }
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointermove', this.onPointerMove);
-    dom.removeEventListener('contextmenu', this.onContextMenu);
 
-    this.decorations.dispose();
-    this.textures.dispose();
-    this.snowPoints.geometry.dispose();
-    (this.snowPoints.material as THREE.Material).dispose();
-    this.terrainMesh.geometry.dispose();
-    (this.terrainMesh.material as THREE.Material).dispose();
-    this.waterMesh.geometry.dispose();
-    (this.waterMesh.material as THREE.Material).dispose();
-    this.zoneMesh.geometry.dispose();
-    (this.zoneMesh.material as THREE.Material).dispose();
-    this.nextZoneMesh.geometry.dispose();
-    (this.nextZoneMesh.material as THREE.Material).dispose();
-    this.redZoneMesh.geometry.dispose();
-    (this.redZoneMesh.material as THREE.Material).dispose();
+    this.decorations?.dispose();
+    this.textures?.dispose();
+    this.snowPoints?.geometry.dispose();
+    (this.snowPoints?.material as THREE.Material | undefined)?.dispose();
+    this.terrainMesh?.geometry.dispose();
+    (this.terrainMesh?.material as THREE.Material | undefined)?.dispose();
+    this.waterMesh?.geometry.dispose();
+    (this.waterMesh?.material as THREE.Material | undefined)?.dispose();
+    this.zoneMesh?.geometry.dispose();
+    (this.zoneMesh?.material as THREE.Material | undefined)?.dispose();
+    this.nextZoneMesh?.geometry.dispose();
+    (this.nextZoneMesh?.material as THREE.Material | undefined)?.dispose();
+    this.redZoneMesh?.geometry.dispose();
+    (this.redZoneMesh?.material as THREE.Material | undefined)?.dispose();
     this.clearTrainingDummies();
     this.clearAirDrops();
-    this.renderer.dispose();
+    if (this.lobbyPetRig) this.scene?.remove(this.lobbyPetRig.root);
+    if (this.inGamePetRig) this.scene?.remove(this.inGamePetRig.root);
+    this.renderer?.dispose();
   }
 }

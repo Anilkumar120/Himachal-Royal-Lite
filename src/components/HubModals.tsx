@@ -8,8 +8,11 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Minus,
   Monitor,
   Move,
+  PawPrint,
+  Plus,
   RotateCcw,
   Save,
   Settings,
@@ -33,6 +36,7 @@ import {
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   MOBILE_PRESET_LAYOUTS,
+  PET_CATALOG,
   SKIN_CATEGORY_LABELS,
   WEAPON_SPECS,
   type ControlLayoutItem,
@@ -44,6 +48,8 @@ import {
   type LeaderboardEntry,
   type MatchModeId,
   type MobileControlId,
+  type PetId,
+  type PetVariantId,
   type PlayerProfile,
   type QualityTier,
   type SkinCategory,
@@ -465,12 +471,17 @@ interface ArmoryModalProps {
   selectedSkin: string;
   equippedSkins: EquippedSkins;
   selectedWeapon: WeaponId;
+  selectedPet: PetId;
+  selectedPetVariant: PetVariantId;
+  selectedZone?: HimachalDistrict;
   faceDataUrl?: string;
   onClose: () => void;
   onSelectCreature: (c: CreatureId) => void;
   onSelectSkin: (s: string) => void;
   onEquipSlotSkin: (category: SkinCategory, skinId: string) => void;
   onSelectWeapon: (w: WeaponId) => void;
+  onSelectPet: (pet: PetId, variant?: PetVariantId) => void;
+  onSelectZone?: (zone: HimachalDistrict) => void;
   onUpdateFace: (dataUrl?: string) => void;
   onRenamePlayer?: (newName: string) => Promise<void>;
 }
@@ -482,16 +493,21 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   selectedSkin,
   equippedSkins,
   selectedWeapon,
+  selectedPet,
+  selectedPetVariant,
+  selectedZone = 'Shimla',
   faceDataUrl,
   onClose,
   onSelectCreature,
   onSelectSkin,
   onEquipSlotSkin,
   onSelectWeapon,
+  onSelectPet,
+  onSelectZone,
   onUpdateFace,
   onRenamePlayer,
 }) => {
-  const [tab, setTab] = useState<'creature' | 'skins' | 'guns' | 'face'>('creature');
+  const [tab, setTab] = useState<'workbench' | 'skins' | 'face' | 'pets'>('workbench');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
   const [renameBusy, setRenameBusy] = useState(false);
@@ -509,6 +525,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   const unlockedSet = new Set(
     user?.unlockedSkins ?? ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id)
   );
+  const parachuteSkins = ALL_SKIN_CATALOG.filter((s) => s.category === 'parachute');
+  const activeCreatureSpec = CREATURE_CATALOG.find((c) => c.id === selectedCreature) ?? CREATURE_CATALOG[0];
+  const activeWeaponSpec = WEAPON_SPECS[selectedWeapon];
+  const activePetSpec = PET_CATALOG.find((p) => p.id === selectedPet);
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -586,14 +606,20 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-2.5 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-5xl flex-col rounded-xl border border-amber-500/35 bg-[#101822] text-slate-100 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-amber-400" />
-            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
-              Armory: Character, 7-Slot Skins, Guns &amp; Real Face
-            </h2>
+            <div>
+              <h2 className="font-display text-lg font-extrabold uppercase tracking-[0.14em] text-amber-300 sm:text-xl">
+                Create Your Legend · Character Customization
+              </h2>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Weapons · Parachute Skins · Landing Path · 7-Slot Gear · 3D Pets
+              </div>
+            </div>
           </div>
           <button type="button" onClick={handleClose} className="rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
@@ -601,142 +627,289 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto border-b border-slate-800 px-4 py-2 sm:px-5 sm:py-2.5">
+        <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto border-b border-slate-800 bg-slate-950/60 px-4 py-2 sm:px-5">
           <button
             type="button"
-            onClick={() => setTab('creature')}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'creature' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            onClick={() => setTab('workbench')}
+            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
+              tab === 'workbench' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
             }`}
           >
-            1. Body &amp; Kit
+            1. Control Panel &amp; Weapons
           </button>
           <button
             type="button"
             onClick={() => setTab('skins')}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'skins' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
+              tab === 'skins' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
             }`}
           >
             2. 7-Slot Skins (Lv.{user?.level ?? 1})
           </button>
           <button
             type="button"
-            onClick={() => setTab('guns')}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'guns' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            onClick={() => setTab('face')}
+            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
+              tab === 'face' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
             }`}
           >
-            3. All 8 Guns
+            3. Real Face
           </button>
           <button
             type="button"
-            onClick={() => setTab('face')}
-            className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'face' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            onClick={() => setTab('pets')}
+            className={`flex shrink-0 items-center gap-1 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
+              tab === 'pets' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
             }`}
           >
-            4. Real Face
+            <PawPrint className="h-3.5 w-3.5" />
+            4. 3D Pets
           </button>
         </div>
 
-        <div className="hr-scroll-thin flex-1 overflow-y-auto p-4 sm:p-5">
-          {tab === 'creature' && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Choose Creature Archetype
-                </h3>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {CREATURE_CATALOG.map((c) => {
-                    const active = selectedCreature === c.id;
+        <div className="hr-scroll-thin flex-1 overflow-y-auto p-3.5 sm:p-5">
+          {tab === 'workbench' && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {/* LEFT: Weapons Rack & Free Kit Colors */}
+              <div className="space-y-3 lg:col-span-5">
+                <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
+                  <span>Weapons Loadout (TDM / Range / Preference)</span>
+                  <span className="font-mono text-slate-400">{activeWeaponSpec.name}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {ALL_WEAPON_IDS.map((wId) => {
+                    const spec = WEAPON_SPECS[wId];
+                    const active = selectedWeapon === wId;
                     return (
                       <button
-                        key={c.id}
+                        key={wId}
                         type="button"
-                        onClick={() => onSelectCreature(c.id)}
-                        className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition ${
+                        onClick={() => onSelectWeapon(wId)}
+                        className={`flex flex-col justify-between rounded-lg border p-2.5 text-left transition ${
                           active
-                            ? 'border-amber-400 bg-amber-500/15'
-                            : 'border-slate-700 bg-slate-950/80 hover:border-slate-500'
+                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_16px_rgba(245,158,11,0.2)]'
+                            : 'border-slate-700/90 bg-slate-950/85 hover:border-slate-500'
                         }`}
                       >
-                        <div className="flex w-full items-center justify-between">
-                          <span className="h-2.5 w-8 rounded-sm" style={{ backgroundColor: c.cssAccent }} />
-                          {active && (
-                            <span className="flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-400">
-                              <Check className="h-3 w-3" /> Selected
-                            </span>
-                          )}
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="truncate text-xs font-extrabold uppercase text-white">
+                            {spec.name}
+                          </span>
+                          <span className="rounded bg-slate-800 px-1 font-mono text-[9px] font-bold text-amber-300">
+                            {spec.caliber}
+                          </span>
                         </div>
-                        <div className="mt-2 text-sm font-bold text-white">{c.name}</div>
-                        <div className="mt-0.5 text-xs text-slate-400">{c.tagline}</div>
+                        <div className="my-1.5 flex items-center justify-center rounded bg-slate-900/90 py-1">
+                          <WeaponSilhouette weaponId={wId} className="h-7 w-20" />
+                        </div>
+                        <div className="flex items-center justify-between font-mono text-[9px] text-slate-400">
+                          <span>DMG {spec.damage}{spec.pellets ? `x${spec.pellets}` : ''}</span>
+                          <span>MAG {spec.magSize}</span>
+                        </div>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div>
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Armor & Kullu Cap Skins (100% Free)
-                </h3>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {COSMETIC_CATALOG.map((skin) => {
-                    const active = selectedSkin === skin.id;
-                    return (
-                      <button
-                        key={skin.id}
-                        type="button"
-                        onClick={() => onSelectSkin(skin.id)}
-                        className={`rounded-xl border p-3 text-left transition ${
-                          active
-                            ? 'border-emerald-400 bg-emerald-500/15'
-                            : 'border-slate-700 bg-slate-950/80 hover:border-slate-500'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="h-2 w-6 rounded" style={{ backgroundColor: skin.accentHex }} />
-                          <span className="text-[10px] font-bold uppercase text-amber-300">FREE</span>
-                        </div>
-                        <div className="mt-1.5 text-xs font-bold text-white">{skin.name}</div>
-                      </button>
-                    );
-                  })}
+              {/* CENTER: Character Archetype, Armor Look, Pet & Name */}
+              <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3.5 lg:col-span-3">
+                <div className="space-y-3">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                    Active Operator Preview
+                  </div>
+
+                  <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-amber-400/60 bg-slate-950">
+                      {faceDataUrl ? (
+                        <img src={faceDataUrl} alt="Operator Face" className="h-full w-full object-cover" />
+                      ) : (
+                        <span
+                          className="h-6 w-6 rounded-full border border-white/30"
+                          style={{ backgroundColor: activeCreatureSpec.cssAccent }}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 leading-tight">
+                      <div className="truncate text-xs font-black text-white">
+                        {user?.name ?? 'PahadiScout'}
+                      </div>
+                      <div className="text-[10px] font-bold text-sky-300">{activeCreatureSpec.name}</div>
+                      <div className="text-[10px] text-slate-400">
+                        {activePetSpec ? `Pet: ${activePetSpec.name}` : 'No Pet Equipped'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Character Archetype
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {CREATURE_CATALOG.map((c) => {
+                        const active = selectedCreature === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => onSelectCreature(c.id)}
+                            className={`rounded-md border p-2 text-left text-[10px] font-bold transition ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <span
+                              className="mb-1 block h-1.5 w-6 rounded-sm"
+                              style={{ backgroundColor: c.cssAccent }}
+                            />
+                            <div className="truncate">{c.name}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Kullu / Field Uniform Tint
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {COSMETIC_CATALOG.map((skin) => (
+                        <button
+                          key={skin.id}
+                          type="button"
+                          onClick={() => onSelectSkin(skin.id)}
+                          className={`rounded border px-1.5 py-1.5 text-[9px] font-extrabold uppercase ${
+                            selectedSkin === skin.id
+                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                              : 'border-slate-800 bg-slate-900 text-slate-300'
+                          }`}
+                        >
+                          <span
+                            className="mb-0.5 block h-1.5 w-full rounded-sm"
+                            style={{ backgroundColor: skin.accentHex }}
+                          />
+                          <span className="block truncate">{skin.name.split(' ')[0]}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
+
+                {onRenamePlayer && user && (
+                  <div className="border-t border-slate-800 pt-2.5">
+                    <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
+                      Rename Warrior
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={18}
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-bold text-white focus:border-amber-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={renameBusy || renameDraft.trim().length < 2}
+                        onClick={async () => {
+                          setRenameBusy(true);
+                          try {
+                            await onRenamePlayer(renameDraft.trim());
+                          } finally {
+                            setRenameBusy(false);
+                          }
+                        }}
+                        className="rounded bg-amber-400 px-2.5 py-1.5 text-[10px] font-black uppercase text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                      >
+                        {renameBusy ? '...' : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {onRenamePlayer && user && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5">
-                  <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Custom Warrior Name
+              {/* RIGHT: Parachute Skins + Landing Path Planning + SELECT CTA */}
+              <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3.5 lg:col-span-4">
+                <div className="space-y-3">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
+                      <span>Parachute Skins</span>
+                      <span className="text-[10px] text-slate-400">1,400m Drop</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {parachuteSkins.map((chute) => {
+                        const unlocked = unlockedSet.has(chute.id);
+                        const active = equippedSkins.parachute === chute.id;
+                        return (
+                          <button
+                            key={chute.id}
+                            type="button"
+                            disabled={!unlocked}
+                            onClick={() => onEquipSlotSkin('parachute', chute.id)}
+                            className={`rounded-md border p-2 text-left transition ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/20'
+                                : unlocked
+                                ? 'border-slate-700 bg-slate-900 hover:border-slate-500'
+                                : 'cursor-not-allowed border-slate-800 bg-slate-900/40 opacity-55'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className="h-2.5 w-6 rounded-sm"
+                                style={{ backgroundColor: chute.cssColor }}
+                              />
+                              {!unlocked && <Lock className="h-3 w-3 text-slate-400" />}
+                            </div>
+                            <div className="mt-1 truncate text-[10px] font-extrabold text-white">
+                              {chute.name}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      maxLength={18}
-                      value={renameDraft}
-                      onChange={(e) => setRenameDraft(e.target.value)}
-                      className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-white focus:border-amber-400 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={renameBusy || renameDraft.trim().length < 2}
-                      onClick={async () => {
-                        setRenameBusy(true);
-                        try {
-                          await onRenamePlayer(renameDraft.trim());
-                        } finally {
-                          setRenameBusy(false);
-                        }
-                      }}
-                      className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-400 disabled:opacity-50"
-                    >
-                      {renameBusy ? 'Saving...' : 'Save Name'}
-                    </button>
+
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
+                      <span>Landing Path Planning</span>
+                      <span className="text-sky-300">{selectedZone}</span>
+                    </div>
+                    <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto pr-1 hr-scroll-thin">
+                      {HIMACHAL_DROP_ZONES.map((dz) => {
+                        const active = selectedZone === dz.id;
+                        return (
+                          <button
+                            key={dz.id}
+                            type="button"
+                            onClick={() => onSelectZone?.(dz.id)}
+                            className={`rounded border px-2 py-1.5 text-left transition ${
+                              active
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="truncate text-[10px] font-extrabold">
+                              {dz.id === 'LahaulSpiti' ? 'Spiti' : dz.id}
+                            </div>
+                            <div className="text-[8px] text-slate-400">{dz.tier}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
-              )}
+
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="font-display w-full rounded-md bg-[#f5b922] py-2.5 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-lg hover:bg-amber-300"
+                >
+                  SELECT
+                </button>
+              </div>
             </div>
           )}
 
@@ -814,50 +987,6 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             </div>
           )}
 
-          {tab === 'guns' && (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {ALL_WEAPON_IDS.map((wId) => {
-                const spec = WEAPON_SPECS[wId];
-                const active = selectedWeapon === wId;
-                return (
-                  <button
-                    key={wId}
-                    type="button"
-                    onClick={() => onSelectWeapon(wId)}
-                    className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition ${
-                      active
-                        ? 'border-amber-400 bg-amber-500/15'
-                        : 'border-slate-700 bg-slate-950/80 hover:border-slate-500'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 text-sm font-extrabold text-white">
-                        <Crosshair className="h-4 w-4 text-amber-400" />
-                        {spec.slot}. {spec.name}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
-                          {spec.caliber}
-                        </span>
-                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
-                          {spec.category}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="my-2 flex items-center justify-center rounded-lg bg-slate-900/90 py-1.5">
-                      <WeaponSilhouette weaponId={wId} className="h-9 w-28" />
-                    </div>
-                    <div className="flex items-center gap-4 font-mono text-[11px] text-slate-300">
-                      <span>DMG: {spec.damage}{spec.pellets ? `x${spec.pellets}` : ''}</span>
-                      <span>MAG: {spec.magSize}</span>
-                      <span>RNG: {spec.range}m</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {tab === 'face' && (
             <div className="flex flex-col items-center gap-4 text-center">
               <p className="max-w-md text-xs leading-relaxed text-slate-300">
@@ -923,6 +1052,117 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     Reset Face
                   </button>
                 )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'pets' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/90 p-3">
+                <div>
+                  <div className="text-xs font-black uppercase text-amber-300">
+                    3D Companion Pets (Lobby &amp; Battlefield)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Your equipped pet walks beside you on the Himachal pedestal and follows you in combat.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectPet('none')}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold uppercase ${
+                    selectedPet === 'none'
+                      ? 'border-amber-400 bg-amber-500 text-slate-950'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  {selectedPet === 'none' ? 'No Pet Equipped' : 'Unequip Pet'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {PET_CATALOG.map((pet) => {
+                  const isActivePet = selectedPet === pet.id;
+                  return (
+                    <div
+                      key={pet.id}
+                      className={`flex flex-col justify-between rounded-xl border p-4 transition ${
+                        isActivePet
+                          ? 'border-amber-400 bg-amber-500/10'
+                          : 'border-slate-700 bg-slate-950/90'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <PawPrint className="h-4 w-4 text-amber-400" />
+                            <h3 className="text-sm font-black uppercase text-white">{pet.name}</h3>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onSelectPet(pet.id, pet.variants[0].id)}
+                            className={`rounded-lg px-2.5 py-1 text-[10px] font-black uppercase ${
+                              isActivePet
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                            }`}
+                          >
+                            {isActivePet ? 'Equipped' : 'Equip Pet'}
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-xs text-slate-300">{pet.tagline}</p>
+
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          {pet.abilities.map((ab) => (
+                            <span
+                              key={ab}
+                              className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[10px] font-bold text-sky-300"
+                            >
+                              {ab}
+                            </span>
+                          ))}
+                          {pet.animations.map((anim) => (
+                            <span
+                              key={anim}
+                              className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300"
+                            >
+                              {anim}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 border-t border-slate-800 pt-3">
+                        <div className="mb-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          Skins / Color Variants
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {pet.variants.map((v) => {
+                            const varActive = isActivePet && selectedPetVariant === v.id;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => onSelectPet(pet.id, v.id)}
+                                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-extrabold uppercase transition ${
+                                  varActive
+                                    ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full border border-white/30"
+                                  style={{ backgroundColor: v.cssColor }}
+                                />
+                                {v.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1877,6 +2117,8 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
 }) => {
   const [tiltDeg, setTiltDeg] = useState(34);
   const [yawDeg, setYawDeg] = useState(-10);
+  const [zoom, setZoom] = useState(1);
+  const [legendOpen, setLegendOpen] = useState(true);
 
   if (!open) return null;
 
@@ -1914,21 +2156,67 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-200 hover:border-amber-400 hover:text-white"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLegendOpen((v) => !v)}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[10px] font-extrabold uppercase text-amber-300 hover:border-amber-400"
+            >
+              {legendOpen ? 'Hide Legend' : 'Show Legend'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-200 hover:border-amber-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
         </div>
 
-        {/* Interactive 3D Map Viewport */}
-        <div className="flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0c1418] p-4">
+        {/* Interactive 3D Map Viewport + Right-Side Zoom Slider */}
+        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0c1418] p-4">
+          <div className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/92 p-1.5 text-[10px] font-black shadow-xl">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.25) * 100) / 100))}
+              className="flex h-7 w-7 items-center justify-center rounded bg-slate-800 text-amber-300 hover:bg-slate-700"
+              aria-label="Zoom In Map"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <input
+              type="range"
+              min={0.85}
+              max={2.2}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => setZoom(Number(e.target.value))}
+              className="h-24 w-3 accent-amber-400"
+              style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+              aria-label="Map Zoom Slider"
+            />
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.85, Math.round((z - 0.25) * 100) / 100))}
+              className="flex h-7 w-7 items-center justify-center rounded bg-slate-800 text-sky-300 hover:bg-slate-700"
+              aria-label="Zoom Out Map"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] uppercase text-amber-300 hover:bg-amber-500/35"
+            >
+              AUTO
+            </button>
+          </div>
+
           <div
             className="w-full max-w-[390px] transition-transform duration-150"
             style={{
-              transform: `perspective(850px) rotateX(${tiltDeg}deg) rotateZ(${yawDeg}deg)`,
+              transform: `perspective(850px) scale(${zoom}) rotateX(${tiltDeg}deg) rotateZ(${yawDeg}deg)`,
               transformStyle: 'preserve-3d',
             }}
           >
@@ -2115,33 +2403,52 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
                 );
               })}
 
-              {/* Squadmates */}
+              {/* Squadmates (Numbered 1-4 Circles) */}
               {hud.actorsForMinimap
                 .filter((a) => a.alive && a.isTeammate)
                 .map((a, idx) => {
                   const p = toMap(a.x, a.z);
+                  const num = a.squadNumber ?? idx + 2;
+                  const fillCol = a.knocked
+                    ? '#f43f5e'
+                    : num === 2
+                    ? '#38bdf8'
+                    : num === 3
+                    ? '#34d399'
+                    : '#c084fc';
                   return (
-                    <circle
-                      key={`mate_${idx}`}
-                      cx={p.x}
-                      cy={p.y}
-                      r="4.2"
-                      fill={a.knocked ? '#f43f5e' : '#38bdf8'}
-                      stroke="#ffffff"
-                      strokeWidth="1"
-                    />
+                    <g key={`mate_${idx}`}>
+                      <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r="5.5"
+                        fill={fillCol}
+                        stroke="#ffffff"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={p.x}
+                        y={p.y + 2}
+                        textAnchor="middle"
+                        fontSize="6.5"
+                        fontWeight="900"
+                        fill="#020617"
+                      >
+                        {num}
+                      </text>
+                    </g>
                   );
                 })}
 
-              {/* Local Player Arrow */}
+              {/* Local Player Arrow + Squad #1 */}
               <g transform={`translate(${playerP.x}, ${playerP.y}) rotate(${(-hud.playerYaw * 180) / Math.PI})`}>
-                <polygon points="0,-8 6,6 0,3 -6,6" fill="#22c55e" stroke="#ffffff" strokeWidth="1.2" />
+                <polygon points="0,-8 6,6 0,3 -6,6" fill="#facc15" stroke="#020617" strokeWidth="1" />
               </g>
             </svg>
           </div>
         </div>
 
-        {/* 3D Tilt / Rotate Controls & Legend */}
+        {/* 3D Tilt / Rotate Controls & Collapsible Legend */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/90 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 font-bold text-slate-300">
@@ -2171,6 +2478,7 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
               onClick={() => {
                 setTiltDeg(34);
                 setYawDeg(-10);
+                setZoom(1);
               }}
               className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold uppercase text-amber-300 hover:border-amber-400"
             >
@@ -2178,28 +2486,30 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase">
-            <span className="flex items-center gap-1 text-sky-300">
-              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-sky-400" />
-              Blue Zone
-            </span>
-            <span className="flex items-center gap-1 text-white">
-              <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-white" />
-              Safe White Zone
-            </span>
-            <span className="flex items-center gap-1 text-red-400">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500/70" />
-              Red Zone
-            </span>
-            <span className="flex items-center gap-1 text-amber-300">
-              <span className="inline-block h-2.5 w-2.5 border border-sky-400 bg-red-500" />
-              Air Drop
-            </span>
-            <span className="flex items-center gap-1 text-orange-400">
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-500" />
-              Footprints
-            </span>
-          </div>
+          {legendOpen && (
+            <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase">
+              <span className="flex items-center gap-1 text-sky-300">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-sky-400" />
+                Blue Zone
+              </span>
+              <span className="flex items-center gap-1 text-white">
+                <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-white" />
+                Safe White Zone
+              </span>
+              <span className="flex items-center gap-1 text-red-400">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-red-500/70" />
+                Red Zone
+              </span>
+              <span className="flex items-center gap-1 text-amber-300">
+                <span className="inline-block h-2.5 w-2.5 border border-sky-400 bg-red-500" />
+                Air Drop
+              </span>
+              <span className="flex items-center gap-1 text-orange-400">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-orange-500" />
+                Footprints
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </div>

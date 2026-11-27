@@ -901,7 +901,70 @@ export type WeaponId =
   | 'm249'
   | 's12k'
   | 'kar98k'
-  | 'awm';
+  | 'awm'
+  | 'p92'
+  | 'knife';
+
+export type WeaponSlotKind = 'primary' | 'sidearm';
+
+export interface EquippedWeaponSlots {
+  slot1: WeaponId | null;
+  slot2: WeaponId | null;
+  slot3: WeaponId | null;
+}
+
+export type ActiveWeaponSlot = 0 | 1 | 2 | 3;
+
+export type PetId = 'none' | 'snow_leopard' | 'parrot';
+export type PetVariantId = 'default' | 'snow' | 'amber' | 'shadow' | 'ice' | 'gold' | 'tropical';
+
+export interface PetVariantSpec {
+  id: PetVariantId;
+  label: string;
+  bodyHex: number;
+  scarfHex: number;
+  accentHex: number;
+  cssColor: string;
+}
+
+export interface PetSpec {
+  id: Exclude<PetId, 'none'>;
+  name: string;
+  tagline: string;
+  abilities: string[];
+  animations: string[];
+  variants: PetVariantSpec[];
+}
+
+export const PET_CATALOG: PetSpec[] = [
+  {
+    id: 'snow_leopard',
+    name: 'Snow Leopard Cub',
+    tagline: 'Loyal Himalayan mountain cub with blue expedition scarf & pack.',
+    abilities: ['Spot nearby enemy footprints', 'Cheer emote on victory'],
+    animations: ['Idle', 'Run', 'Jump', 'Sleep'],
+    variants: [
+      { id: 'snow', label: 'Snow', bodyHex: 0xe2e8f0, scarfHex: 0x1d4ed8, accentHex: 0x38bdf8, cssColor: '#e2e8f0' },
+      { id: 'amber', label: 'Amber', bodyHex: 0xf59e0b, scarfHex: 0xb91c1c, accentHex: 0xfde047, cssColor: '#f59e0b' },
+      { id: 'shadow', label: 'Shadow', bodyHex: 0x1e293b, scarfHex: 0x7c3aed, accentHex: 0xa855f7, cssColor: '#4c1d95' },
+      { id: 'ice', label: 'Ice', bodyHex: 0xbae6fd, scarfHex: 0x0284c7, accentHex: 0x67e8f9, cssColor: '#38bdf8' },
+    ],
+  },
+  {
+    id: 'parrot',
+    name: 'Himalayan Parrot',
+    tagline: 'Vibrant aviator macaw with tactical goggles, scarf & wing animations.',
+    abilities: ['Aerial Danger Alert chirp', 'Shoulder & lobby flight'],
+    animations: ['Idle', 'Fly', 'Dance', 'Love'],
+    variants: [
+      { id: 'default', label: 'Default', bodyHex: 0xef4444, scarfHex: 0x1d4ed8, accentHex: 0xfacc15, cssColor: '#ef4444' },
+      { id: 'snow', label: 'Snow', bodyHex: 0xe0f2fe, scarfHex: 0x0284c7, accentHex: 0x38bdf8, cssColor: '#bae6fd' },
+      { id: 'gold', label: 'Gold', bodyHex: 0xf59e0b, scarfHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#fbbf24' },
+      { id: 'shadow', label: 'Shadow', bodyHex: 0x18181b, scarfHex: 0x7c3aed, accentHex: 0xc084fc, cssColor: '#6d28d9' },
+      { id: 'tropical', label: 'Tropical', bodyHex: 0x22c55e, scarfHex: 0x0284c7, accentHex: 0xfacc15, cssColor: '#22c55e' },
+    ],
+  },
+];
 
 export type CreatureId =
   | 'commando'
@@ -968,12 +1031,13 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
   },
 ];
 
-export type AmmoCaliber = '7.62mm' | '5.56mm' | '.45 ACP' | '12 Gauge' | '.300 Mag';
+export type AmmoCaliber = '7.62mm' | '5.56mm' | '.45 ACP' | '12 Gauge' | '.300 Mag' | '9mm' | 'Melee';
 
 export interface WeaponSpec {
   id: WeaponId;
   name: string;
-  category: 'AR' | 'SMG' | 'LMG' | 'Shotgun' | 'Sniper';
+  category: 'AR' | 'SMG' | 'LMG' | 'Shotgun' | 'Sniper' | 'Pistol' | 'Melee';
+  slotKind: WeaponSlotKind;
   caliber: AmmoCaliber;
   slot: number;
   damage: number;
@@ -992,6 +1056,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'akm47',
     name: 'AKM-47',
     category: 'AR',
+    slotKind: 'primary',
     caliber: '7.62mm',
     slot: 1,
     damage: 25,
@@ -1007,6 +1072,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'm416lite',
     name: 'M416 Tactical',
     category: 'AR',
+    slotKind: 'primary',
     caliber: '5.56mm',
     slot: 2,
     damage: 20,
@@ -1022,6 +1088,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'scarl',
     name: 'SCAR-L Desert',
     category: 'AR',
+    slotKind: 'primary',
     caliber: '5.56mm',
     slot: 3,
     damage: 21,
@@ -1037,6 +1104,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'ump45',
     name: 'UMP45 SMG',
     category: 'SMG',
+    slotKind: 'primary',
     caliber: '.45 ACP',
     slot: 4,
     damage: 17,
@@ -1052,6 +1120,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'm249',
     name: 'M249 LMG',
     category: 'LMG',
+    slotKind: 'primary',
     caliber: '5.56mm',
     slot: 5,
     damage: 22,
@@ -1067,6 +1136,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 's12k',
     name: 'S12K Shotgun',
     category: 'Shotgun',
+    slotKind: 'primary',
     caliber: '12 Gauge',
     slot: 6,
     damage: 16,
@@ -1083,6 +1153,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'kar98k',
     name: 'Kar98k',
     category: 'Sniper',
+    slotKind: 'primary',
     caliber: '7.62mm',
     slot: 7,
     damage: 76,
@@ -1098,6 +1169,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     id: 'awm',
     name: 'AWM Alpine',
     category: 'Sniper',
+    slotKind: 'primary',
     caliber: '.300 Mag',
     slot: 8,
     damage: 105,
@@ -1109,9 +1181,41 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     scopeZoom: 14,
     color: '#166534',
   },
+  p92: {
+    id: 'p92',
+    name: 'P92 9mm Pistol',
+    category: 'Pistol',
+    slotKind: 'sidearm',
+    caliber: '9mm',
+    slot: 9,
+    damage: 24,
+    fireRateMs: 210,
+    magSize: 15,
+    reloadMs: 1150,
+    range: 85,
+    spread: 0.018,
+    scopeZoom: 50,
+    color: '#334155',
+  },
+  knife: {
+    id: 'knife',
+    name: 'Pahadi Knife',
+    category: 'Melee',
+    slotKind: 'sidearm',
+    caliber: 'Melee',
+    slot: 10,
+    damage: 65,
+    fireRateMs: 390,
+    magSize: 0,
+    reloadMs: 0,
+    range: 3.1,
+    spread: 0.05,
+    scopeZoom: 60,
+    color: '#94a3b8',
+  },
 };
 
-export const ALL_WEAPON_IDS: WeaponId[] = [
+export const PRIMARY_WEAPON_IDS: WeaponId[] = [
   'akm47',
   'm416lite',
   'scarl',
@@ -1120,6 +1224,12 @@ export const ALL_WEAPON_IDS: WeaponId[] = [
   's12k',
   'kar98k',
   'awm',
+];
+
+export const ALL_WEAPON_IDS: WeaponId[] = [
+  ...PRIMARY_WEAPON_IDS,
+  'p92',
+  'knife',
 ];
 
 export interface DropZoneInfo {
@@ -1349,7 +1459,7 @@ export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
   helmet: 'helm_ranger',
   outfit: 'outfit_ranger',
   pants: 'pants_cargo',
-  parachute: 'chute_amber',
+  parachute: 'chute_snow_peak',
 };
 
 export const SKIN_CATEGORY_LABELS: Record<SkinCategory, string> = {
@@ -1407,7 +1517,11 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'pants_obsidian_neon', name: 'Cyber Pahadi & Neon Belt', category: 'pants', rarity: 'Mythic', primaryHex: 0x0f172a, secondaryHex: 0x312e81, accentHex: 0x22d3ee, cssColor: '#06b6d4', unlockSource: 'crate' },
   { id: 'pants_conqueror_silk', name: 'Conqueror Armored Greaves', category: 'pants', rarity: 'Conqueror', primaryHex: 0x18181b, secondaryHex: 0x92400e, accentHex: 0xfde047, cssColor: '#facc15', unlockSource: 'level', unlockLevel: 80 },
 
-  // 7. PARACHUTE SKINS ("prasout skin")
+  // 7. PARACHUTE SKINS ("Himachal Edition + Premium")
+  { id: 'chute_snow_peak', name: 'Snow Peak Canopy', category: 'parachute', rarity: 'Epic', primaryHex: 0x1d4ed8, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#2563eb', unlockSource: 'starter' },
+  { id: 'chute_pine_forest', name: 'Pine Forest Canopy', category: 'parachute', rarity: 'Rare', primaryHex: 0x15803d, secondaryHex: 0xfacc15, accentHex: 0x4ade80, cssColor: '#16a34a', unlockSource: 'starter' },
+  { id: 'chute_temple_view', name: 'Temple View Sunset', category: 'parachute', rarity: 'Epic', primaryHex: 0xea580c, secondaryHex: 0xfef08a, accentHex: 0xf97316, cssColor: '#ea580c', unlockSource: 'starter' },
+  { id: 'chute_night_hills', name: 'Night Hills Aurora', category: 'parachute', rarity: 'Mythic', primaryHex: 0x4c1d95, secondaryHex: 0x1e1b4b, accentHex: 0x22d3ee, cssColor: '#7c3aed', unlockSource: 'starter' },
   { id: 'chute_amber', name: 'Himachal Sunset Canopy', category: 'parachute', rarity: 'Common', primaryHex: 0xf59e0b, secondaryHex: 0x1e293b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'starter' },
   { id: 'chute_glacier', name: 'Dhauladhar Ice Wing', category: 'parachute', rarity: 'Rare', primaryHex: 0x0284c7, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'level', unlockLevel: 8 },
   { id: 'chute_kullu_tricolor', name: 'Kullu Patti Festival Chute', category: 'parachute', rarity: 'Epic', primaryHex: 0xdc2626, secondaryHex: 0xfacc15, accentHex: 0x16a34a, cssColor: '#ef4444', unlockSource: 'level', unlockLevel: 30 },
@@ -1545,6 +1659,25 @@ export const VOICE_PACK_LINES: VoicePackLine[] = [
   { id: 'medic', label: 'Need Medkit', text: 'Low health, anyone have a medical kit?' },
 ];
 
+export interface PlayerSearchEntry {
+  id: string;
+  name: string;
+  district: HimachalDistrict;
+  level: number;
+  wins: number;
+  kills: number;
+}
+
+export interface SquadInviteItem {
+  id: string;
+  fromId: string;
+  fromName: string;
+  toId: string;
+  roomCode: string;
+  matchMode: MatchModeId;
+  createdAt: string;
+}
+
 export interface PlayerProfile {
   id: string;
   name: string;
@@ -1563,6 +1696,8 @@ export interface PlayerProfile {
   equippedSkin: string;
   creatureId: CreatureId;
   preferredWeapon: WeaponId;
+  equippedPet: PetId;
+  equippedPetVariant: PetVariantId;
   faceDataUrl?: string;
   wins: number;
   kills: number;
@@ -1592,6 +1727,8 @@ export interface RemoteActorState {
   equippedSkins?: Partial<EquippedSkins>;
   level?: number;
   creatureId: CreatureId;
+  equippedPet?: PetId;
+  equippedPetVariant?: PetVariantId;
   isBot: boolean;
   x: number;
   y: number;
@@ -1624,8 +1761,18 @@ export interface VehicleState {
 export type LootKind =
   | WeaponId
   | 'medkit'
+  | 'firstaid'
+  | 'bandage'
+  | 'cooldrink'
+  | 'painkiller'
   | 'armor'
+  | 'vest1'
+  | 'vest2'
+  | 'vest3'
   | 'helmet'
+  | 'helmet1'
+  | 'helmet2'
+  | 'helmet3'
   | 'ammo'
   | 'frag'
   | 'smoke'
@@ -1639,7 +1786,7 @@ export type LootKind =
 
 export interface DeathLootPayload {
   victimName: string;
-  weapon: WeaponId;
+  weapon: WeaponId | null;
   ammo: number;
   medkits: number;
   armorBoost: number;

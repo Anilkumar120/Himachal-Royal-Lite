@@ -1,0 +1,106 @@
+{
+  "users": {
+    "guest_b987fa99-b82": {
+      "id": "guest_b987fa99-b82",
+      "name": "PahadiScout",
+      "provider": "guest",
+      "district": "Shimla",
+      "registered": false,
+      "level": 1,
+      "xp": 0,
+      "xpIntoLevel": 0,
+      "xpForNextLevel": 482,
+      "coins": 350,
+      "royalPassUnlocked": false,
+      "unlockedSkins": [
+        "outfit_ranger",
+        "gun_factory",
+        "bag_ranger",
+        "helm_ranger",
+        "cap_olive",
+        "pants_cargo",
+        "chute_snow_peak",
+        "chute_pine_forest",
+        "chute_temple_view",
+        "chute_night_hills",
+        "chute_amber"
+      ],
+      "equippedSkins": {
+        "bag": "bag_ranger",
+        "gun": "gun_factory",
+        "cap": "cap_olive",
+        "helmet": "helm_ranger",
+        "outfit": "outfit_ranger",
+        "pants": "pants_cargo",
+        "parachute": "chute_amber"
+      },
+      "ownedSkins": [
+        "default",
+        "kullu_topi",
+        "snow_leopard",
+        "shimla_crimson",
+        "kangra_obsidian"
+      ],
+      "equippedSkin": "default",
+      "creatureId": "commando",
+      "preferredWeapon": "m416lite",
+      "wins": 0,
+      "kills": 0,
+      "matches": 0,
+      "equippedPet": "snow_leopard",
+      "equippedPetVariant": "snow"
+    },
+    "guest_a730b4e6-c3b": {
+      "id": "guest_a730b4e6-c3b",
+      "name": "TestScout",
+      "provider": "guest",
+      "district": "Shimla",
+      "registered": false,
+      "level": 1,
+      "xp": 0,
+      "xpIntoLevel": 0,
+      "xpForNextLevel": 482,
+      "coins": 350,
+      "royalPassUnlocked": false,
+      "unlockedSkins": [
+        "outfit_ranger",
+        "gun_factory",
+        "bag_ranger",
+        "helm_ranger",
+        "cap_olive",
+        "pants_cargo",
+        "chute_snow_peak",
+        "chute_pine_forest",
+        "chute_temple_view",
+        "chute_night_hills",
+        "chute_amber"
+      ],
+      "equippedSkins": {
+        "bag": "bag_ranger",
+        "gun": "gun_factory",
+        "cap": "cap_olive",
+        "helmet": "helm_ranger",
+        "outfit": "outfit_ranger",
+        "pants": "pants_cargo",
+        "parachute": "chute_snow_peak"
+      },
+      "ownedSkins": [
+        "default",
+        "kullu_topi",
+        "snow_leopard",
+        "shimla_crimson",
+        "kangra_obsidian"
+      ],
+      "equippedSkin": "default",
+      "creatureId": "commando",
+      "preferredWeapon": "m416lite",
+      "equippedPet": "snow_leopard",
+      "equippedPetVariant": "snow",
+      "wins": 0,
+      "kills": 0,
+      "matches": 0
+    }
+  },
+  "leaderboard": [],
+  "squadInvites": []
+}

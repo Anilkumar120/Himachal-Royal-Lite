@@ -4,9 +4,12 @@ import {
   CREATURE_CATALOG,
   DEFAULT_EQUIPPED_SKINS,
   normalizeEquippedSkins,
+  PET_CATALOG,
   WEAPON_SPECS,
   type CreatureId,
   type EquippedSkins,
+  type PetId,
+  type PetVariantId,
   type PlayerPosture,
   type WeaponId,
 } from '../shared/types.ts';
@@ -21,12 +24,14 @@ export interface CharacterRig {
   parachute: THREE.Group;
   setAppearance: (skinId: string, creatureId: CreatureId, equippedSkins?: Partial<EquippedSkins>) => void;
   setWeaponVisual: (weaponId: WeaponId) => void;
+  setUnarmed: (unarmed: boolean) => void;
   setFacePhoto: (dataUrl?: string) => void;
   setParachuteOpen: (open: boolean) => void;
   setPeekLean: (lean: number) => void;
   setPosture: (posture: PlayerPosture) => void;
   setKnockState: (knocked: boolean) => void;
   setGearVisual: (bagLevel: number, hasScope: boolean) => void;
+  setGearLevels: (vestLevel: number, helmetLevel: number, bagLevel: number, hasScope: boolean) => void;
   setTeamMarker: (isTeammate: boolean, isKnocked: boolean) => void;
   animateStride: (speedNorm: number, timeSec: number) => void;
 }
@@ -44,6 +49,160 @@ const SKIN_PALETTES: Record<
 
 function findSlotSkin(id: string) {
   return ALL_SKIN_CATALOG.find((s) => s.id === id);
+}
+
+const PARACHUTE_TEX_CACHE = new Map<string, THREE.CanvasTexture>();
+
+function getParachuteTexture(
+  skinId: string,
+  primaryHex: number,
+  secondaryHex: number,
+  accentHex: number
+): THREE.CanvasTexture {
+  const cached = PARACHUTE_TEX_CACHE.get(skinId);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const pCol = `#${primaryHex.toString(16).padStart(6, '0')}`;
+    const sCol = `#${secondaryHex.toString(16).padStart(6, '0')}`;
+    const aCol = `#${accentHex.toString(16).padStart(6, '0')}`;
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    if (skinId === 'chute_snow_peak') {
+      grad.addColorStop(0, '#0f172a');
+      grad.addColorStop(0.55, '#1d4ed8');
+      grad.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+      // Snow peaks across canopy
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(0, 220);
+      ctx.lineTo(75, 118);
+      ctx.lineTo(145, 185);
+      ctx.lineTo(256, 78);
+      ctx.lineTo(360, 178);
+      ctx.lineTo(435, 110);
+      ctx.lineTo(512, 215);
+      ctx.lineTo(512, 256);
+      ctx.lineTo(0, 256);
+      ctx.closePath();
+      ctx.fill();
+      // Crisp sky ridge shading
+      ctx.fillStyle = '#bae6fd';
+      ctx.beginPath();
+      ctx.moveTo(256, 78);
+      ctx.lineTo(300, 188);
+      ctx.lineTo(185, 188);
+      ctx.closePath();
+      ctx.fill();
+    } else if (skinId === 'chute_pine_forest') {
+      grad.addColorStop(0, '#052e16');
+      grad.addColorStop(0.65, '#15803d');
+      grad.addColorStop(1, '#84cc16');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+      for (let i = 0; i < 10; i++) {
+        const px = 28 + i * 50;
+        const ph = 80 + (i % 3) * 28;
+        ctx.fillStyle = i % 2 === 0 ? '#064e3b' : '#14532d';
+        ctx.beginPath();
+        ctx.moveTo(px, 256 - ph);
+        ctx.lineTo(px - 26, 256);
+        ctx.lineTo(px + 26, 256);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (skinId === 'chute_temple_view') {
+      grad.addColorStop(0, '#7c2d12');
+      grad.addColorStop(0.5, '#ea580c');
+      grad.addColorStop(1, '#fde047');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+      // Glowing Himalayan sun
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(256, 138, 46, 0, Math.PI * 2);
+      ctx.fill();
+      // Pagoda temple silhouette
+      ctx.fillStyle = '#292524';
+      ctx.fillRect(216, 168, 80, 88);
+      ctx.beginPath();
+      ctx.moveTo(192, 172);
+      ctx.lineTo(256, 128);
+      ctx.lineTo(320, 172);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(208, 142);
+      ctx.lineTo(256, 102);
+      ctx.lineTo(304, 142);
+      ctx.closePath();
+      ctx.fill();
+    } else if (skinId === 'chute_night_hills') {
+      grad.addColorStop(0, '#020617');
+      grad.addColorStop(0.6, '#312e81');
+      grad.addColorStop(1, '#4c1d95');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+      // Aurora waves
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.42)';
+      ctx.beginPath();
+      ctx.moveTo(0, 120);
+      ctx.bezierCurveTo(140, 48, 340, 178, 512, 82);
+      ctx.lineTo(512, 148);
+      ctx.bezierCurveTo(330, 210, 150, 110, 0, 165);
+      ctx.closePath();
+      ctx.fill();
+      // Stars
+      ctx.fillStyle = '#f8fafc';
+      for (let s = 0; s < 36; s++) {
+        ctx.fillRect((s * 73) % 506, (s * 41) % 150, 2.5, 2.5);
+      }
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(0, 230);
+      ctx.lineTo(130, 175);
+      ctx.lineTo(270, 210);
+      ctx.lineTo(400, 168);
+      ctx.lineTo(512, 222);
+      ctx.lineTo(512, 256);
+      ctx.lineTo(0, 256);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      grad.addColorStop(0, pCol);
+      grad.addColorStop(0.7, sCol);
+      grad.addColorStop(1, aCol);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 256);
+    }
+
+    // Subtle parachute rib lines across canopy
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    for (let r = 1; r < 8; r++) {
+      const rx = (r / 8) * 512;
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx, 256);
+      ctx.stroke();
+    }
+    ctx.fillStyle = aCol;
+    ctx.fillRect(0, 238, 512, 18);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  PARACHUTE_TEX_CACHE.set(skinId, tex);
+  return tex;
 }
 
 export function createOperatorRig(
@@ -428,6 +587,32 @@ export function createOperatorRig(
   sniperScope.add(sTube, sFront, sRear);
   sniperScope.position.set(0, 0.112, 0.02);
 
+  // Sidearm Pistol (P92) & Pahadi Knife Meshes inside gunGroup
+  const pistolGroup = new THREE.Group();
+  const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 0.24), gunBodyMat);
+  pSlide.position.set(0, 0.03, 0.06);
+  const pFrame = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.035, 0.2), gunMetalMat);
+  pFrame.position.set(0, -0.01, 0.05);
+  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.12, 0.058), magMat);
+  pGrip.position.set(0, -0.075, -0.02);
+  pGrip.rotation.x = 0.24;
+  pistolGroup.add(pSlide, pFrame, pGrip);
+  pistolGroup.visible = false;
+
+  const knifeGroup = new THREE.Group();
+  const kHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 0.14, 8), magMat);
+  kHandle.rotation.x = Math.PI / 2;
+  kHandle.position.set(0, 0.0, 0.02);
+  const kGuard = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.026, 0.025), brassBeltMat);
+  kGuard.position.set(0, 0.0, 0.095);
+  const kBlade = new THREE.Mesh(
+    new THREE.BoxGeometry(0.012, 0.045, 0.26),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 })
+  );
+  kBlade.position.set(0, 0.005, 0.23);
+  knifeGroup.add(kHandle, kGuard, kBlade);
+  knifeGroup.visible = false;
+
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0, 0.024, 0.78);
 
@@ -450,6 +635,8 @@ export function createOperatorRig(
     boltHandle,
     scopeAttachment,
     sniperScope,
+    pistolGroup,
+    knifeGroup,
     muzzlePoint
   );
 
@@ -532,42 +719,83 @@ export function createOperatorRig(
   let currentFaceTex: THREE.Texture | null = null;
   let hasCustomFace = false;
   let isKnocked = false;
+  let isUnarmed = false;
   let currentPosture: PlayerPosture = 'stand';
   let activeGunTint: number | null = null;
+  let currentVestLevel = 2;
+  let currentHelmetLevel = 2;
+  let currentBagLevel = 1;
+  let currentHasScope = false;
+  let currentWeaponId: WeaponId = 'm416lite';
+  let showCapProminently = false;
 
   const applyPose = () => {
     if (isKnocked) {
       bodyPivot.rotation.x = 1.05;
-      bodyPivot.position.y = 0.28;
+      bodyPivot.position.set(0, 0.28, -0.1);
       upperBody.rotation.x = 0;
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
       gunGroup.visible = false;
       return;
     }
-    gunGroup.visible = true;
+    gunGroup.visible = !isUnarmed;
+    if (isUnarmed) {
+      leftArm.rotation.set(0.35, 0, -0.18);
+      rightArm.rotation.set(0.35, 0, 0.18);
+    } else {
+      leftArm.rotation.set(0, 0, 0);
+      rightArm.rotation.set(0, 0, 0);
+    }
+
     if (currentPosture === 'prone') {
-      bodyPivot.rotation.x = 1.44;
-      bodyPivot.position.y = 0.24;
-      upperBody.rotation.x = -0.38;
+      // Realistic horizontal prone clearance above ground
+      bodyPivot.rotation.x = Math.PI / 2 - 0.14;
+      bodyPivot.position.set(0, 0.21, -0.35);
+      upperBody.rotation.x = -0.32;
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     } else if (currentPosture === 'crouch') {
       bodyPivot.rotation.x = 0;
-      bodyPivot.position.y = -0.26;
+      bodyPivot.position.set(0, -0.26, 0);
       upperBody.rotation.x = 0.14;
       leftLeg.scale.y = 0.68;
       rightLeg.scale.y = 0.68;
     } else {
       bodyPivot.rotation.x = 0;
-      bodyPivot.position.y = 0;
+      bodyPivot.position.set(0, 0, 0);
       upperBody.rotation.x = 0;
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     }
   };
 
+  const applyGearVisualsInternal = () => {
+    vestPlate.visible = currentVestLevel > 0;
+    if (currentVestLevel > 0) {
+      const vs = 0.94 + currentVestLevel * 0.04;
+      vestPlate.scale.set(vs, 0.92 + currentVestLevel * 0.04, 0.88 + currentVestLevel * 0.06);
+    }
+
+    helmet.visible = currentHelmetLevel > 0;
+    if (currentHelmetLevel > 0) {
+      const hs = 0.96 + currentHelmetLevel * 0.035;
+      helmet.scale.set(hs, hs, hs);
+    }
+    capGroup.visible = currentHelmetLevel === 0 || showCapProminently;
+
+    backpack.visible = currentBagLevel > 0;
+    if (currentBagLevel > 0) {
+      const bs = currentBagLevel === 1 ? 0.85 : currentBagLevel === 2 ? 1.05 : 1.25;
+      backpack.scale.set(bs, bs, bs);
+    }
+
+    const isSidearm = currentWeaponId === 'p92' || currentWeaponId === 'knife';
+    scopeAttachment.visible = currentHasScope && !sniperScope.visible && !isSidearm;
+  };
+
   const applyWeaponVisual = (weaponId: WeaponId) => {
+    currentWeaponId = weaponId;
     const spec = WEAPON_SPECS[weaponId];
     if (activeGunTint !== null) {
       gunBodyMat.color.setHex(activeGunTint);
@@ -589,6 +817,17 @@ export function createOperatorRig(
       );
     }
 
+    const isPistol = weaponId === 'p92';
+    const isKnife = weaponId === 'knife';
+    const isLongGun = !isPistol && !isKnife;
+
+    receiver.visible = isLongGun;
+    upperRail.visible = isLongGun;
+    pistolGrip.visible = isLongGun;
+    barrel.visible = isLongGun;
+    pistolGroup.visible = isPistol;
+    knifeGroup.visible = isKnife;
+
     const isAkm = weaponId === 'akm47';
     const isKar = weaponId === 'kar98k';
     const isAwm = weaponId === 'awm';
@@ -596,25 +835,26 @@ export function createOperatorRig(
     const isUmp = weaponId === 'ump45';
     const isSniper = isKar || isAwm;
 
-    stockTactical.visible = weaponId === 'm416lite' || weaponId === 'scarl' || isUmp || weaponId === 's12k';
-    stockWood.visible = isAkm || isKar;
-    stockSniper.visible = isAwm || isM249;
-    woodForearm.visible = isAkm || isKar;
-    shroudVent.visible = isM249;
-    bipod.visible = isM249 || isAwm;
-    muzzleBrake.visible = isAwm || isAkm || weaponId === 'scarl' || weaponId === 's12k';
+    stockTactical.visible = isLongGun && (weaponId === 'm416lite' || weaponId === 'scarl' || isUmp || weaponId === 's12k');
+    stockWood.visible = isLongGun && (isAkm || isKar);
+    stockSniper.visible = isLongGun && (isAwm || isM249);
+    woodForearm.visible = isLongGun && (isAkm || isKar);
+    shroudVent.visible = isLongGun && isM249;
+    bipod.visible = isLongGun && (isM249 || isAwm);
+    muzzleBrake.visible = isLongGun && (isAwm || isAkm || weaponId === 'scarl' || weaponId === 's12k');
 
-    magStandard.visible = weaponId === 'm416lite' || weaponId === 'scarl' || weaponId === 's12k';
-    magCurved.visible = isAkm;
-    magStick.visible = isUmp;
-    magDrum.visible = isM249;
-    boltHandle.visible = isSniper;
-    sniperScope.visible = isSniper;
+    magStandard.visible = isLongGun && (weaponId === 'm416lite' || weaponId === 'scarl' || weaponId === 's12k');
+    magCurved.visible = isLongGun && isAkm;
+    magStick.visible = isLongGun && isUmp;
+    magDrum.visible = isLongGun && isM249;
+    boltHandle.visible = isLongGun && isSniper;
+    sniperScope.visible = isLongGun && isSniper;
 
     barrel.scale.set(1, isSniper ? 1.55 : isUmp ? 0.56 : isM249 ? 1.25 : 1.0, 1);
     barrel.position.z = isSniper ? 0.58 : isUmp ? 0.34 : 0.46;
     muzzleBrake.position.z = isSniper ? 0.89 : 0.72;
-    muzzlePoint.position.z = isSniper ? 0.94 : isUmp ? 0.52 : 0.76;
+    muzzlePoint.position.z = isKnife ? 0.34 : isPistol ? 0.24 : isSniper ? 0.94 : isUmp ? 0.52 : 0.76;
+    applyGearVisualsInternal();
   };
 
   const applyAppearance = (
@@ -670,9 +910,8 @@ export function createOperatorRig(
     helmetMat.map = nextSkin === 'kullu_topi' || nextCreature === 'kullu_shera' ? textures.kulluWeave : null;
     helmetMat.needsUpdate = true;
 
-    const showCapProminently =
+    showCapProminently =
       eq.cap !== DEFAULT_EQUIPPED_SKINS.cap || nextSkin === 'kullu_topi' || nextCreature === 'kullu_shera';
-    capGroup.visible = true;
     capGroup.position.y = showCapProminently ? 0.035 : 0;
     if (capSkin) {
       capMat.color.setHex(capSkin.primaryHex);
@@ -690,7 +929,14 @@ export function createOperatorRig(
     }
 
     if (chuteSkin) {
-      canopyMat.color.setHex(chuteSkin.primaryHex);
+      canopyMat.map = getParachuteTexture(
+        chuteSkin.id,
+        chuteSkin.primaryHex,
+        chuteSkin.secondaryHex,
+        chuteSkin.accentHex
+      );
+      canopyMat.color.setHex(0xffffff);
+      canopyMat.needsUpdate = true;
       canopyRimMat.color.setHex(chuteSkin.secondaryHex);
     }
 
@@ -700,6 +946,7 @@ export function createOperatorRig(
     hornL.visible = isWolfOrYeti;
     hornR.visible = isWolfOrYeti;
     visor.visible = !hasCustomFace && nextCreature === 'cyber_pahadi';
+    applyGearVisualsInternal();
   };
 
   applyAppearance(skinId, creatureId);
@@ -714,6 +961,12 @@ export function createOperatorRig(
     parachute,
     setAppearance: applyAppearance,
     setWeaponVisual: applyWeaponVisual,
+    setUnarmed: (unarmed: boolean) => {
+      if (isUnarmed !== unarmed) {
+        isUnarmed = unarmed;
+        applyPose();
+      }
+    },
     setFacePhoto: (dataUrl?: string) => {
       if (!dataUrl) {
         hasCustomFace = false;
@@ -764,9 +1017,16 @@ export function createOperatorRig(
       }
     },
     setGearVisual: (bagLevel: number, hasScope: boolean) => {
-      const s = 0.78 + Math.min(3, Math.max(0, bagLevel)) * 0.22;
-      backpack.scale.set(s, s, s);
-      scopeAttachment.visible = hasScope && !sniperScope.visible;
+      currentBagLevel = Math.min(3, Math.max(0, bagLevel));
+      currentHasScope = hasScope;
+      applyGearVisualsInternal();
+    },
+    setGearLevels: (vestLevel: number, helmetLevel: number, bagLevel: number, hasScope: boolean) => {
+      currentVestLevel = Math.min(3, Math.max(0, vestLevel));
+      currentHelmetLevel = Math.min(3, Math.max(0, helmetLevel));
+      currentBagLevel = Math.min(3, Math.max(0, bagLevel));
+      currentHasScope = hasScope;
+      applyGearVisualsInternal();
     },
     setTeamMarker: (isTeammate: boolean, knockedState: boolean) => {
       if (!isTeammate && !knockedState) {
@@ -777,8 +1037,8 @@ export function createOperatorRig(
       markerMat.color.setHex(knockedState ? 0xef4444 : 0x38bdf8);
     },
     animateStride: (speedNorm: number, timeSec: number) => {
-      const rate = isKnocked || currentPosture === 'prone' ? 5.5 : 10;
-      const amp = isKnocked || currentPosture === 'prone' ? 0.22 : currentPosture === 'crouch' ? 0.34 : 0.52;
+      const rate = isKnocked || currentPosture === 'prone' ? 5.2 : 10;
+      const amp = isKnocked || currentPosture === 'prone' ? 0.16 : currentPosture === 'crouch' ? 0.34 : 0.52;
       const swing = Math.sin(timeSec * rate) * amp * Math.min(1, speedNorm);
       leftLeg.rotation.x = swing;
       rightLeg.rotation.x = -swing;
@@ -1114,5 +1374,271 @@ export function createAnimalRig(
     homeZ,
     angle,
     speed: kind === 'snow_leopard' ? 4.8 : 2.8,
+  };
+}
+
+// =========================================================================
+// 3D LOBBY & IN-GAME PET COMPANIONS (Snow Leopard Cub & Himalayan Parrot)
+// =========================================================================
+export type PetAnimationState = 'idle' | 'run' | 'jump' | 'sleep' | 'fly' | 'dance' | 'love';
+
+export interface PetRig {
+  petId: Exclude<PetId, 'none'>;
+  root: THREE.Group;
+  setVariant: (variantId: PetVariantId) => void;
+  animate: (timeSec: number, anim: PetAnimationState, speedNorm?: number) => void;
+}
+
+export function createPetRig(
+  petId: Exclude<PetId, 'none'>,
+  variantId: PetVariantId,
+  castShadow: boolean
+): PetRig {
+  const root = new THREE.Group();
+  const pivot = new THREE.Group();
+  root.add(pivot);
+
+  const spec = PET_CATALOG.find((p) => p.id === petId) ?? PET_CATALOG[0];
+  const initialVar =
+    spec.variants.find((v) => v.id === variantId) ?? spec.variants[0];
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: initialVar.bodyHex,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  const scarfMat = new THREE.MeshStandardMaterial({
+    color: initialVar.scarfHex,
+    roughness: 0.65,
+    metalness: 0.14,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: initialVar.accentHex,
+    roughness: 0.42,
+    metalness: 0.45,
+  });
+  const packMat = new THREE.MeshStandardMaterial({
+    color: 0x78350f,
+    roughness: 0.68,
+    metalness: 0.18,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.45,
+    metalness: 0.25,
+  });
+  const eyeBlueMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+  if (petId === 'snow_leopard') {
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.56), bodyMat);
+    torso.position.set(0, 0.28, 0);
+    torso.castShadow = castShadow;
+
+    // Head + muzzle + ears + blue cub eyes
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), bodyMat);
+    head.position.set(0, 0.49, 0.26);
+    head.castShadow = castShadow;
+
+    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.12), bodyMat);
+    muzzle.position.set(0, 0.44, 0.44);
+    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.04), darkMat);
+    nose.position.set(0, 0.46, 0.50);
+
+    for (const sx of [-0.12, 0.12]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 6), bodyMat);
+      ear.position.set(sx, 0.66, 0.22);
+      ear.rotation.z = sx > 0 ? -0.25 : 0.25;
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeBlueMat);
+      eye.position.set(sx * 0.65, 0.52, 0.44);
+      pivot.add(ear, eye);
+    }
+
+    // Leopard spots
+    const spotCoords: [number, number, number][] = [
+      [-0.14, 0.34, 0.08],
+      [0.14, 0.32, -0.08],
+      [0.1, 0.4, 0.0],
+      [-0.1, 0.38, -0.15],
+      [0.0, 0.63, 0.3],
+    ];
+    for (const [x, y, z] of spotCoords) {
+      const sp = new THREE.Mesh(new THREE.SphereGeometry(0.034, 6, 6), darkMat);
+      sp.position.set(x, y, z);
+      pivot.add(sp);
+    }
+
+    // Expedition Scarf + Backpack
+    const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.09, 12), scarfMat);
+    scarf.position.set(0, 0.39, 0.22);
+    const scarfTail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.18, 4), scarfMat);
+    scarfTail.rotation.x = Math.PI;
+    scarfTail.position.set(0, 0.33, 0.35);
+
+    const miniPack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.16), packMat);
+    miniPack.position.set(0, 0.43, -0.04);
+    const packTrim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.17), accentMat);
+    packTrim.position.set(0, 0.49, -0.04);
+
+    // 4 Articulated Legs + Tail
+    const legGeo = new THREE.CylinderGeometry(0.055, 0.048, 0.2, 8);
+    legGeo.translate(0, -0.1, 0);
+    const legs: THREE.Mesh[] = [];
+    for (const [lx, lz] of [
+      [-0.12, 0.18],
+      [0.12, 0.18],
+      [-0.12, -0.18],
+      [0.12, -0.18],
+    ]) {
+      const leg = new THREE.Mesh(legGeo, bodyMat);
+      leg.position.set(lx, 0.2, lz);
+      leg.castShadow = castShadow;
+      pivot.add(leg);
+      legs.push(leg);
+    }
+
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.42, 8), bodyMat);
+    tail.rotation.x = -0.95;
+    tail.position.set(0, 0.33, -0.38);
+
+    pivot.add(torso, head, muzzle, nose, scarf, scarfTail, miniPack, packTrim, tail);
+
+    return {
+      petId,
+      root,
+      setVariant: (nextVar) => {
+        const v = spec.variants.find((item) => item.id === nextVar) ?? spec.variants[0];
+        bodyMat.color.setHex(v.bodyHex);
+        scarfMat.color.setHex(v.scarfHex);
+        accentMat.color.setHex(v.accentHex);
+      },
+      animate: (timeSec, anim, speedNorm = 0) => {
+        if (anim === 'sleep') {
+          pivot.position.y = -0.08 + Math.sin(timeSec * 2.1) * 0.015;
+          pivot.rotation.z = 0.18;
+          head.position.y = 0.38;
+          for (const leg of legs) leg.rotation.x = 1.1;
+          tail.rotation.y = Math.sin(timeSec * 1.4) * 0.12;
+          return;
+        }
+        pivot.rotation.z = 0;
+        head.position.y = 0.49 + Math.sin(timeSec * 3) * 0.014;
+        if (anim === 'jump') {
+          pivot.position.y = Math.abs(Math.sin(timeSec * 5.2)) * 0.34;
+          pivot.rotation.x = -Math.sin(timeSec * 5.2) * 0.16;
+        } else if (anim === 'run' || speedNorm > 0.15) {
+          const r = Math.max(0.4, speedNorm);
+          pivot.position.y = Math.abs(Math.sin(timeSec * 11)) * 0.08 * r;
+          pivot.rotation.x = 0;
+          legs[0].rotation.x = Math.sin(timeSec * 11) * 0.65 * r;
+          legs[1].rotation.x = -Math.sin(timeSec * 11) * 0.65 * r;
+          legs[2].rotation.x = -Math.sin(timeSec * 11) * 0.65 * r;
+          legs[3].rotation.x = Math.sin(timeSec * 11) * 0.65 * r;
+        } else {
+          pivot.position.y = Math.sin(timeSec * 2.5) * 0.015;
+          pivot.rotation.x = 0;
+          for (const leg of legs) leg.rotation.x = 0;
+        }
+        tail.rotation.y = Math.sin(timeSec * 4.5) * 0.35;
+      },
+    };
+  }
+
+  // Himalayan Parrot (3D)
+  const pBody = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.44, 12), bodyMat);
+  pBody.position.set(0, 0.34, 0);
+  pBody.rotation.x = 0.15;
+  pBody.castShadow = castShadow;
+
+  const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), bodyMat);
+  pHead.position.set(0, 0.62, 0.06);
+  pHead.castShadow = castShadow;
+
+  const beakUpper = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.16, 7), darkMat);
+  beakUpper.rotation.x = Math.PI / 2 + 0.3;
+  beakUpper.position.set(0, 0.59, 0.23);
+
+  // Aviator Goggles + Bandana Scarf + Mini Backpack
+  const goggleBand = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.04, 14), packMat);
+  goggleBand.position.set(0, 0.69, 0.04);
+  for (const gx of [-0.065, 0.065]) {
+    const lens = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.048, 0.04, 10),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.85 })
+    );
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(gx, 0.7, 0.17);
+    pivot.add(lens);
+  }
+
+  const pScarf = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.17, 0.1, 12), scarfMat);
+  pScarf.position.set(0, 0.49, 0.05);
+  const pPack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.14), packMat);
+  pPack.position.set(0, 0.37, -0.14);
+
+  // Articulated Feathered Wings
+  const wingGeo = new THREE.BoxGeometry(0.36, 0.045, 0.22);
+  const leftWingPivot = new THREE.Group();
+  leftWingPivot.position.set(-0.15, 0.44, 0.0);
+  const lwMain = new THREE.Mesh(wingGeo, accentMat);
+  lwMain.position.set(-0.18, 0, 0);
+  const lwTip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.19), scarfMat);
+  lwTip.position.set(-0.34, 0, -0.02);
+  leftWingPivot.add(lwMain, lwTip);
+
+  const rightWingPivot = new THREE.Group();
+  rightWingPivot.position.set(0.15, 0.44, 0.0);
+  const rwMain = new THREE.Mesh(wingGeo, accentMat);
+  rwMain.position.set(0.18, 0, 0);
+  const rwTip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.19), scarfMat);
+  rwTip.position.set(0.34, 0, -0.02);
+  rightWingPivot.add(rwMain, rwTip);
+
+  // Tail Feathers & Feet
+  const pTail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.38, 6), scarfMat);
+  pTail.rotation.x = -Math.PI * 0.72;
+  pTail.position.set(0, 0.12, -0.18);
+
+  const footGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.14, 6);
+  const footL = new THREE.Mesh(footGeo, darkMat);
+  footL.position.set(-0.08, 0.07, 0.03);
+  const footR = new THREE.Mesh(footGeo, darkMat);
+  footR.position.set(0.08, 0.07, 0.03);
+
+  pivot.add(pBody, pHead, beakUpper, goggleBand, pScarf, pPack, leftWingPivot, rightWingPivot, pTail, footL, footR);
+
+  return {
+    petId,
+    root,
+    setVariant: (nextVar) => {
+      const v = spec.variants.find((item) => item.id === nextVar) ?? spec.variants[0];
+      bodyMat.color.setHex(v.bodyHex);
+      scarfMat.color.setHex(v.scarfHex);
+      accentMat.color.setHex(v.accentHex);
+    },
+    animate: (timeSec, anim, speedNorm = 0) => {
+      if (anim === 'fly' || speedNorm > 0.25) {
+        const flap = Math.sin(timeSec * 16) * 0.72;
+        pivot.position.y = 0.28 + Math.sin(timeSec * 4.5) * 0.08;
+        leftWingPivot.rotation.z = flap;
+        rightWingPivot.rotation.z = -flap;
+        pivot.rotation.z = 0;
+      } else if (anim === 'dance') {
+        const flap = Math.sin(timeSec * 10) * 0.45 + 0.35;
+        pivot.position.y = Math.abs(Math.sin(timeSec * 6)) * 0.1;
+        pivot.rotation.z = Math.sin(timeSec * 6) * 0.18;
+        leftWingPivot.rotation.z = flap;
+        rightWingPivot.rotation.z = -flap;
+      } else if (anim === 'love') {
+        pivot.position.y = Math.sin(timeSec * 4) * 0.03;
+        pivot.rotation.z = Math.sin(timeSec * 3) * 0.1;
+        leftWingPivot.rotation.z = 0.9;
+        rightWingPivot.rotation.z = -0.9;
+      } else {
+        pivot.position.y = Math.sin(timeSec * 3) * 0.02;
+        pivot.rotation.z = 0;
+        leftWingPivot.rotation.z = 1.15;
+        rightWingPivot.rotation.z = -1.15;
+      }
+    },
   };
 }

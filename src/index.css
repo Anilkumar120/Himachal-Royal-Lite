@@ -16,10 +16,20 @@ body,
   padding: 0;
   overflow: hidden;
   background-color: #0f1722;
+  font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
   overscroll-behavior: none;
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
+}
+
+.font-display {
+  font-family: 'Barlow Condensed', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .hr-safe-pad {

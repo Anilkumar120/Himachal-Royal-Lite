@@ -193,5 +193,46 @@ export const WeaponSilhouette: React.FC<WeaponSilhouetteProps> = ({
           <rect x="46" y="21.5" width="11" height="7.5" rx="1" fill="#334155" stroke="#fbbf24" strokeOpacity="0.45" strokeWidth="0.7" />
         </svg>
       );
+
+    case 'p92':
+      return (
+        <svg viewBox="0 0 120 40" className={className} fill="none">
+          {/* Machined 9mm slide */}
+          <rect x="30" y="10" width="54" height="8" rx="1.4" fill="#1e293b" stroke="#94a3b8" strokeWidth="0.9" />
+          {/* Rear & front iron sights */}
+          <rect x="32" y="8" width="4" height="2" fill="#cbd5e1" />
+          <rect x="78" y="8" width="3" height="2" fill="#38bdf8" />
+          {/* Exposed barrel */}
+          <rect x="84" y="12" width="10" height="3.5" rx="0.6" fill="#64748b" />
+          {/* Polymer frame & rail */}
+          <rect x="32" y="18" width="46" height="4.5" rx="1" fill="#334155" />
+          {/* Trigger guard & trigger */}
+          <path d="M46 22.5 L60 22.5 L57 29 L46 28 Z" fill="none" stroke="#94a3b8" strokeWidth="1.4" />
+          <path d="M52 22.5 L51 27" stroke="#cbd5e1" strokeWidth="1.2" />
+          {/* Textured pistol grip */}
+          <path d="M33 22.5 L45 22.5 L41 36 L29 34 Z" fill="#0f172a" stroke="#64748b" strokeWidth="0.8" />
+          {/* Magazine floorplate */}
+          <rect x="28" y="34.5" width="13" height="2.4" rx="0.6" fill="#f59e0b" />
+        </svg>
+      );
+
+    case 'knife':
+      return (
+        <svg viewBox="0 0 120 40" className={className} fill="none">
+          {/* Tapered steel combat blade & spine */}
+          <path d="M48 14 L96 14 L106 18.5 L92 22 L48 22 Z" fill="#cbd5e1" stroke="#f8fafc" strokeOpacity="0.65" strokeWidth="0.9" />
+          {/* Hollow fuller & serrated spine */}
+          <line x1="53" y1="16.8" x2="88" y2="16.8" stroke="#475569" strokeWidth="1.4" />
+          <path d="M52 14 L56 12 L60 14 L64 12 L68 14" stroke="#94a3b8" strokeWidth="1" />
+          {/* Brass tactical crossguard */}
+          <rect x="44" y="10" width="4.5" height="16" rx="1" fill="#d97706" stroke="#fde68a" strokeOpacity="0.5" strokeWidth="0.7" />
+          {/* Ribbed handle & pommel */}
+          <rect x="18" y="14.5" width="26" height="7" rx="1.8" fill="#1e293b" stroke="#64748b" strokeWidth="0.8" />
+          <line x1="24" y1="14.5" x2="24" y2="21.5" stroke="#475569" strokeWidth="1.2" />
+          <line x1="30" y1="14.5" x2="30" y2="21.5" stroke="#475569" strokeWidth="1.2" />
+          <line x1="36" y1="14.5" x2="36" y2="21.5" stroke="#475569" strokeWidth="1.2" />
+          <rect x="14" y="13.5" width="4.5" height="9" rx="1" fill="#94a3b8" />
+        </svg>
+      );
   }
 };

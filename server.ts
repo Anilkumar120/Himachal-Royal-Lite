@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express, { type Request, type Response } from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,23 +11,30 @@ import {
   CLASSIC_CRATE_COST,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
+  MATCH_MODES,
+  PET_CATALOG,
   PREMIUM_CRATE_COST,
   ROYAL_PASS_COST,
   SPIN_UNIT_COST,
   type HimachalDistrict,
+  type MatchModeId,
 } from './src/shared/types.ts';
 import { attachMultiplayerServer } from './server/multiplayer.ts';
 import {
   buyRoyalPass,
   createOrUpdateUser,
+  createSquadInvite,
   getLeaderboard,
   getUserById,
+  listSquadInvitesForUser,
   loginUser,
   openCrate,
   recordMatchResult,
   registerUser,
+  removeSquadInvite,
   sanitizeDistrict,
   sanitizeName,
+  searchPlayers,
   signSessionToken,
   spinLuckyWheel,
   updateUserCustomization,
@@ -37,8 +45,26 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
+const APP_VERSION = '3.8.0';
+const DIST_DIR = path.resolve(__dirname, 'dist');
+const APP_BUILD_ID = (() => {
+  try {
+    const idx = path.join(DIST_DIR, 'index.html');
+    if (fs.existsSync(idx)) {
+      return `${APP_VERSION}-${Math.floor(fs.statSync(idx).mtimeMs)}`;
+    }
+  } catch {
+    // ignore
+  }
+  return process.env.K_REVISION ?? `${APP_VERSION}-${Date.now()}`;
+})();
 
-function getAppBaseUrl(): string {
+function getAppBaseUrl(req?: Request): string {
+  const fwdHost = req?.get('x-forwarded-host') || req?.get('host');
+  const fwdProto = req?.get('x-forwarded-proto') || req?.protocol || 'https';
+  if (fwdHost && !fwdHost.startsWith('localhost') && !fwdHost.startsWith('127.0.0.1')) {
+    return `${fwdProto.split(',')[0].trim()}://${fwdHost.split(',')[0].trim()}`;
+  }
   const raw = process.env.APP_URL;
   if (raw && raw.startsWith('http')) {
     return raw.replace(/\/+$/, '');
@@ -77,8 +103,13 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
 
-  app.get('/api/auth/providers', (_req: Request, res: Response) => {
-    const baseUrl = getAppBaseUrl();
+  app.get('/api/app/version', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({ version: APP_VERSION, buildId: APP_BUILD_ID });
+  });
+
+  app.get('/api/auth/providers', (req: Request, res: Response) => {
+    const baseUrl = getAppBaseUrl(req);
     res.json({
       googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       facebookConfigured: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
@@ -141,10 +172,11 @@ async function startServer() {
 
   app.get('/api/auth/google/url', (req: Request, res: Response) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
+    const baseUrl = getAppBaseUrl(req);
     if (!clientId) {
       res.status(503).json({
         error: 'Google OAuth requires GOOGLE_CLIENT_ID in Secrets (free Guest Login works anytime).',
-        callbackUrl: `${getAppBaseUrl()}/auth/google/callback`,
+        callbackUrl: `${baseUrl}/auth/google/callback`,
       });
       return;
     }
@@ -152,7 +184,7 @@ async function startServer() {
     const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: `${getAppBaseUrl()}/auth/google/callback`,
+      redirect_uri: `${baseUrl}/auth/google/callback`,
       response_type: 'code',
       scope: 'openid profile email',
       state,
@@ -186,7 +218,7 @@ async function startServer() {
           code,
           client_id: clientId,
           client_secret: clientSecret,
-          redirect_uri: `${getAppBaseUrl()}/auth/google/callback`,
+          redirect_uri: `${getAppBaseUrl(req)}/auth/google/callback`,
           grant_type: 'authorization_code',
         }),
       });
@@ -214,10 +246,11 @@ async function startServer() {
 
   app.get('/api/auth/facebook/url', (req: Request, res: Response) => {
     const appId = process.env.FACEBOOK_APP_ID;
+    const baseUrl = getAppBaseUrl(req);
     if (!appId) {
       res.status(503).json({
         error: 'Facebook OAuth requires FACEBOOK_APP_ID in Secrets (free Guest Login works anytime).',
-        callbackUrl: `${getAppBaseUrl()}/auth/facebook/callback`,
+        callbackUrl: `${baseUrl}/auth/facebook/callback`,
       });
       return;
     }
@@ -225,7 +258,7 @@ async function startServer() {
     const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
     const params = new URLSearchParams({
       client_id: appId,
-      redirect_uri: `${getAppBaseUrl()}/auth/facebook/callback`,
+      redirect_uri: `${baseUrl}/auth/facebook/callback`,
       response_type: 'code',
       scope: 'public_profile',
       state,
@@ -253,7 +286,7 @@ async function startServer() {
     try {
       const tokenParams = new URLSearchParams({
         client_id: appId,
-        redirect_uri: `${getAppBaseUrl()}/auth/facebook/callback`,
+        redirect_uri: `${getAppBaseUrl(req)}/auth/facebook/callback`,
         client_secret: appSecret,
         code,
       });
@@ -325,14 +358,60 @@ async function startServer() {
     });
   });
 
-  // 100% Free Armory, Creature, 7-Slot Skins, Royal Pass, Crates & 1x-10x Spin
+  // 100% Free Armory, Creature, Pets, 7-Slot Skins, Royal Pass, Crates & 1x-10x Spin
   app.get('/api/armory/catalog', (_req: Request, res: Response) => {
     res.json({
       skins: COSMETIC_CATALOG,
       creatures: CREATURE_CATALOG,
+      pets: PET_CATALOG,
       slotSkins: ALL_SKIN_CATALOG,
       freeToPlay: true,
     });
+  });
+
+  app.get('/api/players/search', (req: Request, res: Response) => {
+    const authUser = getBearerUser(req);
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    res.json({ players: searchPlayers(q, authUser?.id) });
+  });
+
+  app.get('/api/squad/invites', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.json({ invites: [] });
+      return;
+    }
+    res.json({ invites: listSquadInvitesForUser(user.id) });
+  });
+
+  app.post('/api/squad/invite', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required to send squad invites.' });
+      return;
+    }
+    const toUserId = typeof req.body?.toUserId === 'string' ? req.body.toUserId : '';
+    const roomCode = typeof req.body?.roomCode === 'string' ? req.body.roomCode : 'HIMACHAL-1';
+    const rawMode = typeof req.body?.matchMode === 'string' ? req.body.matchMode : 'squad';
+    const matchMode = (MATCH_MODES.some((m) => m.id === rawMode) ? rawMode : 'squad') as MatchModeId;
+    const result = createSquadInvite({ fromUser: user, toUserId, roomCode, matchMode });
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/squad/respond', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const inviteId = typeof req.body?.inviteId === 'string' ? req.body.inviteId : '';
+    const accept = req.body?.accept === true;
+    const removed = removeSquadInvite(user.id, inviteId);
+    res.json({ ok: true, accepted: accept, invite: removed });
   });
 
   app.get('/api/shop/catalog', (_req: Request, res: Response) => {
@@ -403,6 +482,9 @@ async function startServer() {
       creatureId: typeof req.body?.creatureId === 'string' ? req.body.creatureId : undefined,
       preferredWeapon:
         typeof req.body?.preferredWeapon === 'string' ? req.body.preferredWeapon : undefined,
+      equippedPet: typeof req.body?.equippedPet === 'string' ? req.body.equippedPet : undefined,
+      equippedPetVariant:
+        typeof req.body?.equippedPetVariant === 'string' ? req.body.equippedPetVariant : undefined,
       equippedSkins:
         req.body?.equippedSkins && typeof req.body.equippedSkins === 'object'
           ? (req.body.equippedSkins as Record<string, unknown>)
@@ -435,10 +517,35 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use((req, res, next) => {
+      if (
+        req.path === '/sw.js' ||
+        req.path === '/registerSW.js' ||
+        req.path === '/manifest.webmanifest' ||
+        req.path === '/index.html' ||
+        req.path === '/'
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
+    });
+    app.use(
+      express.static(DIST_DIR, {
+        setHeaders: (res, filePath) => {
+          if (
+            filePath.endsWith('sw.js') ||
+            filePath.endsWith('registerSW.js') ||
+            filePath.endsWith('manifest.webmanifest') ||
+            filePath.endsWith('index.html')
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
     });
   }
 

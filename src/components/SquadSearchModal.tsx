@@ -1,0 +1,318 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Check,
+  Copy,
+  RefreshCw,
+  Search,
+  UserPlus,
+  Users,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type {
+  MatchModeId,
+  PlayerProfile,
+  PlayerSearchEntry,
+  SquadInviteItem,
+} from '../shared/types.ts';
+
+interface SquadSearchModalProps {
+  open: boolean;
+  user: PlayerProfile | null;
+  authToken: string | null;
+  isOnline: boolean;
+  roomCode: string;
+  matchMode: MatchModeId;
+  onAcceptInvite: (roomCode: string, matchMode: MatchModeId) => void;
+  onClose: () => void;
+}
+
+export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
+  open,
+  user,
+  authToken,
+  isOnline,
+  roomCode,
+  matchMode,
+  onAcceptInvite,
+  onClose,
+}) => {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PlayerSearchEntry[]>([]);
+  const [invites, setInvites] = useState<SquadInviteItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+  const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadPlayersAndInvites = useCallback(
+    async (qText: string) => {
+      if (!navigator.onLine) return;
+      setSearching(true);
+      try {
+        const headers: Record<string, string> = {};
+        if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+        const [pRes, iRes] = await Promise.all([
+          fetch(`/api/players/search?q=${encodeURIComponent(qText.trim())}`, { headers }),
+          authToken
+            ? fetch('/api/squad/invites', { headers })
+            : Promise.resolve(null),
+        ]);
+
+        if (pRes.ok) {
+          const pData = (await pRes.json()) as { players?: PlayerSearchEntry[] };
+          setResults((pData.players ?? []).filter((p) => p.id !== user?.id));
+        }
+        if (iRes && iRes.ok) {
+          const iData = (await iRes.json()) as { invites?: SquadInviteItem[] };
+          setInvites(iData.invites ?? []);
+        }
+      } catch {
+        setNotice('Could not connect to squad matchmaking service.');
+      } finally {
+        setSearching(false);
+      }
+    },
+    [authToken, user?.id]
+  );
+
+  useEffect(() => {
+    if (open && isOnline) {
+      loadPlayersAndInvites(query);
+    }
+  }, [open, isOnline, loadPlayersAndInvites, query]);
+
+  if (!open) return null;
+
+  const copyMyId = () => {
+    if (!user?.id) return;
+    navigator.clipboard?.writeText(user.id).catch(() => {});
+    setCopiedId(true);
+    setTimeout(() => setCopiedId(false), 1800);
+  };
+
+  const handleInvite = async (target: PlayerSearchEntry) => {
+    if (!authToken) {
+      setNotice('Sign in or register an account first to send live squad invites.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/squad/invite', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          toId: target.id,
+          roomCode: roomCode || 'HIMACHAL-1',
+          matchMode,
+        }),
+      });
+      if (res.ok) {
+        setInvitedIds((prev) => ({ ...prev, [target.id]: true }));
+        setNotice(`Squad invite sent to ${target.name} (Room ${roomCode}).`);
+      } else {
+        const err = (await res.json()) as { error?: string };
+        setNotice(err.error ?? 'Failed to send invite.');
+      }
+    } catch {
+      setNotice('Network error sending squad invite.');
+    }
+  };
+
+  const handleRespond = async (invite: SquadInviteItem, accept: boolean) => {
+    if (!authToken) return;
+    try {
+      const res = await fetch('/api/squad/respond', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ inviteId: invite.id, accept }),
+      });
+      if (res.ok) {
+        setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+        if (accept) {
+          onAcceptInvite(invite.roomCode, invite.matchMode);
+          setNotice(`Joined ${invite.fromName}'s squad room ${invite.roomCode}!`);
+        }
+      }
+    } catch {
+      setNotice('Could not respond to squad invite.');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-3 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[90vh] w-full max-w-xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <Users className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="text-sm font-black uppercase tracking-wider">
+                Squad Finder &amp; Team Invites
+              </h2>
+              <div className="text-[10px] font-bold text-slate-400">
+                Search players by Warrior Name or ID to team up in Duo / Squad
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Own Player ID Banner */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
+          <div>
+            <span className="text-[10px] font-bold uppercase text-slate-400">Your Warrior ID: </span>
+            <span className="font-mono font-bold text-amber-300">{user?.id ?? 'Sign in to get ID'}</span>
+          </div>
+          {user?.id && (
+            <button
+              type="button"
+              onClick={copyMyId}
+              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-extrabold uppercase text-sky-300 hover:border-sky-400"
+            >
+              {copiedId ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+              {copiedId ? 'Copied!' : 'Copy ID'}
+            </button>
+          )}
+        </div>
+
+        {/* Body */}
+        <div className="hr-scroll-thin flex-1 space-y-4 overflow-y-auto p-4">
+          {!isOnline && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-500/50 bg-amber-950/60 p-3 text-xs font-bold text-amber-200">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              You are offline. Reconnect to search players or join friend squad rooms.
+            </div>
+          )}
+
+          {notice && (
+            <div className="rounded-lg border border-sky-500/50 bg-sky-950/60 px-3 py-2 text-xs font-bold text-sky-200">
+              {notice}
+            </div>
+          )}
+
+          {/* Incoming Squad Invites */}
+          {invites.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
+                Incoming Squad Invitations ({invites.length})
+              </div>
+              {invites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/50 bg-emerald-950/35 p-2.5"
+                >
+                  <div>
+                    <div className="text-xs font-black text-white">{inv.fromName}</div>
+                    <div className="text-[10px] font-bold uppercase text-emerald-300">
+                      Room: {inv.roomCode} · Mode: {inv.matchMode}
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleRespond(inv, true)}
+                      className="rounded bg-emerald-500 px-3 py-1 text-[10px] font-black uppercase text-slate-950 hover:bg-emerald-400"
+                    >
+                      Join
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRespond(inv, false)}
+                      className="rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-300"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Search Bar */}
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search by Name or Player ID..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => loadPlayersAndInvites(query)}
+              disabled={!isOnline || searching}
+              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-extrabold uppercase text-amber-300 hover:border-amber-400 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${searching ? 'animate-spin' : ''}`} />
+              Find
+            </button>
+          </div>
+
+          {/* Search Results */}
+          <div className="space-y-1.5">
+            {results.length === 0 ? (
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4 text-center text-xs text-slate-400">
+                {searching
+                  ? 'Searching Himachal warriors...'
+                  : 'No matching players found. Share your Room Code or try another name/ID.'}
+              </div>
+            ) : (
+              results.map((p) => {
+                const sent = !!invitedIds[p.id];
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-xs font-extrabold text-white">{p.name}</span>
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                          Lv.{p.level}
+                        </span>
+                        <span className="text-[10px] font-bold text-sky-300">{p.district}</span>
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+                        ID: {p.id} · {p.wins} Wins · {p.kills} Kills
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={sent || !isOnline}
+                      onClick={() => handleInvite(p)}
+                      className={`flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-[10px] font-black uppercase ${
+                        sent
+                          ? 'border border-emerald-500/50 bg-emerald-950/60 text-emerald-300'
+                          : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                      }`}
+                    >
+                      {sent ? <Check className="h-3 w-3" /> : <UserPlus className="h-3 w-3" />}
+                      {sent ? 'Invited' : 'Invite'}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

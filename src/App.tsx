@@ -1,18 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Crosshair,
+  AlertTriangle,
   Crown,
-  LogIn,
-  Map as MapIcon,
-  Play,
   RotateCcw,
-  Settings,
   Shield,
-  Sparkles,
-  Trophy,
-  Users,
+  Wrench,
 } from 'lucide-react';
+import { SplashScreen, FullScreenLogin } from './components/EntryScreens.tsx';
 import { GameHud } from './components/GameHud.tsx';
+import { LobbyHud } from './components/LobbyHud.tsx';
+import { ModeSelectModal } from './components/ModeSelectModal.tsx';
+import { SquadSearchModal } from './components/SquadSearchModal.tsx';
 import { BgmiSettingsModal } from './components/BgmiSettingsModal.tsx';
 import { BgmiCustomHudModal } from './components/BgmiCustomHudModal.tsx';
 import { CommunityHubModal } from './components/CommunityHubModal.tsx';
@@ -24,7 +22,7 @@ import {
   TacticalMapModal,
 } from './components/HubModals.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
-import { PWAInstallButton, PWAUpdateBanner } from './components/PWAInstallButton.tsx';
+import { PWAUpdateBanner } from './components/PWAInstallButton.tsx';
 import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot } from './game/GameEngine.ts';
@@ -32,12 +30,9 @@ import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import {
   ALL_SKIN_CATALOG,
   DEFAULT_GAME_SETTINGS,
-  GAME_MODE_VARIANTS,
   getMatchTierForLevel,
-  MATCH_MODES,
   normalizeEquippedSkins,
   normalizeGameSettings,
-  WEAPON_SPECS,
   xpForLevel,
   type CreatureId,
   type DoorSyncState,
@@ -51,6 +46,8 @@ import {
   type MatchModeId,
   type MatchPhase,
   type MissionItem,
+  type PetId,
+  type PetVariantId,
   type PlayerProfile,
   type RoomSnapshot,
   type SkinCategory,
@@ -94,20 +91,31 @@ const INITIAL_HUD: HudSnapshot = {
   planeEndX: 220,
   planeEndZ: -220,
   hp: 100,
-  armor: 25,
+  armor: 0,
   aliveCount: 100,
   totalCount: 100,
   kills: 0,
   weapon: 'm416lite',
-  ammoInMag: 36,
-  reserveAmmo: 120,
-  medkits: 2,
+  weaponSlots: { slot1: null, slot2: null, slot3: null },
+  activeSlot: 0,
+  armedWeapon: null,
+  ammoInMag: 0,
+  reserveAmmo: 0,
+  medkits: 0,
+  firstAids: 0,
+  bandages: 0,
+  coolDrinks: 0,
+  painkillers: 0,
+  boost: 0,
+  vestLevel: 0,
+  helmetLevel: 0,
+  helmetHp: 0,
   bagLevel: 0,
   hasScope4x: false,
   hasComp: false,
   hasExtMag: false,
-  fragCount: 1,
-  smokeCount: 1,
+  fragCount: 0,
+  smokeCount: 0,
   reloading: false,
   scoped: false,
   peekLean: 0,
@@ -116,6 +124,7 @@ const INITIAL_HUD: HudSnapshot = {
   reviveProgress: 0,
   nearbyKnockedTeammate: null,
   parachuting: false,
+  parachuteAltM: 0,
   inVehicle: null,
   nearbyVehicle: null,
   nearbyDoor: null,
@@ -223,6 +232,12 @@ export default function App() {
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>(
     () => user?.preferredWeapon ?? 'm416lite'
   );
+  const [selectedPet, setSelectedPet] = useState<PetId>(
+    () => user?.equippedPet ?? 'snow_leopard'
+  );
+  const [selectedPetVariant, setSelectedPetVariant] = useState<PetVariantId>(
+    () => user?.equippedPetVariant ?? 'snow'
+  );
   const [faceDataUrl, setFaceDataUrl] = useState<string | undefined>(() => {
     try {
       return localStorage.getItem(FACE_CACHE_KEY) ?? undefined;
@@ -232,7 +247,9 @@ export default function App() {
   });
 
   const isOnline = useOnlineStatus();
+  const [entryStage, setEntryStage] = useState<'splash' | 'login' | 'lobby'>('splash');
   const [screenMode, setScreenMode] = useState<'title' | 'playing' | 'paused' | 'ended'>('title');
+  const [renderError, setRenderError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
   const [voiceMessages, setVoiceMessages] = useState<VoiceChatMessage[]>([]);
@@ -259,6 +276,8 @@ export default function App() {
   const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
   const [shopModalOpen, setShopModalOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [modeModalOpen, setModeModalOpen] = useState(false);
+  const [squadSearchOpen, setSquadSearchOpen] = useState(false);
   const [inGameMapOpen, setInGameMapOpen] = useState(false);
   const [lbModalOpen, setLbModalOpen] = useState(false);
   const [armoryModalOpen, setArmoryModalOpen] = useState(false);
@@ -287,6 +306,8 @@ export default function App() {
   useEffect(() => {
     if (user) {
       setEquippedSkins(normalizeEquippedSkins(user.equippedSkins));
+      if (user.equippedPet) setSelectedPet(user.equippedPet);
+      if (user.equippedPetVariant) setSelectedPetVariant(user.equippedPetVariant);
       try {
         localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(user));
       } catch {
@@ -313,8 +334,19 @@ export default function App() {
   }, [missions]);
 
   useEffect(() => {
-    engineRef.current?.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl, equippedSkins);
-  }, [selectedSkin, selectedCreature, faceDataUrl, equippedSkins]);
+    engineRef.current?.setLocalAppearance(
+      selectedSkin,
+      selectedCreature,
+      faceDataUrl,
+      equippedSkins,
+      selectedPet,
+      selectedPetVariant
+    );
+  }, [selectedSkin, selectedCreature, faceDataUrl, equippedSkins, selectedPet, selectedPetVariant]);
+
+  useEffect(() => {
+    engineRef.current?.setLobbyStage(screenMode === 'title' ? entryStage : 'lobby');
+  }, [entryStage, screenMode]);
 
   useEffect(() => {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -458,6 +490,7 @@ export default function App() {
         setUser(event.data.user);
         setAuthError(null);
         setAuthModalOpen(false);
+        setEntryStage('lobby');
       } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
         setAuthError(String(event.data.error ?? 'OAuth sign-in failed.'));
       }
@@ -497,6 +530,8 @@ export default function App() {
         equippedSkin: selectedSkin,
         creatureId: selectedCreature,
         preferredWeapon: selectedWeapon,
+        equippedPet: selectedPet,
+        equippedPetVariant: selectedPetVariant,
         wins: 0,
         kills: 0,
         matches: 0,
@@ -591,6 +626,9 @@ export default function App() {
       onMapToggle: () => {
         setInGameMapOpen((open) => !open);
       },
+      onRenderError: (message) => {
+        setRenderError(message);
+      },
       sendWsMessage: (msg) => {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
           wsRef.current.send(JSON.stringify(msg));
@@ -598,7 +636,15 @@ export default function App() {
       },
     });
     engineRef.current = engine;
-    engine.setLocalAppearance(selectedSkin, selectedCreature, faceDataUrl, equippedSkins);
+    engine.setLocalAppearance(
+      selectedSkin,
+      selectedCreature,
+      faceDataUrl,
+      equippedSkins,
+      selectedPet,
+      selectedPetVariant
+    );
+    engine.setLobbyStage('splash');
 
     return () => {
       wsRef.current?.close();
@@ -630,6 +676,8 @@ export default function App() {
       equippedSkin: selectedSkin,
       creatureId: selectedCreature,
       preferredWeapon: selectedWeapon,
+      equippedPet: selectedPet,
+      equippedPetVariant: selectedPetVariant,
       wins: 0,
       kills: 0,
       matches: 0,
@@ -679,6 +727,7 @@ export default function App() {
       setSelectedZone(data.user.district);
       setAuthPromptReason(null);
       setAuthModalOpen(false);
+      setEntryStage('lobby');
     } catch {
       setAuthError('Network error while creating warrior account.');
     }
@@ -702,6 +751,7 @@ export default function App() {
       setSelectedZone(data.user.district);
       setAuthPromptReason(null);
       setAuthModalOpen(false);
+      setEntryStage('lobby');
     } catch {
       setAuthError('Network error while signing in.');
     }
@@ -710,6 +760,7 @@ export default function App() {
   const handleLogout = () => {
     setAuthToken(null);
     setUser(null);
+    setEntryStage('login');
     try {
       localStorage.removeItem(PROFILE_CACHE_KEY);
     } catch {
@@ -723,6 +774,8 @@ export default function App() {
     equippedSkins?: Partial<EquippedSkins>;
     creatureId?: CreatureId;
     preferredWeapon?: WeaponId;
+    equippedPet?: PetId;
+    equippedPetVariant?: PetVariantId;
   }) => {
     if (authToken && navigator.onLine) {
       fetch('/api/profile/customize', {
@@ -831,6 +884,8 @@ export default function App() {
         equippedSkins: activeEquipped,
         creatureId: selectedCreature,
         startingWeapon: selectedWeapon,
+        petId: selectedPet,
+        petVariant: selectedPetVariant,
         faceDataUrl,
         dropZone: selectedZone,
       });
@@ -855,6 +910,8 @@ export default function App() {
           skinId: selectedSkin,
           equippedSkins: activeEquipped,
           creatureId: selectedCreature,
+          equippedPet: selectedPet,
+          equippedPetVariant: selectedPetVariant,
           weapon: selectedWeapon,
         })
       );
@@ -875,6 +932,8 @@ export default function App() {
             equippedSkins: activeEquipped,
             creatureId: selectedCreature,
             startingWeapon: selectedWeapon,
+            petId: selectedPet,
+            petVariant: selectedPetVariant,
             faceDataUrl,
             dropZone: selectedZone,
             matchPhase: (msg.matchPhase as MatchPhase) ?? 'warmup',
@@ -991,6 +1050,8 @@ export default function App() {
         equippedSkins: activeEquipped,
         creatureId: selectedCreature,
         startingWeapon: selectedWeapon,
+        petId: selectedPet,
+        petVariant: selectedPetVariant,
         faceDataUrl,
         dropZone: selectedZone,
       });
@@ -1007,6 +1068,8 @@ export default function App() {
     selectedCreature,
     selectedMode,
     selectedModeVariant,
+    selectedPet,
+    selectedPetVariant,
     selectedSkin,
     selectedWeapon,
     selectedZone,
@@ -1017,9 +1080,12 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (
         screenMode === 'title' &&
+        entryStage === 'lobby' &&
         !authModalOpen &&
         !shopModalOpen &&
         !mapModalOpen &&
+        !modeModalOpen &&
+        !squadSearchOpen &&
         !lbModalOpen &&
         !armoryModalOpen &&
         !settingsModalOpen &&
@@ -1035,9 +1101,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [
     screenMode,
+    entryStage,
     authModalOpen,
     shopModalOpen,
     mapModalOpen,
+    modeModalOpen,
+    squadSearchOpen,
     lbModalOpen,
     armoryModalOpen,
     settingsModalOpen,
@@ -1124,12 +1193,6 @@ export default function App() {
     }
   };
 
-  const activeModeSpec = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
-  const activeVariantSpec =
-    GAME_MODE_VARIANTS.find((v) => v.id === selectedModeVariant) ?? GAME_MODE_VARIANTS[0];
-  const isMobileUi =
-    settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
-
   const canvasBrightness = settings.graphics.brightness / 100;
   const styleFilter =
     settings.graphics.style === 'colorful'
@@ -1151,7 +1214,7 @@ export default function App() {
       : '';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0f1722] font-sans text-slate-100">
+    <div className="relative h-dvh w-screen overflow-hidden bg-[#0f1722] font-sans text-slate-100">
       <div
         ref={canvasMountRef}
         className="absolute inset-0 h-full w-full"
@@ -1163,230 +1226,114 @@ export default function App() {
       <OfflineIndicator pendingSyncCount={pendingSyncCount} />
       <PWAUpdateBanner />
 
-      {screenMode === 'title' && (
-        <div className="hr-safe-pad hr-lobby-wrap pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-6">
-          <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthPromptReason(null);
-                  setAuthModalOpen(true);
-                }}
-                className="flex items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-amber-400 sm:px-3 sm:py-2"
-              >
-                <LogIn className="h-4 w-4 text-amber-400" />
-                <span>
-                  {user
-                    ? `${user.name} · Lv.${user.level ?? 1} · ${user.coins ?? 0}c`
-                    : 'Register / Sign In (Save Lv.1-100)'}
-                </span>
-              </button>
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => setShopModalOpen(true)}
-                  className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/15 px-2.5 py-1.5 text-xs font-black uppercase text-amber-300 hover:bg-amber-500/25 sm:px-3 sm:py-2"
-                >
-                  <Crown className="h-4 w-4 text-amber-400" />
-                  <span>Pass &amp; Spin</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSettingsModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:border-amber-400 sm:px-3 sm:py-2"
-                aria-label="Open Settings"
-              >
-                <Settings className="h-4 w-4 text-sky-400" />
-                <span className="hidden sm:inline">Settings</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCustomHudModalOpen(true)}
-                className="hidden items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-950/90 px-3 py-2 text-xs font-bold text-emerald-300 hover:border-emerald-400 sm:flex"
-              >
-                <span>{settings.fingerPreset.replace('finger', 'F')} HUD</span>
-              </button>
-            </div>
-
-            <PWAInstallButton />
+      {renderError && (
+        <div className="fixed inset-x-3 top-3 z-[75] mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/80 bg-slate-950/95 px-4 py-3 text-xs text-rose-200 shadow-2xl">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+            <span>3D Graphics Notice: {renderError}</span>
           </div>
-
-          <div className="hr-lobby-card my-auto flex flex-col items-center text-center">
-            <svg viewBox="0 0 560 132" className="hr-title-hero w-full max-w-lg drop-shadow-2xl">
-              <defs>
-                <linearGradient id="goldTitle" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#fde68a" />
-                  <stop offset="55%" stopColor="#f59e0b" />
-                  <stop offset="100%" stopColor="#b45309" />
-                </linearGradient>
-              </defs>
-              <rect x="65" y="14" width="430" height="2" fill="#f59e0b" fillOpacity="0.6" />
-              <text
-                x="280"
-                y="68"
-                textAnchor="middle"
-                fill="url(#goldTitle)"
-                fontSize="43"
-                fontWeight="900"
-                letterSpacing="4"
-              >
-                HIMACHAL ROYALE
-              </text>
-              <text
-                x="280"
-                y="100"
-                textAnchor="middle"
-                fill="#f8fafc"
-                fontSize="13.5"
-                fontWeight="800"
-                letterSpacing="3"
-              >
-                MAP: HIMACHAL PRADESH (13 STATES) · LV.1–100 TIER MATCHMAKING
-              </text>
-              <rect x="120" y="114" width="320" height="2" fill="#f59e0b" fillOpacity="0.45" />
-            </svg>
-
-            {/* Game Mode Variant Selector: Classic BR / TDM Warehouse / Hangar / Ruins / Training */}
-            <div className="pointer-events-auto mt-1 flex flex-wrap justify-center gap-1.5">
-              {GAME_MODE_VARIANTS.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => setSelectedModeVariant(v.id)}
-                  className={`rounded-lg border px-2.5 py-1 text-[10px] font-black uppercase tracking-wide transition sm:text-[11px] ${
-                    selectedModeVariant === v.id
-                      ? 'border-sky-400 bg-sky-500 text-slate-950'
-                      : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
-                  }`}
-                >
-                  {v.shortLabel}
-                </button>
-              ))}
-            </div>
-
-            {/* Squad Size Selector on Title Screen */}
-            {selectedModeVariant === 'classic' && (
-              <div className="pointer-events-auto mt-1.5 flex flex-wrap justify-center gap-1.5">
-                {MATCH_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSelectedMode(m.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide transition sm:px-3 sm:py-1.5 ${
-                      selectedMode === m.id
-                        ? 'border-amber-400 bg-amber-500 text-slate-950'
-                        : 'border-slate-700 bg-slate-950/85 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {m.shortLabel}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => deployMatch()}
-                className="flex items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500 px-6 py-3 text-xs font-black uppercase tracking-widest text-slate-950 shadow-xl transition hover:bg-amber-400 active:scale-95 sm:px-8 sm:py-3.5 sm:text-sm"
-              >
-                <Play className="h-4 w-4 fill-slate-950" />
-                {user
-                  ? `Play ${activeVariantSpec.shortLabel} (${selectedModeVariant === 'classic' ? activeModeSpec.shortLabel : activeVariantSpec.badge})`
-                  : `Register & Play (${activeVariantSpec.shortLabel})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setArmoryModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-amber-400/60 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-amber-300 hover:bg-slate-900 sm:px-5 sm:py-3.5"
-              >
-                <Sparkles className="h-4 w-4" />
-                7-Slot Skins &amp; Face
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    setAuthPromptReason('Register or sign in first to open Crates, Spin (1x–10x) & Royal Pass!');
-                    setAuthModalOpen(true);
-                  } else {
-                    setShopModalOpen(true);
-                  }
-                }}
-                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/60 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-emerald-300 hover:bg-slate-900 sm:px-5 sm:py-3.5"
-              >
-                <Crown className="h-4 w-4" />
-                Crates &amp; Spin (1-10x)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMapModalOpen(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-600 bg-slate-950/90 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-100 hover:border-amber-400 sm:px-5 sm:py-3.5"
-              >
-                <MapIcon className="h-4 w-4 text-sky-400" />
-                Himachal Map
-              </button>
-            </div>
-
-            <p className="mt-2.5 rounded-md bg-slate-950/75 px-3 py-1 text-[10px] font-medium tracking-wider text-slate-300 sm:text-[11px]">
-              {isMobileUi
-                ? `Tier: ${getMatchTierForLevel(user?.level ?? 1).name} · Gun: ${WEAPON_SPECS[selectedWeapon].name} · Touch 360° Look`
-                : `Tier: ${getMatchTierForLevel(user?.level ?? 1).name} · Gun: ${WEAPON_SPECS[selectedWeapon].name} · F Loot Death Crates & Doors · M 3D Map`}
-            </p>
-          </div>
-
-          <div className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-slate-700/90 bg-slate-950/92 px-2.5 py-1.5 shadow-2xl sm:gap-2 sm:px-3 sm:py-2">
-            <button
-              type="button"
-              onClick={() => setMapModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 sm:px-3"
-            >
-              <Users className="h-3.5 w-3.5 text-sky-400" />
-              {offlineMode || !isOnline ? `Offline · ${activeModeSpec.shortLabel}` : `Room: ${roomCode}`}
-            </button>
-            <div className="h-4 w-px bg-slate-700" />
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
-                fetchLeaderboard(lbFilter);
-                setLbModalOpen(true);
+                setSettings((prev) => ({
+                  ...prev,
+                  quality: 'lite',
+                  shadowsEnabled: false,
+                  snowEnabled: false,
+                }));
+                setRenderError(null);
               }}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-slate-800 sm:px-3"
+              className="rounded bg-amber-500 px-2.5 py-1 font-black uppercase text-slate-950"
             >
-              <Trophy className="h-3.5 w-3.5 text-amber-400" />
-              Leaderboard
+              Graphics Lite
             </button>
-            <div className="h-4 w-px bg-slate-700" />
             <button
               type="button"
-              onClick={() => setArmoryModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-300 hover:bg-slate-800 sm:px-3"
+              onClick={() => {
+                const fn = (window as unknown as { __himachalRepairApp?: () => Promise<void> })
+                  .__himachalRepairApp;
+                if (fn) fn();
+                else window.location.reload();
+              }}
+              className="flex items-center gap-1 rounded border border-slate-600 bg-slate-800 px-2.5 py-1 font-bold uppercase text-white"
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              Guns &amp; Armory
-            </button>
-            <div className="h-4 w-px bg-slate-700" />
-            <button
-              type="button"
-              onClick={() => setCommunityModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-800 sm:px-3"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              Rank &amp; Missions
-            </button>
-            <div className="h-4 w-px bg-slate-700" />
-            <button
-              type="button"
-              onClick={() => setSettingsModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold uppercase text-amber-300 hover:bg-slate-800 sm:px-3"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              {settings.graphics.tier} · {settings.graphics.fpsTier}FPS
+              <Wrench className="h-3 w-3" />
+              Repair
             </button>
           </div>
         </div>
+      )}
+
+      {screenMode === 'title' && entryStage === 'splash' && (
+        <SplashScreen
+          onComplete={() => setEntryStage(authToken ? 'lobby' : 'login')}
+        />
+      )}
+
+      {screenMode === 'title' && entryStage === 'login' && (
+        <FullScreenLogin
+          isOnline={isOnline}
+          selectedZone={selectedZone}
+          language={settings.language.uiLanguage}
+          providers={providers}
+          authError={authError}
+          onChangeLanguage={(lang) =>
+            setSettings((prev) => ({
+              ...prev,
+              language: { ...prev.language, uiLanguage: lang },
+            }))
+          }
+          onGuestContinue={async () => {
+            await ensureGuestSession(user?.name, user?.district ?? selectedZone);
+            setEntryStage('lobby');
+          }}
+          onLogin={handlePasswordLogin}
+          onRegister={handleRegister}
+          onOAuthLogin={handleOAuthLogin}
+          onOpenAuthModal={() => {
+            setAuthPromptReason(null);
+            setAuthModalOpen(true);
+          }}
+        />
+      )}
+
+      {screenMode === 'title' && entryStage === 'lobby' && (
+        <LobbyHud
+          user={user}
+          settings={settings}
+          selectedModeVariant={selectedModeVariant}
+          selectedMode={selectedMode}
+          selectedZone={selectedZone}
+          selectedPet={selectedPet}
+          offlineMode={offlineMode}
+          roomCode={roomCode}
+          isOnline={isOnline}
+          onRotateLobby={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
+          onDeploy={() => deployMatch()}
+          onOpenAuth={() => {
+            setAuthPromptReason(null);
+            setAuthModalOpen(true);
+          }}
+          onOpenModeSelect={() => setModeModalOpen(true)}
+          onOpenSquadSearch={() => setSquadSearchOpen(true)}
+          onOpenArmory={() => setArmoryModalOpen(true)}
+          onOpenShop={() => {
+            if (!user) {
+              setAuthPromptReason('Register or sign in first to open Crates, Spin (1x–10x) & Royal Pass!');
+              setAuthModalOpen(true);
+            } else {
+              setShopModalOpen(true);
+            }
+          }}
+          onOpenLeaderboard={() => {
+            fetchLeaderboard(lbFilter);
+            setLbModalOpen(true);
+          }}
+          onOpenCommunity={() => setCommunityModalOpen(true)}
+          onOpenCustomizeHud={() => setCustomHudModalOpen(true)}
+          onOpenSettings={() => setSettingsModalOpen(true)}
+        />
       )}
 
       {screenMode === 'playing' && (
@@ -1431,12 +1378,14 @@ export default function App() {
             onToggleProne={() => engineRef.current?.toggleProne()}
             onReload={() => engineRef.current?.triggerReload()}
             onMedkit={() => engineRef.current?.triggerMedkit()}
+            onUseConsumable={(kind) => engineRef.current?.useConsumable(kind)}
             onThrowGrenade={(kind) => engineRef.current?.throwGrenade(kind)}
             onReviveHold={(holding) => engineRef.current?.setReviveHeld(holding)}
             onInteract={() => engineRef.current?.triggerInteract()}
             onToggleDoor={() => engineRef.current?.toggleNearbyDoor()}
             onToggleVehicle={() => engineRef.current?.toggleVehicle()}
             onSwitchWeapon={(w) => engineRef.current?.switchWeaponById(w)}
+            onSelectSlot={(slot) => engineRef.current?.selectWeaponSlot(slot)}
             onTogglePerspective={() => engineRef.current?.togglePerspective()}
             onSelectScope={(sc) => engineRef.current?.setActiveScope(sc)}
             onToggleCanted={() => engineRef.current?.toggleCanted()}
@@ -1592,6 +1541,7 @@ export default function App() {
           setSelectedZone(district);
           setAuthPromptReason(null);
           setAuthModalOpen(false);
+          setEntryStage('lobby');
         }}
         onOAuthLogin={handleOAuthLogin}
         authError={authError}
@@ -1606,6 +1556,45 @@ export default function App() {
           onClose={() => setShopModalOpen(false)}
         />
       )}
+
+      <ModeSelectModal
+        open={modeModalOpen}
+        selectedModeVariant={selectedModeVariant}
+        selectedMode={selectedMode}
+        selectedZone={selectedZone}
+        perspective={settings.hudExtras.viewPerspective}
+        offlineMode={offlineMode}
+        roomCode={roomCode}
+        isOnline={isOnline}
+        onSelectVariant={setSelectedModeVariant}
+        onSelectMode={setSelectedMode}
+        onSelectZone={setSelectedZone}
+        onChangePerspective={(p) =>
+          setSettings((prev) => ({
+            ...prev,
+            hudExtras: { ...prev.hudExtras, viewPerspective: p },
+          }))
+        }
+        onToggleOfflineMode={setOfflineMode}
+        onRoomCodeChange={setRoomCode}
+        onClose={() => setModeModalOpen(false)}
+      />
+
+      <SquadSearchModal
+        open={squadSearchOpen}
+        user={user}
+        authToken={authToken}
+        isOnline={isOnline}
+        roomCode={roomCode}
+        matchMode={selectedMode}
+        onAcceptInvite={(nextRoom, nextMode) => {
+          setRoomCode(nextRoom);
+          setSelectedMode(nextMode);
+          setSelectedModeVariant('classic');
+          setOfflineMode(false);
+        }}
+        onClose={() => setSquadSearchOpen(false)}
+      />
 
       <TacticalMapModal
         open={mapModalOpen}
@@ -1642,8 +1631,12 @@ export default function App() {
         selectedSkin={selectedSkin}
         equippedSkins={equippedSkins}
         selectedWeapon={selectedWeapon}
+        selectedPet={selectedPet}
+        selectedPetVariant={selectedPetVariant}
+        selectedZone={selectedZone}
         faceDataUrl={faceDataUrl}
         onClose={() => setArmoryModalOpen(false)}
+        onSelectZone={setSelectedZone}
         onSelectCreature={(c) => {
           setSelectedCreature(c);
           syncCustomization({ creatureId: c });
@@ -1656,6 +1649,19 @@ export default function App() {
         onSelectWeapon={(w) => {
           setSelectedWeapon(w);
           syncCustomization({ preferredWeapon: w });
+        }}
+        onSelectPet={(pet, variant) => {
+          setSelectedPet(pet);
+          const nextVariant = variant ?? selectedPetVariant;
+          if (variant) setSelectedPetVariant(variant);
+          if (user) {
+            setUser({
+              ...user,
+              equippedPet: pet,
+              equippedPetVariant: nextVariant,
+            });
+          }
+          syncCustomization({ equippedPet: pet, equippedPetVariant: nextVariant });
         }}
         onUpdateFace={handleUpdateFace}
         onRenamePlayer={handleRenamePlayer}
