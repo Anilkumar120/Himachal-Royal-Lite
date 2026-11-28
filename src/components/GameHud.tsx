@@ -68,7 +68,6 @@ interface GameHudProps {
   onPeek: (dir: -1 | 1, active: boolean) => void;
   onScope: () => void;
   onJump: () => void;
-  onSkipWarmup: () => void;
   onPlaneJump: () => void;
   onOpenParachute: () => void;
   onToggleCrouch: () => void;
@@ -168,7 +167,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   onPeek,
   onScope,
   onJump,
-  onSkipWarmup,
   onPlaneJump,
   onOpenParachute,
   onToggleCrouch,
@@ -294,6 +292,10 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const mins = Math.floor(hud.remainingSec / 60);
   const secs = String(hud.remainingSec % 60).padStart(2, '0');
+  const zoneStageRem =
+    hud.remainingSec <= 0 ? 0 : hud.remainingSec % 150 === 0 ? 150 : hud.remainingSec % 150;
+  const zMins = Math.floor(zoneStageRem / 60);
+  const zSecs = String(zoneStageRem % 60).padStart(2, '0');
 
   const presetRing =
     settings.fingerPreset === '3finger'
@@ -448,7 +450,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   width="116"
                   height="116"
                   viewBox="0 0 116 116"
-                  className="block h-[96px] w-[96px] rounded-sm bg-[#111916] sm:h-[116px] sm:w-[116px]"
+                  className="block h-[84px] w-[84px] rounded-sm bg-[#111916] sm:h-[116px] sm:w-[116px]"
                 >
                   <defs>
                     <linearGradient id="miniRelief" x1="0" y1="1" x2="1" y2="0">
@@ -516,8 +518,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         />
                       );
                     })}
-                  {(hud.matchPhase === 'boarding' ||
-                    (hud.matchPhase === 'plane' && hud.planeProgress < 1)) && (
+                  {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
                     <>
                       <line
                         x1={planeStartMini.x}
@@ -623,14 +624,14 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
 
               {/* Slim Cyan/Dark Progress Bar & Live Alive/Kills/Zone Strip Under Minimap */}
-              <div className="flex w-[98px] flex-col gap-0.5 sm:w-[118px]">
+              <div className="flex w-[88px] flex-col gap-0.5 sm:w-[118px]">
                 <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     className="h-full bg-cyan-400"
                     style={{ width: `${Math.max(8, Math.min(100, (hud.remainingSec / 600) * 100))}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between rounded border border-slate-700/80 bg-slate-950/90 px-1.5 py-0.5 font-mono text-[9px] font-bold">
+                <div className="flex items-center justify-between rounded border border-slate-700/80 bg-slate-950/90 px-1 py-0.5 font-mono text-[8px] font-bold sm:px-1.5 sm:text-[9px]">
                   <span className="text-amber-300" title="Alive">
                     A:{hud.aliveCount}
                   </span>
@@ -641,9 +642,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                     {mins}:{secs}
                   </span>
                 </div>
-                <div className="flex items-center justify-between px-0.5 text-[8px] font-bold uppercase tracking-wider text-slate-300">
+                <div className="flex items-center justify-between px-0.5 text-[7.5px] font-bold uppercase tracking-wider text-slate-300 sm:text-[8px]">
                   <span className="truncate text-amber-300">
-                    Z{hud.zoneStage}/4 · {hud.district === 'LahaulSpiti' ? 'Spiti' : hud.district}
+                    Z{hud.zoneStage} {zMins}:{zSecs} · 4×4km
                   </span>
                   {settings.graphics.showFps && (
                     <span className="font-mono text-emerald-300">{hud.fps}F</span>
@@ -702,7 +703,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               return (
                 <div
                   key={mate.id}
-                  className="flex w-36 items-center justify-between gap-1.5 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[9px] sm:w-44"
+                  className="flex w-32 items-center justify-between gap-1 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]"
                 >
                   <div className="flex min-w-0 items-center gap-1">
                     <span
@@ -817,33 +818,56 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Center Directional Sound & Enemy Footstep Radar Ring */}
+      {/* Center Directional Gunfire & Enemy Footstep Radar Ring */}
       {onGroundCombat && hud.nearbyFootprints.length > 0 && (
         <div className="pointer-events-none fixed left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2">
-          <div className="relative h-44 w-44">
-            {hud.nearbyFootprints.slice(0, 6).map((fp, i) => {
-              const alpha = Math.max(0.28, 1 - fp.distM / 46);
-              const strokeCol =
-                fp.kind === 'gunfire' ? '#ef4444' : fp.kind === 'vehicle' ? '#38bdf8' : '#f97316';
+          <div className="relative h-48 w-48">
+            {hud.nearbyFootprints.slice(0, 7).map((fp, i) => {
+              const isGunfire = fp.kind === 'gunfire';
+              const alpha = isGunfire
+                ? Math.max(0.45, 1 - fp.distM / 80)
+                : Math.max(0.28, 1 - fp.distM / 46);
+              const strokeCol = isGunfire ? '#ef4444' : fp.kind === 'vehicle' ? '#38bdf8' : '#f97316';
               return (
                 <svg
                   key={`${fp.kind}_${i}`}
                   viewBox="0 0 160 160"
-                  className="absolute inset-0 h-44 w-44"
+                  className="absolute inset-0 h-48 w-48"
                   style={{
                     transform: `rotate(${fp.angleRelRad}rad)`,
                     opacity: alpha,
                   }}
                 >
                   <path
-                    d="M 60 14 A 68 68 0 0 1 100 14"
+                    d={isGunfire ? 'M 54 13 A 70 70 0 0 1 106 13' : 'M 60 16 A 68 68 0 0 1 100 16'}
                     fill="none"
                     stroke={strokeCol}
-                    strokeWidth="4.5"
+                    strokeWidth={isGunfire ? '5.5' : '4'}
                     strokeLinecap="round"
                   />
-                  <ellipse cx="77" cy="11" rx="2.1" ry="3.6" fill={strokeCol} />
-                  <ellipse cx="83" cy="13" rx="2.1" ry="3.6" fill={strokeCol} />
+                  {isGunfire ? (
+                    <g>
+                      <polygon points="80,2 84,12 76,12" fill="#fca5a5" stroke="#dc2626" strokeWidth="1" />
+                      <text
+                        x="80"
+                        y="24"
+                        textAnchor="middle"
+                        fontSize="7"
+                        fontWeight="900"
+                        fill="#fecaca"
+                        stroke="#020617"
+                        strokeWidth="1.2"
+                        paintOrder="stroke"
+                      >
+                        {fp.distM}m
+                      </text>
+                    </g>
+                  ) : (
+                    <>
+                      <ellipse cx="77" cy="12" rx="2.1" ry="3.6" fill={strokeCol} />
+                      <ellipse cx="83" cy="14" rx="2.1" ry="3.6" fill={strokeCol} />
+                    </>
+                  )}
                 </svg>
               );
             })}
@@ -1138,31 +1162,12 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Match Phase Banners: 45s Warmup -> 10s C-130 Plane Boarding -> 1400m Jump -> Parachute */}
+      {/* Match Phase Banners: 45s Warmup -> Direct C-130 Plane Flight -> 1400m Jump -> Parachute */}
       {hud.matchPhase === 'warmup' && (
-        <div className="fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
-          <div className="flex items-center gap-3 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-xl">
-            <span>Warmup · Boarding in {hud.phaseCountdownSec}s</span>
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onSkipWarmup}
-              className="pointer-events-auto rounded bg-amber-500 px-2.5 py-1 text-[10px] font-black text-slate-950 hover:bg-amber-400"
-            >
-              Board Plane Now
-            </button>
-          </div>
-        </div>
-      )}
-
-      {hud.matchPhase === 'boarding' && (
-        <div className="fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-sky-400/70 bg-slate-950/92 px-5 py-2 text-center shadow-xl">
-          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-sky-300">
-            <Plane className="h-4 w-4 text-amber-400" />
-            {hud.playersInPlane}/100 Players Boarded · Takeoff in {hud.phaseCountdownSec}s
-          </div>
-          <div className="text-[10px] text-slate-300">
-            Look around Himachal Pradesh in 360° · Pick your landing state
+        <div className="pointer-events-none fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
+          <div className="flex items-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-xl">
+            <Plane className="h-3.5 w-3.5 text-amber-400" />
+            <span>Warmup · Takeoff in {hud.phaseCountdownSec}s</span>
           </div>
         </div>
       )}
@@ -1345,7 +1350,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!isAirborne && !hud.inPlane && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-2.5 left-1/2 z-10 flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-1"
+          className="fixed bottom-1.5 left-1/2 z-10 flex max-w-[94vw] origin-bottom -translate-x-1/2 scale-[0.86] flex-col items-center gap-1 sm:bottom-2.5 sm:scale-100"
         >
           {/* Quick Scope Magnification Bar */}
           {scopeMenuOpen && settings.basic.quickScopeSwitch && (
@@ -1475,13 +1480,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => weaponId && onSelectSlot(slot)}
                   className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-extrabold transition ${
                     active
-                      ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                      ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.45)]'
                       : weaponId
-                      ? 'border-slate-600 bg-slate-950/90 text-slate-200 hover:border-amber-400/70'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-500'
+                      ? 'border-slate-600 bg-slate-950/95 text-slate-200 hover:border-amber-400/70'
+                      : 'border-slate-800 bg-slate-950/85 text-slate-400'
                   }`}
                 >
-                  <span className="rounded bg-slate-800 px-1 font-mono text-[8px] text-amber-300">
+                  <span
+                    className={`rounded px-1 font-mono text-[8px] ${
+                      active ? 'bg-slate-950 text-amber-300' : 'bg-slate-800 text-amber-300'
+                    }`}
+                  >
                     {label}
                   </span>
                   {weaponId ? (
@@ -1503,8 +1512,8 @@ export const GameHud: React.FC<GameHudProps> = ({
               onClick={() => onSelectSlot(0)}
               className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-extrabold uppercase transition ${
                 hud.activeSlot === 0 || hud.armedWeapon === null
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                  : 'border-slate-700 bg-slate-950/85 text-slate-400 hover:text-white'
+                  ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.45)]'
+                  : 'border-slate-700 bg-slate-950/95 text-slate-300 hover:text-white'
               }`}
               title="Holster Weapon / Fists [X]"
             >
@@ -1671,14 +1680,14 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!useMobileControls ? (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto fixed bottom-3 right-3 z-10 flex flex-col items-end gap-1.5"
+          className="pointer-events-auto fixed bottom-2.5 right-2.5 z-10 flex flex-col items-end gap-1"
         >
           {onGroundCombat && (
-            <div className="flex items-center gap-1.5">
+            <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"
                 onClick={onToggleCrouch}
-                className={`rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                className={`rounded border px-2 py-1 text-[9px] font-extrabold uppercase ${
                   hud.posture === 'crouch'
                     ? 'border-amber-400 bg-amber-500 text-slate-950'
                     : 'border-slate-600 bg-slate-950/90 text-slate-200'
@@ -1689,7 +1698,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleProne}
-                className={`rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                className={`rounded border px-2 py-1 text-[9px] font-extrabold uppercase ${
                   hud.posture === 'prone'
                     ? 'border-amber-400 bg-amber-500 text-slate-950'
                     : 'border-slate-600 bg-slate-950/90 text-slate-200'
@@ -1703,7 +1712,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     type="button"
                     onPointerDown={() => onPeek(-1, true)}
                     onPointerUp={() => settings.peekMode === 'hold' && onPeek(-1, false)}
-                    className={`rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                    className={`rounded border px-2 py-1 text-[9px] font-extrabold uppercase ${
                       hud.peekLean < -0.25
                         ? 'border-amber-400 bg-amber-500 text-slate-950'
                         : 'border-slate-600 bg-slate-950/90 text-slate-200'
@@ -1715,7 +1724,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     type="button"
                     onPointerDown={() => onPeek(1, true)}
                     onPointerUp={() => settings.peekMode === 'hold' && onPeek(1, false)}
-                    className={`rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                    className={`rounded border px-2 py-1 text-[9px] font-extrabold uppercase ${
                       hud.peekLean > 0.25
                         ? 'border-amber-400 bg-amber-500 text-slate-950'
                         : 'border-slate-600 bg-slate-950/90 text-slate-200'
@@ -1727,10 +1736,10 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
             </div>
           )}
-          <div className="pointer-events-none rounded bg-slate-950/85 px-2.5 py-1 text-[10px] font-medium tracking-wide text-slate-300">
+          <div className="pointer-events-none hidden max-w-[205px] rounded bg-slate-950/88 px-2 py-0.5 text-right text-[9px] font-medium leading-tight tracking-wide text-slate-300 lg:block">
             {hud.pointerLocked
-              ? 'WASD Move · C Crouch · Z Prone · Q/E Peek · V/RMB Scope · F Door/Loot/Car · Space Jump/Parachute · G/B Nades · R Reload/Revive'
-              : 'Click View for 360° Mouse Aim · C Crouch · Z Prone · Q/E Peek · F Door/Loot · Space Jump/Chute'}
+              ? 'WASD · V/RMB Scope · F Loot · Space Jump · R Reload'
+              : 'Click View: Aim · F Loot · Space Jump · G/B Nades'}
           </div>
         </div>
       ) : (
@@ -2295,60 +2304,62 @@ export const GameHud: React.FC<GameHudProps> = ({
                 );
               })()}
 
-              {/* Bottom-Right Rectangular Utility Action Tiles (MEDKIT / VEHICLE / VOICE CHAT) matching Reference Image 1 */}
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                className="pointer-events-auto fixed bottom-2.5 right-2.5 flex items-center gap-1.5"
-              >
-                <button
-                  type="button"
-                  onClick={onMedkit}
-                  className="flex flex-col items-center justify-center rounded border border-amber-400/60 bg-slate-950/88 px-2 py-1 text-[8px] font-black uppercase text-amber-200 active:scale-95"
-                >
-                  <HeartPulse className="h-3.5 w-3.5 text-amber-300" />
-                  <span>MEDKIT {hud.medkits > 0 ? `(${hud.medkits})` : ''}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={
-                    hud.nearbyDoor
-                      ? onToggleDoor
-                      : hud.nearbyVehicle
-                      ? onToggleVehicle
-                      : onInteract
-                  }
-                  className="flex flex-col items-center justify-center rounded border border-amber-400/60 bg-slate-950/88 px-2 py-1 text-[8px] font-black uppercase text-amber-200 active:scale-95"
-                >
-                  {hud.nearbyDoor ? (
-                    <DoorOpen className="h-3.5 w-3.5 text-amber-300" />
-                  ) : (
-                    <Car className="h-3.5 w-3.5 text-amber-300" />
-                  )}
-                  <span>
-                    {hud.nearbyDoor
-                      ? 'DOOR'
-                      : hud.nearbyLoot
-                      ? 'LOOT'
-                      : 'VEHICLE'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onToggleMic}
-                  className={`flex flex-col items-center justify-center rounded border px-2 py-1 text-[8px] font-black uppercase active:scale-95 ${
-                    settings.micEnabled
-                      ? 'border-emerald-400 bg-emerald-950/85 text-emerald-200'
-                      : 'border-amber-400/60 bg-slate-950/88 text-amber-200'
-                  }`}
-                >
-                  {settings.micEnabled ? (
-                    <Mic className="h-3.5 w-3.5 text-emerald-300" />
-                  ) : (
-                    <MicOff className="h-3.5 w-3.5 text-amber-300" />
-                  )}
-                  <span>VOICE CHAT</span>
-                </button>
-              </div>
+              {/* Contextual Door & Drive Circular Mobile Buttons (non-overlapping layout coordinates) */}
+              {hud.nearbyDoor &&
+                (() => {
+                  const item = getLayout('door');
+                  if (!item || item.visible === false) return null;
+                  const sz = Math.round(42 * item.scale * mobileScale);
+                  return (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onToggleDoor();
+                      }}
+                      style={{
+                        left: `${item.xPct}%`,
+                        top: `${item.yPct}%`,
+                        width: `${sz}px`,
+                        height: `${sz}px`,
+                        opacity: item.opacity ?? 0.92,
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/88 text-amber-200 shadow-lg active:scale-95"
+                      aria-label="Open or Close Door"
+                    >
+                      <ControlButtonIcon id="door" className="h-[60%] w-[60%]" />
+                    </button>
+                  );
+                })()}
+
+              {(hud.nearbyVehicle || hud.inVehicle) &&
+                (() => {
+                  const item = getLayout('drive');
+                  if (!item || item.visible === false) return null;
+                  const sz = Math.round(44 * item.scale * mobileScale);
+                  return (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onToggleVehicle();
+                      }}
+                      style={{
+                        left: `${item.xPct}%`,
+                        top: `${item.yPct}%`,
+                        width: `${sz}px`,
+                        height: `${sz}px`,
+                        opacity: item.opacity ?? 0.92,
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-sky-400 bg-slate-950/88 text-sky-200 shadow-lg active:scale-95"
+                      aria-label="Drive or Exit Vehicle"
+                    >
+                      <ControlButtonIcon id="drive" className="h-[60%] w-[60%]" />
+                    </button>
+                  );
+                })()}
             </>
           )}
 

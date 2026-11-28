@@ -496,6 +496,19 @@ async function startServer() {
   const httpServer = http.createServer(app);
   attachMultiplayerServer(httpServer);
 
+  app.use((req, res, next) => {
+    if (
+      req.path === '/sw.js' ||
+      req.path === '/registerSW.js' ||
+      req.path === '/manifest.webmanifest' ||
+      req.path === '/index.html' ||
+      req.path === '/'
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+    next();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
@@ -517,18 +530,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use((req, res, next) => {
-      if (
-        req.path === '/sw.js' ||
-        req.path === '/registerSW.js' ||
-        req.path === '/manifest.webmanifest' ||
-        req.path === '/index.html' ||
-        req.path === '/'
-      ) {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      }
-      next();
-    });
     app.use(
       express.static(DIST_DIR, {
         setHeaders: (res, filePath) => {

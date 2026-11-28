@@ -1,0 +1,1529 @@
+import { groundHeightAt, riverCenterXAtZ } from './terrainMath.ts';
+import { HIMACHAL_DROP_ZONES, type IndoorSpot } from './types.ts';
+
+export interface ColliderBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY?: number;
+  topY: number;
+  kind?: 'wall' | 'door' | 'tree' | 'rock' | 'building';
+  doorId?: string;
+  // Exact Oriented Bounding Box (OBB) for rotated house walls, covers & doors
+  cx?: number;
+  cz?: number;
+  cos?: number;
+  sin?: number;
+  halfW?: number;
+  halfD?: number;
+}
+
+export interface WalkableFloorPad {
+  cx: number;
+  cz: number;
+  cos: number;
+  sin: number;
+  halfW: number;
+  halfD: number;
+  floorY: number;
+}
+
+export interface PahadiHouseSpec {
+  hx: number;
+  hy: number;
+  hz: number;
+  rotY: number;
+  snowy: boolean;
+  stories: 1 | 2;
+  width: number;
+  depth: number;
+  floorH: number;
+  doorLocalX: number;
+  doorId: string;
+  doorX: number;
+  doorY: number;
+  doorZ: number;
+  doorColliderIndex: number;
+}
+
+export interface WarehouseSpec {
+  wx: number;
+  wy: number;
+  wz: number;
+  rotY: number;
+  snowy: boolean;
+  width: number;
+  depth: number;
+  height: number;
+  frontDoorId: string;
+  frontDoorX: number;
+  frontDoorY: number;
+  frontDoorZ: number;
+  frontDoorColliderIndex: number;
+  backDoorId: string;
+  backDoorX: number;
+  backDoorY: number;
+  backDoorZ: number;
+  backDoorColliderIndex: number;
+}
+
+export interface WatchtowerSpec {
+  tx: number;
+  ty: number;
+  tz: number;
+  rotY: number;
+  snowy: boolean;
+  size: number;
+  deckHeight: number;
+}
+
+export interface TreePlacement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotX: number;
+  rotY: number;
+  seed: number;
+}
+
+export interface RockPlacement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  seed: number;
+}
+
+export interface WorldCollisionData {
+  colliders: ColliderBox[];
+  floorPads: WalkableFloorPad[];
+  indoorSpots: IndoorSpot[];
+  houses: PahadiHouseSpec[];
+  warehouses: WarehouseSpec[];
+  watchtowers: WatchtowerSpec[];
+  trees: TreePlacement[];
+  rocks: RockPlacement[];
+}
+
+function pushCollider(
+  colliders: ColliderBox[],
+  cx: number,
+  cz: number,
+  w: number,
+  d: number,
+  topY: number,
+  kind: ColliderBox['kind'] = 'wall',
+  doorId?: string,
+  minY?: number
+): number {
+  colliders.push({
+    minX: cx - w / 2,
+    maxX: cx + w / 2,
+    minZ: cz - d / 2,
+    maxZ: cz + d / 2,
+    minY,
+    topY,
+    kind,
+    doorId,
+  });
+  return colliders.length - 1;
+}
+
+function pushRotatedWallCollider(
+  colliders: ColliderBox[],
+  houseX: number,
+  houseZ: number,
+  rotY: number,
+  localX: number,
+  localZ: number,
+  w: number,
+  d: number,
+  topY: number,
+  kind: ColliderBox['kind'] = 'wall',
+  doorId?: string,
+  minY?: number
+): { wx: number; wz: number; colliderIndex: number } {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const wx = houseX + localX * cos + localZ * sin;
+  const wz = houseZ - localX * sin + localZ * cos;
+  const absCos = Math.abs(cos);
+  const absSin = Math.abs(sin);
+  const aw = w * absCos + d * absSin;
+  const ad = w * absSin + d * absCos;
+  colliders.push({
+    minX: wx - aw / 2,
+    maxX: wx + aw / 2,
+    minZ: wz - ad / 2,
+    maxZ: wz + ad / 2,
+    minY,
+    topY,
+    kind,
+    doorId,
+    cx: wx,
+    cz: wz,
+    cos,
+    sin,
+    halfW: w / 2,
+    halfD: d / 2,
+  });
+  return { wx, wz, colliderIndex: colliders.length - 1 };
+}
+
+function pushRotatedFloorPad(
+  floorPads: WalkableFloorPad[],
+  originX: number,
+  originZ: number,
+  rotY: number,
+  localX: number,
+  localZ: number,
+  w: number,
+  d: number,
+  floorY: number
+): void {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const cx = originX + localX * cos + localZ * sin;
+  const cz = originZ - localX * sin + localZ * cos;
+  floorPads.push({
+    cx,
+    cz,
+    cos,
+    sin,
+    halfW: w / 2,
+    halfD: d / 2,
+    floorY,
+  });
+}
+
+function localToWorldXZ(
+  ox: number,
+  oz: number,
+  rotY: number,
+  lx: number,
+  lz: number
+): { x: number; z: number } {
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  return {
+    x: ox + lx * cos + lz * sin,
+    z: oz - lx * sin + lz * cos,
+  };
+}
+
+/**
+ * Adds a windowed wall segment along X (horizontal in local house coordinates) or Z (vertical).
+ * Leaves an open rectangular window gap between [baseY + 1.05, baseY + 2.38] so players & bots
+ * can see and shoot clearly through windows while sill blocks low hits.
+ */
+function pushWindowedWallX(
+  colliders: ColliderBox[],
+  hx: number,
+  hz: number,
+  rotY: number,
+  centerX: number,
+  localZ: number,
+  totalW: number,
+  wallT: number,
+  winW: number,
+  baseY: number,
+  floorH: number,
+  grounded: boolean
+): void {
+  const pillarW = (totalW - winW) / 2;
+  const minWallY = grounded ? undefined : baseY - 0.35;
+  const topY = baseY + floorH;
+  if (pillarW > 0.2) {
+    pushRotatedWallCollider(
+      colliders,
+      hx,
+      hz,
+      rotY,
+      centerX - winW / 2 - pillarW / 2,
+      localZ,
+      pillarW,
+      wallT,
+      topY,
+      'wall',
+      undefined,
+      minWallY
+    );
+    pushRotatedWallCollider(
+      colliders,
+      hx,
+      hz,
+      rotY,
+      centerX + winW / 2 + pillarW / 2,
+      localZ,
+      pillarW,
+      wallT,
+      topY,
+      'wall',
+      undefined,
+      minWallY
+    );
+  }
+  // Sill (blocks walking & protects crouch/prone)
+  pushRotatedWallCollider(
+    colliders,
+    hx,
+    hz,
+    rotY,
+    centerX,
+    localZ,
+    winW + 0.1,
+    wallT,
+    baseY + 1.05,
+    'wall',
+    undefined,
+    minWallY
+  );
+  // Header above window
+  pushRotatedWallCollider(
+    colliders,
+    hx,
+    hz,
+    rotY,
+    centerX,
+    localZ,
+    winW + 0.1,
+    wallT,
+    topY,
+    'wall',
+    undefined,
+    baseY + 2.38
+  );
+}
+
+function pushWindowedWallZ(
+  colliders: ColliderBox[],
+  hx: number,
+  hz: number,
+  rotY: number,
+  localX: number,
+  centerZ: number,
+  totalD: number,
+  wallT: number,
+  winD: number,
+  baseY: number,
+  floorH: number,
+  grounded: boolean
+): void {
+  const pillarD = (totalD - winD) / 2;
+  const minWallY = grounded ? undefined : baseY - 0.35;
+  const topY = baseY + floorH;
+  if (pillarD > 0.2) {
+    pushRotatedWallCollider(
+      colliders,
+      hx,
+      hz,
+      rotY,
+      localX,
+      centerZ - winD / 2 - pillarD / 2,
+      wallT,
+      pillarD,
+      topY,
+      'wall',
+      undefined,
+      minWallY
+    );
+    pushRotatedWallCollider(
+      colliders,
+      hx,
+      hz,
+      rotY,
+      localX,
+      centerZ + winD / 2 + pillarD / 2,
+      wallT,
+      pillarD,
+      topY,
+      'wall',
+      undefined,
+      minWallY
+    );
+  }
+  pushRotatedWallCollider(
+    colliders,
+    hx,
+    hz,
+    rotY,
+    localX,
+    centerZ,
+    wallT,
+    winD + 0.1,
+    baseY + 1.05,
+    'wall',
+    undefined,
+    minWallY
+  );
+  pushRotatedWallCollider(
+    colliders,
+    hx,
+    hz,
+    rotY,
+    localX,
+    centerZ,
+    wallT,
+    winD + 0.1,
+    topY,
+    'wall',
+    undefined,
+    baseY + 2.38
+  );
+}
+
+export function getFloorPadHeightAt(
+  x: number,
+  z: number,
+  pads: WalkableFloorPad[],
+  currentY?: number
+): number | null {
+  let maxFloor: number | null = null;
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    // Multi-story support: ignore upper floors/decks that are far above the entity's current feet
+    if (currentY !== undefined && p.floorY > currentY + 1.35) continue;
+    const dx = x - p.cx;
+    const dz = z - p.cz;
+    if (Math.abs(dx) > p.halfW + p.halfD || Math.abs(dz) > p.halfW + p.halfD) continue;
+    const lx = dx * p.cos - dz * p.sin;
+    const lz = dx * p.sin + dz * p.cos;
+    if (Math.abs(lx) <= p.halfW && Math.abs(lz) <= p.halfD) {
+      if (maxFloor === null || p.floorY > maxFloor) {
+        maxFloor = p.floorY;
+      }
+    }
+  }
+  return maxFloor;
+}
+
+export function buildWorldCollisionData(): WorldCollisionData {
+  const colliders: ColliderBox[] = [];
+  const floorPads: WalkableFloorPad[] = [];
+  const indoorSpots: IndoorSpot[] = [];
+  const houses: PahadiHouseSpec[] = [];
+  const warehouses: WarehouseSpec[] = [];
+  const watchtowers: WatchtowerSpec[] = [];
+  const trees: TreePlacement[] = [];
+  const rocks: RockPlacement[] = [];
+
+  // 1. Shimla Plaza & Church Buildings (168, -152)
+  {
+    const sx = 168;
+    const sz = -152;
+    const sy = groundHeightAt(sx, sz);
+    floorPads.push({
+      cx: sx,
+      cz: sz,
+      cos: 1,
+      sin: 0,
+      halfW: 24,
+      halfD: 19,
+      floorY: sy + 0.91,
+    });
+    for (let i = -1; i <= 1; i += 2) {
+      pushCollider(colliders, sx + i * 16, sz + 6, 9.8, 7.3, sy + 7.5, 'building');
+    }
+    pushCollider(colliders, sx, sz - 3, 10.6, 18.6, sy + 11, 'building');
+    pushCollider(colliders, sx, sz + 7.2, 6.2, 6.2, sy + 18, 'building');
+    pushCollider(colliders, sx - 16, sz - 10, 8.4, 7.4, sy + 5.2, 'building');
+  }
+
+  // 2. Manali Temple & Pylon (-172, -168)
+  {
+    const mx = -172;
+    const mz = -168;
+    const my = groundHeightAt(mx, mz);
+    pushCollider(colliders, mx, mz, 13.4, 13.4, my + 8.5, 'building');
+    pushCollider(colliders, mx - 20, mz - 12, 2.8, 2.8, my + 18, 'building');
+  }
+
+  // 3. Kangra Ancient Stone Fort & TDM Courtyard Crates (-176, +36)
+  {
+    const kx = -176;
+    const kz = 36;
+    const ky = groundHeightAt(kx, kz);
+    const wallSpecs = [
+      { x: 0, z: -15, w: 30, d: 3.2, h: 7.5 },
+      { x: -10, z: 15, w: 10, d: 3.2, h: 7.5 },
+      { x: 10, z: 15, w: 10, d: 3.2, h: 7.5 },
+      { x: -15, z: 0, w: 3.2, d: 30, h: 7.5 },
+      { x: 15, z: 0, w: 3.2, d: 30, h: 7.5 },
+    ];
+    for (const ws of wallSpecs) {
+      pushCollider(colliders, kx + ws.x, kz + ws.z, ws.w + 0.4, ws.d + 0.4, ky + ws.h, 'wall');
+    }
+    for (const cx of [-15, 15]) {
+      for (const cz of [-15, 15]) {
+        pushCollider(colliders, kx + cx, kz + cz, 6.8, 6.8, ky + 11.5, 'building');
+      }
+    }
+    pushCollider(colliders, kx, kz - 2, 8.4, 8.4, ky + 9.5, 'building');
+    const crateOffsets = [
+      { x: -8.5, z: 6.5, h: 2.1 },
+      { x: 8.5, z: 6.5, h: 2.1 },
+      { x: -8.5, z: -9.5, h: 2.1 },
+      { x: 8.5, z: -9.5, h: 2.1 },
+    ];
+    for (const co of crateOffsets) {
+      pushCollider(colliders, kx + co.x, kz + co.z, 3.3, 2.3, ky + co.h + 0.1, 'wall');
+    }
+  }
+
+  // 4. Sujanpur Tira Palace & Chaugan Cover Ring
+  {
+    const tx = 0;
+    const tz = -68;
+    const ty = groundHeightAt(tx, tz);
+    pushCollider(colliders, tx, tz, 24.4, 12.4, ty + 6.5, 'building');
+
+    const cy = groundHeightAt(0, -12);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const bx = Math.cos(a) * 16;
+      const bz = -12 + Math.sin(a) * 16;
+      const rot = a + Math.PI / 2;
+      pushRotatedWallCollider(colliders, bx, bz, rot, 0, 0, 4.45, 1.45, cy + 2.3, 'wall');
+    }
+  }
+
+  // 5. Hamirpur Ridge Compound & Water Tower (+168, +48)
+  {
+    const hx = 168;
+    const hz = 48;
+    const hy = groundHeightAt(hx, hz);
+    for (const off of [{ x: -11, z: -7 }, { x: 11, z: 7 }]) {
+      pushCollider(colliders, hx + off.x, hz + off.z, 11.4, 7.9, hy + 5.8, 'building');
+    }
+    pushCollider(colliders, hx, hz - 10, 5.8, 5.8, hy + 15, 'building');
+  }
+
+  // 6. Una Steel River Bridge Rails & Supply Containers
+  {
+    const rx = riverCenterXAtZ(144);
+    for (const side of [-4.6, 4.6]) {
+      pushCollider(colliders, rx, 144 + side, 46, 0.75, 8.5, 'wall');
+    }
+    const ux = 6;
+    const uz = 184;
+    const uy = groundHeightAt(ux, uz);
+    for (let i = 0; i < 3; i++) {
+      const cx = ux + (i - 1) * 14;
+      const cz = uz + (i % 2 === 0 ? -6 : 7);
+      pushCollider(colliders, cx, cz, 8.8, 4.1, uy + 3.8, 'building');
+    }
+  }
+
+  // 7. Multi-Story Double-Room Enterable Pahadi Houses with Stairs, Windows & Doors (all 13 districts)
+  let doorSeq = 0;
+  const wallT = 0.48;
+  const doorW = 2.1;
+  const floorH = 3.8;
+
+  for (const dz of HIMACHAL_DROP_ZONES) {
+    const snowy =
+      dz.id === 'Shimla' ||
+      dz.id === 'Manali' ||
+      dz.id === 'LahaulSpiti' ||
+      dz.id === 'Kinnaur' ||
+      dz.id === 'Chamba';
+    const houseSpots: Array<{ dx: number; dz: number; rot: number; stories: 1 | 2 }> = [
+      { dx: -27, dz: 19, rot: 0.38, stories: 2 },
+      { dx: 27, dz: -21, rot: -0.68, stories: 2 },
+      { dx: -21, dz: -27, rot: 1.32, stories: 1 },
+    ];
+
+    for (const s of houseSpots) {
+      const stories = s.stories;
+      const W = stories === 2 ? 10.4 : 9.4;
+      const D = stories === 2 ? 8.4 : 7.2;
+      const doorLocalX = -2.1;
+      const hx = dz.x + s.dx;
+      const hz = dz.z + s.dz;
+      const rotY = s.rot;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+
+      let maxCornerY = groundHeightAt(hx, hz);
+      for (const cx of [-W / 2, 0, W / 2]) {
+        for (const cz of [-D / 2, 0, D / 2]) {
+          const wx = hx + cx * cosR + cz * sinR;
+          const wz = hz - cx * sinR + cz * cosR;
+          maxCornerY = Math.max(maxCornerY, groundHeightAt(wx, wz));
+        }
+      }
+      const hy = maxCornerY;
+      const y1 = hy + 0.36;
+      const y2 = hy + 0.36 + floorH; // +4.16m for 2nd floor
+
+      // Ground Floor Pad (+ front stoop)
+      pushRotatedFloorPad(floorPads, hx, hz, rotY, 0, 0.35, W - 0.1, D + 1.2, y1);
+
+      // 1F Exterior Walls with Real Windows!
+      // Front wall (+Z): split around door at doorLocalX = -2.1 (door span: -3.15 .. -1.05)
+      const leftFrontW = doorLocalX - doorW / 2 - (-W / 2);
+      const rightFrontW = W / 2 - (doorLocalX + doorW / 2);
+      if (leftFrontW > 0.25) {
+        pushRotatedWallCollider(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          -W / 2 + leftFrontW / 2,
+          D / 2 - wallT / 2,
+          leftFrontW,
+          wallT + 0.16,
+          y1 + floorH,
+          'wall'
+        );
+      }
+      // Front-right wall segment gets a window overlooking the street!
+      const rightFrontCenterX = doorLocalX + doorW / 2 + rightFrontW / 2;
+      pushWindowedWallX(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        rightFrontCenterX,
+        D / 2 - wallT / 2,
+        rightFrontW,
+        wallT + 0.16,
+        Math.min(2.3, rightFrontW - 1.1),
+        y1,
+        floorH,
+        true
+      );
+      // Lintel above front door
+      pushRotatedWallCollider(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        doorLocalX,
+        D / 2 - wallT / 2,
+        doorW + 0.2,
+        wallT + 0.16,
+        y1 + floorH,
+        'wall',
+        undefined,
+        y1 + 2.85
+      );
+
+      // 1F Back wall (-Z): double windows (one in Left room, one in Right room)
+      pushWindowedWallX(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        -W / 4,
+        -D / 2 + wallT / 2,
+        W / 2,
+        wallT + 0.16,
+        2.1,
+        y1,
+        floorH,
+        true
+      );
+      pushWindowedWallX(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        W / 4,
+        -D / 2 + wallT / 2,
+        W / 2,
+        wallT + 0.16,
+        2.1,
+        y1,
+        floorH,
+        true
+      );
+
+      // 1F Left & Right side walls with centered windows
+      pushWindowedWallZ(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        -W / 2 + wallT / 2,
+        0,
+        D,
+        wallT + 0.16,
+        2.3,
+        y1,
+        floorH,
+        true
+      );
+      pushWindowedWallZ(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        W / 2 - wallT / 2,
+        0,
+        D,
+        wallT + 0.16,
+        2.3,
+        y1,
+        floorH,
+        true
+      );
+
+      // 1F Interior Double-Room Divider Wall along X = +0.2 with a 2.3m open archway in middle!
+      const archHalf = 1.15;
+      const divSegD = (D - wallT * 2) / 2 - archHalf;
+      if (divSegD > 0.35) {
+        pushRotatedWallCollider(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          0.2,
+          -D / 2 + wallT + divSegD / 2,
+          0.36,
+          divSegD,
+          y1 + floorH,
+          'wall'
+        );
+        pushRotatedWallCollider(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          0.2,
+          D / 2 - wallT - divSegD / 2,
+          0.36,
+          divSegD,
+          y1 + floorH,
+          'wall'
+        );
+      }
+
+      // Front Hinged Door (swings inward +PI*0.54 in landmarks.ts)
+      const doorId = `door_${doorSeq++}`;
+      const doorInfo = pushRotatedWallCollider(
+        colliders,
+        hx,
+        hz,
+        rotY,
+        doorLocalX,
+        D / 2 - wallT / 2,
+        doorW + 0.1,
+        0.44,
+        y1 + 2.85,
+        'door',
+        doorId,
+        y1 - 0.15
+      );
+
+      // 1F Room 1 & Room 2 Indoor Spots
+      const r1 = localToWorldXZ(hx, hz, rotY, -1.6, 1.4);
+      const r2 = localToWorldXZ(hx, hz, rotY, W / 4 + 0.4, 0.0);
+      indoorSpots.push({ x: r1.x, y: y1, z: r1.z, kind: 'house_1f' });
+      indoorSpots.push({ x: r2.x, y: y1, z: r2.z, kind: 'house_1f' });
+
+      if (stories === 2) {
+        // Walkable Interior Staircase in back-left bay (localX = -3.45, width = 1.75)
+        // 10 smooth steps ascending from z = +1.3 (y1 + 0.38) up to z = -2.3 (y2)
+        const stairSteps = 10;
+        const stairStartZ = 1.3;
+        const stairEndZ = -2.3;
+        const stepSpan = (stairStartZ - stairEndZ) / stairSteps;
+        for (let st = 1; st <= stairSteps; st++) {
+          const frac = st / stairSteps;
+          const sz = stairStartZ - (st - 0.5) * stepSpan;
+          const sy = y1 + frac * floorH;
+          pushRotatedFloorPad(floorPads, hx, hz, rotY, -3.45, sz, 1.85, stepSpan + 0.45, sy);
+        }
+
+        // 2nd Floor Walkable Slabs (leaving stairwell opening [-4.45..-2.35, -2.5..+1.5] open!)
+        // Right half (x: -2.2 .. +W/2, z: -D/2 .. +D/2)
+        const rightHalfW = W / 2 - -2.25;
+        pushRotatedFloorPad(
+          floorPads,
+          hx,
+          hz,
+          rotY,
+          -2.25 + rightHalfW / 2,
+          0,
+          rightHalfW,
+          D - 0.15,
+          y2
+        );
+        // Back-left top landing (x: -W/2 .. -2.25, z: -D/2 .. -2.1)
+        pushRotatedFloorPad(floorPads, hx, hz, rotY, -3.7, -3.15, 2.9, 2.1, y2);
+        // Front-left balcony landing (x: -W/2 .. -2.25, z: +1.5 .. +D/2)
+        pushRotatedFloorPad(floorPads, hx, hz, rotY, -3.7, 2.85, 2.9, 2.6, y2);
+
+        // 2F Exterior Walls with Windows (minY = y2 - 0.25 so 1F is completely unobstructed!)
+        pushWindowedWallX(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          -W / 4,
+          D / 2 - wallT / 2,
+          W / 2,
+          wallT + 0.16,
+          2.2,
+          y2,
+          floorH,
+          false
+        );
+        pushWindowedWallX(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          W / 4,
+          D / 2 - wallT / 2,
+          W / 2,
+          wallT + 0.16,
+          2.2,
+          y2,
+          floorH,
+          false
+        );
+        pushWindowedWallX(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          -W / 4,
+          -D / 2 + wallT / 2,
+          W / 2,
+          wallT + 0.16,
+          2.2,
+          y2,
+          floorH,
+          false
+        );
+        pushWindowedWallX(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          W / 4,
+          -D / 2 + wallT / 2,
+          W / 2,
+          wallT + 0.16,
+          2.2,
+          y2,
+          floorH,
+          false
+        );
+        pushWindowedWallZ(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          -W / 2 + wallT / 2,
+          0,
+          D,
+          wallT + 0.16,
+          2.4,
+          y2,
+          floorH,
+          false
+        );
+        pushWindowedWallZ(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          W / 2 - wallT / 2,
+          0,
+          D,
+          wallT + 0.16,
+          2.4,
+          y2,
+          floorH,
+          false
+        );
+
+        // 2F Interior Double-Room Divider Wall with open archway
+        if (divSegD > 0.35) {
+          pushRotatedWallCollider(
+            colliders,
+            hx,
+            hz,
+            rotY,
+            0.2,
+            -D / 2 + wallT + divSegD / 2,
+            0.36,
+            divSegD,
+            y2 + floorH,
+            'wall',
+            undefined,
+            y2 - 0.2
+          );
+          pushRotatedWallCollider(
+            colliders,
+            hx,
+            hz,
+            rotY,
+            0.2,
+            D / 2 - wallT - divSegD / 2,
+            0.36,
+            divSegD,
+            y2 + floorH,
+            'wall',
+            undefined,
+            y2 - 0.2
+          );
+        }
+
+        // 2F Overhead Roof Slab
+        pushRotatedWallCollider(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          0,
+          0,
+          W + 0.9,
+          D + 0.9,
+          y2 + floorH + 2.8,
+          'building',
+          undefined,
+          y2 + floorH + 0.15
+        );
+
+        const r2f = localToWorldXZ(hx, hz, rotY, 2.5, 0.4);
+        const r2fB = localToWorldXZ(hx, hz, rotY, -1.2, -2.5);
+        indoorSpots.push({ x: r2f.x, y: y2, z: r2f.z, kind: 'house_2f' });
+        indoorSpots.push({ x: r2fB.x, y: y2, z: r2fB.z, kind: 'house_2f' });
+      } else {
+        // 1-Story Overhead Roof Slab
+        pushRotatedWallCollider(
+          colliders,
+          hx,
+          hz,
+          rotY,
+          0,
+          0,
+          W + 0.8,
+          D + 0.8,
+          y1 + floorH + 2.6,
+          'building',
+          undefined,
+          y1 + floorH + 0.15
+        );
+      }
+
+      houses.push({
+        hx,
+        hy,
+        hz,
+        rotY,
+        snowy,
+        stories,
+        width: W,
+        depth: D,
+        floorH,
+        doorLocalX,
+        doorId,
+        doorX: doorInfo.wx,
+        doorY: y1 + 1.2,
+        doorZ: doorInfo.wz,
+        doorColliderIndex: doorInfo.colliderIndex,
+      });
+    }
+  }
+
+  // 8. Tactical Enterable Warehouses (6 Districts: Shimla, Manali, Kangra, Mandi, Sujanpur, Una)
+  {
+    const whPlacements: Array<{ wx: number; wz: number; rot: number; snowy: boolean }> = [
+      { wx: 136, wz: -136, rot: 0.22, snowy: true },
+      { wx: -144, wz: -156, rot: -0.42, snowy: true },
+      { wx: -152, wz: 12, rot: 0.15, snowy: false },
+      { wx: 76, wz: -38, rot: -0.35, snowy: false },
+      { wx: 28, wz: -36, rot: 0.55, snowy: false },
+      { wx: -20, wz: 162, rot: -0.2, snowy: false },
+    ];
+    const whW = 14.0;
+    const whD = 9.6;
+    const whH = 5.2;
+    const whDoorW = 2.8;
+    const whFrontSideW = (whW - whDoorW) / 2;
+
+    for (const wp of whPlacements) {
+      const cosR = Math.cos(wp.rot);
+      const sinR = Math.sin(wp.rot);
+      let maxCornerY = groundHeightAt(wp.wx, wp.wz);
+      for (const cx of [-whW / 2, 0, whW / 2]) {
+        for (const cz of [-whD / 2, 0, whD / 2]) {
+          const p = localToWorldXZ(wp.wx, wp.wz, wp.rot, cx, cz);
+          maxCornerY = Math.max(maxCornerY, groundHeightAt(p.x, p.z));
+        }
+      }
+      const wy = maxCornerY;
+      const floorY = wy + 0.36;
+      pushRotatedFloorPad(floorPads, wp.wx, wp.wz, wp.rot, 0, 0, whW - 0.1, whD + 1.4, floorY);
+
+      // Side walls with high window gaps
+      pushWindowedWallZ(colliders, wp.wx, wp.wz, wp.rot, -whW / 2 + 0.25, 0, whD, 0.55, 3.0, floorY, whH, true);
+      pushWindowedWallZ(colliders, wp.wx, wp.wz, wp.rot, whW / 2 - 0.25, 0, whD, 0.55, 3.0, floorY, whH, true);
+
+      // Front & Back walls with 2.8m center doors
+      for (const zSign of [1, -1]) {
+        const zWall = zSign * (whD / 2 - 0.25);
+        pushRotatedWallCollider(
+          colliders,
+          wp.wx,
+          wp.wz,
+          wp.rot,
+          -whDoorW / 2 - whFrontSideW / 2,
+          zWall,
+          whFrontSideW,
+          0.55,
+          floorY + whH,
+          'wall'
+        );
+        pushRotatedWallCollider(
+          colliders,
+          wp.wx,
+          wp.wz,
+          wp.rot,
+          whDoorW / 2 + whFrontSideW / 2,
+          zWall,
+          whFrontSideW,
+          0.55,
+          floorY + whH,
+          'wall'
+        );
+        pushRotatedWallCollider(
+          colliders,
+          wp.wx,
+          wp.wz,
+          wp.rot,
+          0,
+          zWall,
+          whDoorW + 0.2,
+          0.55,
+          floorY + whH,
+          'wall',
+          undefined,
+          floorY + 3.2
+        );
+      }
+
+      // Roof
+      pushRotatedWallCollider(
+        colliders,
+        wp.wx,
+        wp.wz,
+        wp.rot,
+        0,
+        0,
+        whW + 0.9,
+        whD + 0.9,
+        floorY + whH + 2.2,
+        'building',
+        undefined,
+        floorY + whH + 0.15
+      );
+
+      // Interior cover crates
+      for (const cr of [
+        { x: -3.8, z: -1.6 },
+        { x: 3.8, z: 1.6 },
+      ]) {
+        pushRotatedWallCollider(colliders, wp.wx, wp.wz, wp.rot, cr.x, cr.z, 2.2, 1.6, floorY + 1.65, 'wall');
+      }
+
+      const frontDoorId = `door_${doorSeq++}`;
+      const fDoor = pushRotatedWallCollider(
+        colliders,
+        wp.wx,
+        wp.wz,
+        wp.rot,
+        0,
+        whD / 2 - 0.25,
+        whDoorW + 0.1,
+        0.48,
+        floorY + 3.2,
+        'door',
+        frontDoorId,
+        floorY - 0.15
+      );
+
+      const backDoorId = `door_${doorSeq++}`;
+      const bDoor = pushRotatedWallCollider(
+        colliders,
+        wp.wx,
+        wp.wz,
+        wp.rot,
+        0,
+        -whD / 2 + 0.25,
+        whDoorW + 0.1,
+        0.48,
+        floorY + 3.2,
+        'door',
+        backDoorId,
+        floorY - 0.15
+      );
+
+      const s1 = localToWorldXZ(wp.wx, wp.wz, wp.rot, -2.4, 2.2);
+      const s2 = localToWorldXZ(wp.wx, wp.wz, wp.rot, 2.4, -2.2);
+      indoorSpots.push({ x: s1.x, y: floorY, z: s1.z, kind: 'warehouse' });
+      indoorSpots.push({ x: s2.x, y: floorY, z: s2.z, kind: 'warehouse' });
+
+      warehouses.push({
+        wx: wp.wx,
+        wy,
+        wz: wp.wz,
+        rotY: wp.rot,
+        snowy: wp.snowy,
+        width: whW,
+        depth: whD,
+        height: whH,
+        frontDoorId,
+        frontDoorX: fDoor.wx,
+        frontDoorY: floorY + 1.4,
+        frontDoorZ: fDoor.wz,
+        frontDoorColliderIndex: fDoor.colliderIndex,
+        backDoorId,
+        backDoorX: bDoor.wx,
+        backDoorY: floorY + 1.4,
+        backDoorZ: bDoor.wz,
+        backDoorColliderIndex: bDoor.colliderIndex,
+      });
+    }
+  }
+
+  // 9. Climbable Tactical Sniper Watchtowers ("Taweres") across 8 Himachal Strategic Points
+  {
+    const towerPlacements: Array<{ tx: number; tz: number; rot: number; snowy: boolean }> = [
+      { tx: 142, tz: -178, rot: 0.4, snowy: true },
+      { tx: -196, wz: -145, tz: -145, rot: -0.5, snowy: true } as { tx: number; tz: number; rot: number; snowy: boolean },
+      { tx: -150, tz: 62, rot: 0.2, snowy: false },
+      { tx: -116, tz: -56, rot: 1.1, snowy: false },
+      { tx: 26, tz: -28, rot: -0.7, snowy: false },
+      { tx: 142, tz: 24, rot: 0.85, snowy: false },
+      { tx: -48, tz: 92, rot: -0.35, snowy: false },
+      { tx: 118, tz: 148, rot: 0.15, snowy: false },
+    ];
+    const tSize = 4.8;
+    const deckHeight = 4.4;
+
+    for (const tp of towerPlacements) {
+      const ty = groundHeightAt(tp.tx, tp.tz);
+      const deckY = ty + deckHeight;
+
+      // Ground base pad & elevated sniper platform pad
+      pushRotatedFloorPad(floorPads, tp.tx, tp.tz, tp.rot, 0, 0, tSize + 0.4, tSize + 0.4, ty + 0.3);
+      pushRotatedFloorPad(floorPads, tp.tx, tp.tz, tp.rot, 0, 0, tSize, tSize, deckY);
+
+      // Exterior walkable staircase ascending along +X side from z = +2.6 (ground) to z = -2.2 (deckY)
+      const stairX = tSize / 2 + 1.15;
+      const numSteps = 12;
+      const zStart = 2.6;
+      const zEnd = -2.0;
+      const dzStep = (zStart - zEnd) / numSteps;
+      for (let st = 1; st <= numSteps; st++) {
+        const sy = ty + 0.3 + (st / numSteps) * (deckHeight - 0.3);
+        const sz = zStart - (st - 0.5) * dzStep;
+        pushRotatedFloorPad(floorPads, tp.tx, tp.tz, tp.rot, stairX, sz, 1.9, dzStep + 0.45, sy);
+      }
+      // Top entry bridge from stair top onto tower deck (around x = +1.9, z = -1.6)
+      pushRotatedFloorPad(floorPads, tp.tx, tp.tz, tp.rot, tSize / 2 + 0.4, -1.5, 1.8, 1.9, deckY);
+
+      // 4 Corner Support Pillars (grounded, thin so ground center is open)
+      for (const px of [-tSize / 2 + 0.3, tSize / 2 - 0.3]) {
+        for (const pz of [-tSize / 2 + 0.3, tSize / 2 - 0.3]) {
+          pushRotatedWallCollider(colliders, tp.tx, tp.tz, tp.rot, px, pz, 0.55, 0.55, deckY + 3.6, 'wall');
+        }
+      }
+
+      // Waist-height sniper cover parapets on deck (1.05m tall above deckY)
+      pushRotatedWallCollider(
+        colliders,
+        tp.tx,
+        tp.tz,
+        tp.rot,
+        0,
+        -tSize / 2 + 0.2,
+        tSize,
+        0.38,
+        deckY + 1.05,
+        'wall',
+        undefined,
+        deckY - 0.15
+      );
+      pushRotatedWallCollider(
+        colliders,
+        tp.tx,
+        tp.tz,
+        tp.rot,
+        0,
+        tSize / 2 - 0.2,
+        tSize,
+        0.38,
+        deckY + 1.05,
+        'wall',
+        undefined,
+        deckY - 0.15
+      );
+      pushRotatedWallCollider(
+        colliders,
+        tp.tx,
+        tp.tz,
+        tp.rot,
+        -tSize / 2 + 0.2,
+        0,
+        0.38,
+        tSize,
+        deckY + 1.05,
+        'wall',
+        undefined,
+        deckY - 0.15
+      );
+      // Partial parapet on +X side leaving entry gap near z = -1.5
+      pushRotatedWallCollider(
+        colliders,
+        tp.tx,
+        tp.tz,
+        tp.rot,
+        tSize / 2 - 0.2,
+        1.1,
+        0.38,
+        2.5,
+        deckY + 1.05,
+        'wall',
+        undefined,
+        deckY - 0.15
+      );
+
+      // Watchtower Overhead Roof Canopy
+      pushRotatedWallCollider(
+        colliders,
+        tp.tx,
+        tp.tz,
+        tp.rot,
+        0,
+        0,
+        tSize + 1.0,
+        tSize + 1.0,
+        deckY + 5.2,
+        'building',
+        undefined,
+        deckY + 3.2
+      );
+
+      indoorSpots.push({ x: tp.tx, y: deckY, z: tp.tz, kind: 'tower' });
+      watchtowers.push({
+        tx: tp.tx,
+        ty,
+        tz: tp.tz,
+        rotY: tp.rot,
+        snowy: tp.snowy,
+        size: tSize,
+        deckHeight,
+      });
+    }
+  }
+
+  // 10. Fixed Deterministic 250 Deodar Pine Trees (1:1 parity across Lite, HD & Server)
+  const TREE_TARGET = 250;
+  let attempts = 0;
+  while (trees.length < TREE_TARGET && attempts < 1900) {
+    attempts++;
+    const angle = attempts * 2.39996;
+    const rad = 32 + ((attempts * 17) % 226);
+    const tx = Math.cos(angle) * rad;
+    const tz = Math.sin(angle) * rad;
+
+    if (Math.abs(tx - riverCenterXAtZ(tz)) < 18) continue;
+    const nearTown = HIMACHAL_DROP_ZONES.some((d) => Math.hypot(tx - d.x, tz - d.z) < 35);
+    if (nearTown) continue;
+    if (getFloorPadHeightAt(tx, tz, floorPads) !== null) continue;
+
+    const ty = groundHeightAt(tx, tz);
+    if (ty < 1.5) continue;
+
+    const sc = 0.88 + ((attempts * 37) % 32) / 100;
+    trees.push({
+      x: tx,
+      y: ty - 0.15,
+      z: tz,
+      scale: sc,
+      rotX: ((attempts % 5) - 2) * 0.015,
+      rotY: (attempts * 1.1) % (Math.PI * 2),
+      seed: attempts,
+    });
+    pushCollider(colliders, tx, tz, 1.55 * sc, 1.55 * sc, ty + 5.2 * sc, 'tree');
+  }
+
+  // 11. Fixed Deterministic 115 Sculpted Granite Boulders (1:1 parity across Lite, HD & Server)
+  const ROCK_TARGET = 115;
+  let rAttempt = 0;
+  while (rocks.length < ROCK_TARGET && rAttempt < 600) {
+    rAttempt++;
+    const a = rAttempt * 1.618 * Math.PI * 2;
+    const r = 24 + ((rAttempt * 29) % 228);
+    const rx = Math.cos(a) * r;
+    const rz = Math.sin(a) * r;
+    const nearTown = HIMACHAL_DROP_ZONES.some((d) => Math.hypot(rx - d.x, rz - d.z) < 32);
+    if (nearTown) continue;
+    if (getFloorPadHeightAt(rx, rz, floorPads) !== null) continue;
+
+    const ry = groundHeightAt(rx, rz);
+    const sc = 0.75 + ((rAttempt * 19) % 65) / 100;
+    rocks.push({
+      x: rx,
+      y: ry - 0.25,
+      z: rz,
+      scale: sc,
+      rotY: rAttempt * 0.9,
+      seed: rAttempt,
+    });
+    pushCollider(colliders, rx, rz, 3.1 * sc, 2.8 * sc, ry + 2.6 * sc, 'rock');
+  }
+
+  return { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, trees, rocks };
+}
+
+export function resolveEntityCollisions(
+  colliders: ColliderBox[],
+  isDoorOpen: (doorId: string) => boolean,
+  nx: number,
+  nz: number,
+  py: number,
+  radius: number
+): { x: number; z: number } {
+  let rx = Math.max(-258, Math.min(258, nx));
+  let rz = Math.max(-258, Math.min(258, nz));
+
+  for (let pass = 0; pass < 4; pass++) {
+    for (let i = 0; i < colliders.length; i++) {
+      const b = colliders[i];
+      if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
+      if (b.minY !== undefined && py + 1.72 <= b.minY) continue;
+      if (py >= b.topY - 0.35) continue;
+
+      if (
+        b.cx !== undefined &&
+        b.cz !== undefined &&
+        b.cos !== undefined &&
+        b.sin !== undefined &&
+        b.halfW !== undefined &&
+        b.halfD !== undefined
+      ) {
+        const relX = rx - b.cx;
+        const relZ = rz - b.cz;
+        const lx = relX * b.cos - relZ * b.sin;
+        const lz = relX * b.sin + relZ * b.cos;
+        const limX = b.halfW + radius;
+        const limZ = b.halfD + radius;
+        if (Math.abs(lx) < limX && Math.abs(lz) < limZ) {
+          const penX = limX - Math.abs(lx);
+          const penZ = limZ - Math.abs(lz);
+          let pushLx = 0;
+          let pushLz = 0;
+          if (penX < penZ) {
+            pushLx = (lx >= 0 ? 1 : -1) * penX;
+          } else {
+            pushLz = (lz >= 0 ? 1 : -1) * penZ;
+          }
+          rx += pushLx * b.cos + pushLz * b.sin;
+          rz += -pushLx * b.sin + pushLz * b.cos;
+        }
+      } else if (
+        rx + radius > b.minX &&
+        rx - radius < b.maxX &&
+        rz + radius > b.minZ &&
+        rz - radius < b.maxZ
+      ) {
+        const dLeft = Math.abs(rx + radius - b.minX);
+        const dRight = Math.abs(b.maxX - (rx - radius));
+        const dTop = Math.abs(rz + radius - b.minZ);
+        const dBot = Math.abs(b.maxZ - (rz - radius));
+        const m = Math.min(dLeft, dRight, dTop, dBot);
+        if (m === dLeft) rx = b.minX - radius;
+        else if (m === dRight) rx = b.maxX + radius;
+        else if (m === dTop) rz = b.minZ - radius;
+        else rz = b.maxZ + radius;
+      }
+    }
+  }
+  return { x: rx, z: rz };
+}
+
+export function moveWithCollisions(
+  colliders: ColliderBox[],
+  isDoorOpen: (doorId: string) => boolean,
+  x: number,
+  z: number,
+  dx: number,
+  dz: number,
+  py: number,
+  radius: number
+): { x: number; z: number } {
+  const dist = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.min(8, Math.ceil(dist / 0.22)));
+  let cx = x;
+  let cz = z;
+  const stepX = dx / steps;
+  const stepZ = dz / steps;
+  for (let s = 0; s < steps; s++) {
+    const res = resolveEntityCollisions(colliders, isDoorOpen, cx + stepX, cz + stepZ, py, radius);
+    cx = res.x;
+    cz = res.z;
+  }
+  return { x: cx, z: cz };
+}
+
+export function raycastWorldObstacle(
+  colliders: ColliderBox[],
+  isDoorOpen: (doorId: string) => boolean,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+  terrainHeightFn: (x: number, z: number) => number = groundHeightAt,
+  minRayT = 0.08
+): number {
+  let bestT = maxDist;
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
+    const minY = b.minY ?? -20;
+    const maxY = b.topY;
+
+    let rox = ox;
+    let roz = oz;
+    let rdx = dx;
+    let rdz = dz;
+    let minX = b.minX;
+    let maxX = b.maxX;
+    let minZ = b.minZ;
+    let maxZ = b.maxZ;
+
+    if (
+      b.cx !== undefined &&
+      b.cz !== undefined &&
+      b.cos !== undefined &&
+      b.sin !== undefined &&
+      b.halfW !== undefined &&
+      b.halfD !== undefined
+    ) {
+      const relOx = ox - b.cx;
+      const relOz = oz - b.cz;
+      rox = relOx * b.cos - relOz * b.sin;
+      roz = relOx * b.sin + relOz * b.cos;
+      rdx = dx * b.cos - dz * b.sin;
+      rdz = dx * b.sin + dz * b.cos;
+      minX = -b.halfW;
+      maxX = b.halfW;
+      minZ = -b.halfD;
+      maxZ = b.halfD;
+    }
+
+    let tMin = minRayT;
+    let tMax = bestT;
+
+    if (Math.abs(rdx) < 1e-6) {
+      if (rox < minX || rox > maxX) continue;
+    } else {
+      const invX = 1 / rdx;
+      let t1 = (minX - rox) * invX;
+      let t2 = (maxX - rox) * invX;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) continue;
+    }
+
+    if (Math.abs(dy) < 1e-6) {
+      if (oy < minY || oy > maxY) continue;
+    } else {
+      const invY = 1 / dy;
+      let t1 = (minY - oy) * invY;
+      let t2 = (maxY - oy) * invY;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) continue;
+    }
+
+    if (Math.abs(rdz) < 1e-6) {
+      if (roz < minZ || roz > maxZ) continue;
+    } else {
+      const invZ = 1 / rdz;
+      let t1 = (minZ - roz) * invZ;
+      let t2 = (maxZ - roz) * invZ;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) continue;
+    }
+
+    if (tMin >= minRayT && tMin < bestT) {
+      bestT = tMin;
+    }
+  }
+
+  const terMax = Math.min(bestT, maxDist);
+  for (let d = Math.max(2.0, minRayT + 1.0); d < terMax; d += 2.5) {
+    const rx = ox + dx * d;
+    const ry = oy + dy * d;
+    const rz = oz + dz * d;
+    const gh = terrainHeightFn(rx, rz);
+    if (ry <= gh + 0.05) {
+      bestT = Math.min(bestT, d);
+      break;
+    }
+  }
+  return bestT;
+}
+
+export function hasLineOfSight(
+  colliders: ColliderBox[],
+  isDoorOpen: (doorId: string) => boolean,
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  terrainHeightFn: (x: number, z: number) => number = groundHeightAt
+): boolean {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.6) return true;
+  const inv = 1 / dist;
+  const hitDist = raycastWorldObstacle(
+    colliders,
+    isDoorOpen,
+    ax,
+    ay,
+    az,
+    dx * inv,
+    dy * inv,
+    dz * inv,
+    dist,
+    terrainHeightFn
+  );
+  return hitDist >= dist - 0.45;
+}

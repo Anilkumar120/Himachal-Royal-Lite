@@ -30,9 +30,7 @@ async function repairCachedAppData(): Promise<void> {
   } catch {
     // Ignore storage cleanup restrictions
   }
-  const url = new URL(window.location.href);
-  url.searchParams.set('repaired', String(Date.now()));
-  window.location.replace(url.toString());
+  window.location.replace(`${window.location.origin}/`);
 }
 
 window.__himachalRepairApp = repairCachedAppData;
@@ -88,9 +86,7 @@ window.__himachalApplyUpdate = async (reloadPage = true) => {
   }
   if (reloadPage) {
     window.setTimeout(() => {
-      const url = new URL(window.location.href);
-      url.searchParams.set('v', String(Date.now()));
-      window.location.replace(url.toString());
+      window.location.replace(`${window.location.origin}/`);
     }, 900);
   }
 };

@@ -1,25 +1,16 @@
 import * as THREE from 'three';
 import { groundHeightAt, riverCenterXAtZ } from '../shared/terrainMath.ts';
-import { HIMACHAL_DROP_ZONES } from '../shared/types.ts';
+import {
+  buildWorldCollisionData,
+  getFloorPadHeightAt,
+  type ColliderBox,
+  type WalkableFloorPad,
+} from '../shared/worldColliders.ts';
+import type { IndoorSpot } from '../shared/types.ts';
 import type { ProceduralTextureSet } from './textures.ts';
 
-export interface ColliderBox {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  minY?: number;
-  topY: number;
-  kind?: 'wall' | 'door' | 'tree' | 'rock' | 'building';
-  doorId?: string;
-  // Exact Oriented Bounding Box (OBB) for rotated house walls & doors
-  cx?: number;
-  cz?: number;
-  cos?: number;
-  sin?: number;
-  halfW?: number;
-  halfD?: number;
-}
+export type { ColliderBox, WalkableFloorPad };
+export { getFloorPadHeightAt };
 
 export interface InteractiveDoor {
   id: string;
@@ -34,107 +25,12 @@ export interface InteractiveDoor {
   colliderIndex: number;
 }
 
-export interface WalkableFloorPad {
-  cx: number;
-  cz: number;
-  cos: number;
-  sin: number;
-  halfW: number;
-  halfD: number;
-  floorY: number;
-}
-
 export interface WorldDecorations {
   colliders: ColliderBox[];
   doors: InteractiveDoor[];
   floorPads: WalkableFloorPad[];
-  indoorSpots: Array<{ x: number; y: number; z: number }>;
+  indoorSpots: IndoorSpot[];
   dispose: () => void;
-}
-
-export function getFloorPadHeightAt(x: number, z: number, pads: WalkableFloorPad[]): number | null {
-  let maxFloor: number | null = null;
-  for (let i = 0; i < pads.length; i++) {
-    const p = pads[i];
-    const dx = x - p.cx;
-    const dz = z - p.cz;
-    // Quick bounding radius reject
-    if (Math.abs(dx) > p.halfW + p.halfD || Math.abs(dz) > p.halfW + p.halfD) continue;
-    const lx = dx * p.cos - dz * p.sin;
-    const lz = dx * p.sin + dz * p.cos;
-    if (Math.abs(lx) <= p.halfW && Math.abs(lz) <= p.halfD) {
-      if (maxFloor === null || p.floorY > maxFloor) {
-        maxFloor = p.floorY;
-      }
-    }
-  }
-  return maxFloor;
-}
-
-function pushCollider(
-  colliders: ColliderBox[],
-  cx: number,
-  cz: number,
-  w: number,
-  d: number,
-  topY: number,
-  kind: ColliderBox['kind'] = 'wall',
-  doorId?: string,
-  minY?: number
-): number {
-  colliders.push({
-    minX: cx - w / 2,
-    maxX: cx + w / 2,
-    minZ: cz - d / 2,
-    maxZ: cz + d / 2,
-    minY,
-    topY,
-    kind,
-    doorId,
-  });
-  return colliders.length - 1;
-}
-
-function pushRotatedWallCollider(
-  colliders: ColliderBox[],
-  houseX: number,
-  houseZ: number,
-  rotY: number,
-  localX: number,
-  localZ: number,
-  w: number,
-  d: number,
-  topY: number,
-  kind: ColliderBox['kind'] = 'wall',
-  doorId?: string,
-  minY?: number
-): { wx: number; wz: number; colliderIndex: number } {
-  const cos = Math.cos(rotY);
-  const sin = Math.sin(rotY);
-  const wx = houseX + localX * cos + localZ * sin;
-  const wz = houseZ - localX * sin + localZ * cos;
-  // Broadphase AABB enclosure + exact OBB parameters for tight wall collision & raycasts
-  const absCos = Math.abs(cos);
-  const absSin = Math.abs(sin);
-  const aw = w * absCos + d * absSin;
-  const ad = w * absSin + d * absCos;
-  colliders.push({
-    minX: wx - aw / 2,
-    maxX: wx + aw / 2,
-    minZ: wz - ad / 2,
-    maxZ: wz + ad / 2,
-    minY,
-    topY,
-    kind,
-    doorId,
-    cx: wx,
-    cz: wz,
-    cos,
-    sin,
-    halfW: w / 2,
-    halfD: d / 2,
-  });
-  return { wx, wz, colliderIndex: colliders.length - 1 };
 }
 
 function createSculptedGraniteRockGeometry(): THREE.BufferGeometry {
@@ -183,10 +79,9 @@ export function buildHimachalLandmarks(
   castShadow: boolean,
   isLite: boolean
 ): WorldDecorations {
-  const colliders: ColliderBox[] = [];
+  const worldData = buildWorldCollisionData();
+  const { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, trees, rocks } = worldData;
   const doors: InteractiveDoor[] = [];
-  const floorPads: WalkableFloorPad[] = [];
-  const indoorSpots: Array<{ x: number; y: number; z: number }> = [];
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
 
@@ -227,6 +122,9 @@ export function buildHimachalLandmarks(
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.78 })
   );
+  const warehouseWallMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.56, metalness: 0.45 })
+  );
   const brassMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.88 })
   );
@@ -234,197 +132,84 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.15 })
   );
 
-  // =========================================================================
-  // HELPER: Enterable 4-Walled Himachal Pahadi House ("gr") with Hinged Door
-  // Players MUST open the door before entering — cannot glitch through walls!
-  // =========================================================================
-  let doorSeq = 0;
-  const addEnterablePahadiHouse = (hx: number, hz: number, rotY: number, snowy: boolean) => {
-    const W = 7.4;
-    const D = 6.6;
-    const H = 3.8;
-    const wallT = 0.45;
-    const doorW = 2.0;
-    const sideFrontW = (W - doorW) / 2;
-
-    const cosR = Math.cos(rotY);
-    const sinR = Math.sin(rotY);
-    let maxCornerY = groundHeightAt(hx, hz);
-    for (const cx of [-W / 2, 0, W / 2]) {
-      for (const cz of [-D / 2, 0, D / 2]) {
-        const wx = hx + cx * cosR + cz * sinR;
-        const wz = hz - cx * sinR + cz * cosR;
-        maxCornerY = Math.max(maxCornerY, groundHeightAt(wx, wz));
-      }
+  // Helper to build visual windowed walls matching pushWindowedWallX / pushWindowedWallZ 1:1
+  const addWindowedWallX = (
+    parent: THREE.Group,
+    centerX: number,
+    localZ: number,
+    totalW: number,
+    wallT: number,
+    winW: number,
+    baseY: number,
+    floorH: number,
+    wallMat: THREE.Material,
+    trimMat: THREE.Material
+  ) => {
+    const pillarW = (totalW - winW) / 2;
+    if (pillarW > 0.2) {
+      const pGeo = trackGeo(new THREE.BoxGeometry(pillarW, floorH, wallT));
+      const p1 = new THREE.Mesh(pGeo, wallMat);
+      p1.position.set(centerX - winW / 2 - pillarW / 2, baseY + floorH / 2, localZ);
+      p1.castShadow = castShadow;
+      p1.receiveShadow = true;
+      const p2 = new THREE.Mesh(pGeo, wallMat);
+      p2.position.set(centerX + winW / 2 + pillarW / 2, baseY + floorH / 2, localZ);
+      p2.castShadow = castShadow;
+      p2.receiveShadow = true;
+      parent.add(p1, p2);
     }
-    const hy = maxCornerY;
-    const house = new THREE.Group();
-    house.position.set(hx, hy, hz);
-    house.rotation.y = rotY;
+    // Sill (0 .. 1.05m)
+    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.06, 1.05, wallT)), wallMat);
+    sill.position.set(centerX, baseY + 1.05 / 2, localZ);
+    sill.receiveShadow = true;
+    // Lintel / header (2.38m .. floorH)
+    const hdrH = Math.max(0.3, floorH - 2.38);
+    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.06, hdrH, wallT)), wallMat);
+    header.position.set(centerX, baseY + 2.38 + hdrH / 2, localZ);
+    // Window frame trim sill + vertical mullion
+    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.1, wallT + 0.12)), trimMat);
+    sillTrim.position.set(centerX, baseY + 1.06, localZ);
+    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.1, wallT + 0.12)), trimMat);
+    topTrim.position.set(centerX, baseY + 2.36, localZ);
+    parent.add(sill, header, sillTrim, topTrim);
+  };
 
-    // Deep plinth foundation so terrain slopes never poke up through the house floor
-    const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 1.4, D)), stoneMat);
-    floor.position.set(0, -0.35, 0); // top face sits cleanly at hy + 0.35
-    floor.receiveShadow = true;
-
-    const doorStep = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW + 0.6, 0.85, 1.15)), stoneMat);
-    doorStep.position.set(0, -0.18, D / 2 + 0.45);
-    doorStep.receiveShadow = true;
-
-    // Back wall (-Z), Left wall (-X), Right wall (+X)
-    const backWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, H, wallT)), pahadiHouseMat);
-    backWall.position.set(0, H / 2 + 0.35, -D / 2 + wallT / 2);
-    backWall.castShadow = castShadow;
-    backWall.receiveShadow = true;
-
-    const leftWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, H, D)), pahadiHouseMat);
-    leftWall.position.set(-W / 2 + wallT / 2, H / 2 + 0.35, 0);
-    leftWall.castShadow = castShadow;
-
-    const rightWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, H, D)), pahadiHouseMat);
-    rightWall.position.set(W / 2 - wallT / 2, H / 2 + 0.35, 0);
-    rightWall.castShadow = castShadow;
-
-    // Split Front wall (+Z) leaving 2.0m doorway in center
-    const frontLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sideFrontW, H, wallT)), pahadiHouseMat);
-    frontLeft.position.set(-doorW / 2 - sideFrontW / 2, H / 2 + 0.35, D / 2 - wallT / 2);
-    frontLeft.castShadow = castShadow;
-
-    const frontRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(sideFrontW, H, wallT)), pahadiHouseMat);
-    frontRight.position.set(doorW / 2 + sideFrontW / 2, H / 2 + 0.35, D / 2 - wallT / 2);
-    frontRight.castShadow = castShadow;
-
-    // Door Lintel Header above doorway
-    const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW, 0.9, wallT)), cedarMat);
-    lintel.position.set(0, H - 0.1, D / 2 - wallT / 2);
-
-    // Overhanging Roof (sits above interior wall height)
-    const roof = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(6.1, 2.7, 4)),
-      snowy ? snowMat : slateMat
-    );
-    roof.position.set(0, H + 1.7, 0);
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = castShadow;
-
-    const chimney = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 2.2, 0.65)), stoneMat);
-    chimney.position.set(2.0, H + 1.75, -1.5);
-
-    // Hinged Wooden Door mounted on left door jamb (-doorW/2)
-    const doorId = `door_${doorSeq++}`;
-    const doorPivot = new THREE.Group();
-    doorPivot.position.set(-doorW / 2, 0.35, D / 2 - wallT / 2);
-    const doorPanel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW - 0.08, 2.85, 0.16)), doorMat);
-    doorPanel.position.set((doorW - 0.08) / 2, 1.425, 0);
-    doorPanel.castShadow = castShadow;
-    doorPivot.add(doorPanel);
-
-    house.add(
-      floor,
-      doorStep,
-      backWall,
-      leftWall,
-      rightWall,
-      frontLeft,
-      frontRight,
-      lintel,
-      roof,
-      chimney,
-      doorPivot
-    );
-    scene.add(house);
-
-    // Exact Oriented Wall Colliders (cannot walk or shoot through walls!)
-    const wallMinY = hy - 1.2;
-    const topY = hy + H + 0.5;
-    pushRotatedWallCollider(colliders, hx, hz, rotY, 0, -D / 2 + wallT / 2, W, wallT + 0.18, topY, 'wall', undefined, wallMinY);
-    pushRotatedWallCollider(colliders, hx, hz, rotY, -W / 2 + wallT / 2, 0, wallT + 0.18, D, topY, 'wall', undefined, wallMinY);
-    pushRotatedWallCollider(colliders, hx, hz, rotY, W / 2 - wallT / 2, 0, wallT + 0.18, D, topY, 'wall', undefined, wallMinY);
-    pushRotatedWallCollider(
-      colliders,
-      hx,
-      hz,
-      rotY,
-      -doorW / 2 - sideFrontW / 2,
-      D / 2 - wallT / 2,
-      sideFrontW,
-      wallT + 0.18,
-      topY,
-      'wall',
-      undefined,
-      wallMinY
-    );
-    pushRotatedWallCollider(
-      colliders,
-      hx,
-      hz,
-      rotY,
-      doorW / 2 + sideFrontW / 2,
-      D / 2 - wallT / 2,
-      sideFrontW,
-      wallT + 0.18,
-      topY,
-      'wall',
-      undefined,
-      wallMinY
-    );
-    // Roof ceiling collider (blocks bullets shot downward from hills without blocking walking inside)
-    pushRotatedWallCollider(
-      colliders,
-      hx,
-      hz,
-      rotY,
-      0,
-      0,
-      W + 0.8,
-      D + 0.8,
-      hy + H + 2.8,
-      'building',
-      undefined,
-      hy + H + 0.25
-    );
-
-    // Dynamic Door Blocker Collider (removed from blocking check when door.open === true)
-    const doorGeoInfo = pushRotatedWallCollider(
-      colliders,
-      hx,
-      hz,
-      rotY,
-      0,
-      D / 2 - wallT / 2,
-      doorW + 0.1,
-      0.42,
-      hy + 3.25,
-      'door',
-      doorId,
-      hy + 0.2
-    );
-
-    doors.push({
-      id: doorId,
-      pivot: doorPivot,
-      doorX: doorGeoInfo.wx,
-      doorY: hy + 1.5,
-      doorZ: doorGeoInfo.wz,
-      closedYaw: 0,
-      openYaw: -Math.PI * 0.54,
-      currentYaw: 0,
-      open: false,
-      colliderIndex: doorGeoInfo.colliderIndex,
-    });
-
-    // Register exact oriented walkable floor pad so boots sit cleanly ON TOP of house floor
-    floorPads.push({
-      cx: hx,
-      cz: hz,
-      cos: cosR,
-      sin: sinR,
-      halfW: W / 2 - 0.05,
-      halfD: D / 2 + 0.85,
-      floorY: hy + 0.36,
-    });
-
-    indoorSpots.push({ x: hx, y: hy + 0.36, z: hz });
+  const addWindowedWallZ = (
+    parent: THREE.Group,
+    localX: number,
+    centerZ: number,
+    totalD: number,
+    wallT: number,
+    winD: number,
+    baseY: number,
+    floorH: number,
+    wallMat: THREE.Material,
+    trimMat: THREE.Material
+  ) => {
+    const pillarD = (totalD - winD) / 2;
+    if (pillarD > 0.2) {
+      const pGeo = trackGeo(new THREE.BoxGeometry(wallT, floorH, pillarD));
+      const p1 = new THREE.Mesh(pGeo, wallMat);
+      p1.position.set(localX, baseY + floorH / 2, centerZ - winD / 2 - pillarD / 2);
+      p1.castShadow = castShadow;
+      p1.receiveShadow = true;
+      const p2 = new THREE.Mesh(pGeo, wallMat);
+      p2.position.set(localX, baseY + floorH / 2, centerZ + winD / 2 + pillarD / 2);
+      p2.castShadow = castShadow;
+      p2.receiveShadow = true;
+      parent.add(p1, p2);
+    }
+    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, 1.05, winD + 0.06)), wallMat);
+    sill.position.set(localX, baseY + 1.05 / 2, centerZ);
+    sill.receiveShadow = true;
+    const hdrH = Math.max(0.3, floorH - 2.38);
+    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, hdrH, winD + 0.06)), wallMat);
+    header.position.set(localX, baseY + 2.38 + hdrH / 2, centerZ);
+    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.12, 0.1, winD + 0.14)), trimMat);
+    sillTrim.position.set(localX, baseY + 1.06, centerZ);
+    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.12, 0.1, winD + 0.14)), trimMat);
+    topTrim.position.set(localX, baseY + 2.36, centerZ);
+    parent.add(sill, header, sillTrim, topTrim);
   };
 
   // =========================================================================
@@ -440,15 +225,6 @@ export function buildHimachalLandmarks(
     const plaza = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(48, 1.2, 38)), stoneMat);
     plaza.position.set(0, 0.3, 0);
     plaza.receiveShadow = true;
-    floorPads.push({
-      cx: sx,
-      cz: sz,
-      cos: 1,
-      sin: 0,
-      halfW: 24,
-      halfD: 19,
-      floorY: sy + 0.91,
-    });
 
     const snowEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(49, 0.45, 39)), snowMat);
     snowEdge.position.set(0, 0.15, 0);
@@ -495,12 +271,7 @@ export function buildHimachalLandmarks(
       roof.position.set(i * 16, 7.5, 6);
       roof.rotation.y = Math.PI / 4;
       shimlaGroup.add(shop, roof);
-      pushCollider(colliders, sx + i * 16, sz + 6, 9.8, 7.3, sy + 7.5, 'building');
     }
-
-    pushCollider(colliders, sx, sz - 3, 10.6, 18.6, sy + 11, 'building');
-    pushCollider(colliders, sx, sz + 7.2, 6.2, 6.2, sy + 18, 'building');
-    pushCollider(colliders, sx - 16, sz - 10, 8.4, 7.4, sy + 5.2, 'building');
     scene.add(shimlaGroup);
   }
 
@@ -549,14 +320,11 @@ export function buildHimachalLandmarks(
     const gondola = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 2.4, 2.2)), redRoofMat);
     gondola.position.set(-23, 14.4, -12);
     manaliGroup.add(pylon, crossArm, gondola);
-
-    pushCollider(colliders, mx, mz, 13.4, 13.4, my + 8.5, 'building');
-    pushCollider(colliders, mx - 20, mz - 12, 2.8, 2.8, my + 18, 'building');
     scene.add(manaliGroup);
   }
 
   // =========================================================================
-  // 3. KANGRA: Ancient Stone Fort (-176, +36)
+  // 3. KANGRA: Ancient Stone Fort & TDM Courtyard Crates (-176, +36)
   // =========================================================================
   {
     const kx = -176;
@@ -578,7 +346,6 @@ export function buildHimachalLandmarks(
       wall.castShadow = castShadow;
       wall.receiveShadow = true;
       kangraGroup.add(wall);
-      pushCollider(colliders, kx + ws.x, kz + ws.z, ws.w + 0.4, ws.d + 0.4, ky + ws.h, 'wall');
     });
 
     for (const cx of [-15, 15]) {
@@ -589,7 +356,6 @@ export function buildHimachalLandmarks(
         const cap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(3.4, 2.4, 10)), slateMat);
         cap.position.set(cx, 11.6, cz);
         kangraGroup.add(tower, cap);
-        pushCollider(colliders, kx + cx, kz + cz, 6.8, 6.8, ky + 11.5, 'building');
       }
     }
 
@@ -597,7 +363,20 @@ export function buildHimachalLandmarks(
     keep.position.set(0, 4.75, -2);
     keep.castShadow = castShadow;
     kangraGroup.add(keep);
-    pushCollider(colliders, kx, kz - 2, 8.4, 8.4, ky + 9.5, 'building');
+
+    const crateOffsets = [
+      { x: -8.5, z: 6.5, h: 2.1 },
+      { x: 8.5, z: 6.5, h: 2.1 },
+      { x: -8.5, z: -9.5, h: 2.1 },
+      { x: 8.5, z: -9.5, h: 2.1 },
+    ];
+    crateOffsets.forEach((co) => {
+      const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, co.h, 2.2)), cedarMat);
+      crate.position.set(co.x, co.h / 2, co.z);
+      crate.castShadow = castShadow;
+      crate.receiveShadow = true;
+      kangraGroup.add(crate);
+    });
     scene.add(kangraGroup);
   }
 
@@ -626,7 +405,6 @@ export function buildHimachalLandmarks(
       dome.position.set(dx, 9.7, 0);
       tiraGroup.add(pavilion, dome);
     }
-    pushCollider(colliders, tx, tz, 24.4, 12.4, ty + 6.5, 'building');
     scene.add(tiraGroup);
 
     const cy = groundHeightAt(0, -12);
@@ -634,11 +412,13 @@ export function buildHimachalLandmarks(
       const a = (i / 6) * Math.PI * 2;
       const bx = Math.cos(a) * 16;
       const bz = -12 + Math.sin(a) * 16;
-      const cover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 2.0, 1.4)), stoneMat);
-      cover.position.set(bx, cy + 1.0, bz);
-      cover.rotation.y = a + Math.PI / 2;
+      const rot = a + Math.PI / 2;
+      const cover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 2.2, 1.4)), stoneMat);
+      cover.position.set(bx, cy + 1.1, bz);
+      cover.rotation.y = rot;
+      cover.castShadow = castShadow;
+      cover.receiveShadow = true;
       scene.add(cover);
-      pushCollider(colliders, bx, bz, 3.8, 3.8, cy + 2.2, 'wall');
     }
   }
 
@@ -659,7 +439,6 @@ export function buildHimachalLandmarks(
       const tinRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(11.8, 0.7, 8.2)), redRoofMat);
       tinRoof.position.set(off.x, 5.5, off.z);
       hamirGroup.add(block, tinRoof);
-      pushCollider(colliders, hx + off.x, hz + off.z, 11.4, 7.9, hy + 5.8, 'building');
     }
 
     const tank = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(4.2, 4.2, 4.5, 12)), steelMat);
@@ -672,7 +451,6 @@ export function buildHimachalLandmarks(
         hamirGroup.add(leg);
       }
     }
-    pushCollider(colliders, hx, hz - 10, 5.8, 5.8, hy + 15, 'building');
     scene.add(hamirGroup);
   }
 
@@ -692,7 +470,6 @@ export function buildHimachalLandmarks(
       const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(46, 0.45, 0.45)), steelMat);
       topRail.position.set(0, 5.2, side);
       bridgeGroup.add(topRail);
-      pushCollider(colliders, rx, 144 + side, 46, 0.75, 8.5, 'wall');
       for (let px = -20; px <= 20; px += 8) {
         const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 5.2, 0.45)), steelMat);
         post.position.set(px, 2.6, side);
@@ -720,34 +497,378 @@ export function buildHimachalLandmarks(
       box.position.set(cx, uy + 1.8, cz);
       box.castShadow = castShadow;
       scene.add(box);
-      pushCollider(colliders, cx, cz, 8.8, 4.1, uy + 3.8, 'building');
     }
   }
 
   // =========================================================================
-  // 7. ENTERABLE HIMACHAL PAHADI HOUSES ("GR") WITH INTERACTIVE DOORS
+  // 7. ENTERABLE 1 & 2-STORY DOUBLE-ROOM PAHADI HOUSES + STAIRS + WINDOWS + DOORS
   // =========================================================================
-  for (const dz of HIMACHAL_DROP_ZONES) {
-    const snowy =
-      dz.id === 'Shimla' ||
-      dz.id === 'Manali' ||
-      dz.id === 'LahaulSpiti' ||
-      dz.id === 'Kinnaur' ||
-      dz.id === 'Chamba';
-    const houseSpots = [
-      { dx: -25, dz: 17, rot: 0.45 },
-      { dx: 25, dz: -19, rot: -0.75 },
-      { dx: -19, dz: -25, rot: 1.4 },
-    ];
-    for (const s of houseSpots) {
-      addEnterablePahadiHouse(dz.x + s.dx, dz.z + s.dz, s.rot, snowy);
+  {
+    const wallT = 0.48;
+    const doorW = 2.1;
+    const doorPanelGeo = trackGeo(new THREE.BoxGeometry(doorW - 0.08, 2.85, 0.16));
+
+    for (const hs of houses) {
+      const W = hs.width;
+      const D = hs.depth;
+      const floorH = hs.floorH;
+      const doorLocalX = hs.doorLocalX;
+      const y1Local = 0.36;
+      const y2Local = 0.36 + floorH;
+
+      const house = new THREE.Group();
+      house.position.set(hs.hx, hs.hy, hs.hz);
+      house.rotation.y = hs.rotY;
+
+      // Deep Stone Plinth + Front Stoop Steps
+      const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 2.4, D)), stoneMat);
+      floor.position.set(0, -0.84, 0);
+      floor.receiveShadow = true;
+
+      const doorStep = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW + 0.8, 1.35, 1.25)), stoneMat);
+      doorStep.position.set(doorLocalX, -0.45, D / 2 + 0.52);
+      doorStep.receiveShadow = true;
+      house.add(floor, doorStep);
+
+      // 1F Front Wall (+Z) split around door at doorLocalX = -2.1
+      const leftFrontW = doorLocalX - doorW / 2 - (-W / 2);
+      const rightFrontW = W / 2 - (doorLocalX + doorW / 2);
+      if (leftFrontW > 0.25) {
+        const fl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(leftFrontW, floorH + 0.8, wallT)), pahadiHouseMat);
+        fl.position.set(-W / 2 + leftFrontW / 2, y1Local + floorH / 2 - 0.4, D / 2 - wallT / 2);
+        fl.castShadow = castShadow;
+        fl.receiveShadow = true;
+        house.add(fl);
+      }
+      const rightFrontCenterX = doorLocalX + doorW / 2 + rightFrontW / 2;
+      addWindowedWallX(
+        house,
+        rightFrontCenterX,
+        D / 2 - wallT / 2,
+        rightFrontW,
+        wallT,
+        Math.min(2.3, rightFrontW - 1.1),
+        y1Local,
+        floorH,
+        pahadiHouseMat,
+        cedarMat
+      );
+      // Lintel above front door
+      const lintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW + 0.2, floorH - 2.85, wallT)), cedarMat);
+      lintel.position.set(doorLocalX, y1Local + 2.85 + (floorH - 2.85) / 2, D / 2 - wallT / 2);
+      house.add(lintel);
+
+      // 1F Back Wall (-Z) with two room windows
+      addWindowedWallX(house, -W / 4, -D / 2 + wallT / 2, W / 2, wallT, 2.1, y1Local, floorH, pahadiHouseMat, cedarMat);
+      addWindowedWallX(house, W / 4, -D / 2 + wallT / 2, W / 2, wallT, 2.1, y1Local, floorH, pahadiHouseMat, cedarMat);
+
+      // 1F Side Walls (-X / +X) with centered windows
+      addWindowedWallZ(house, -W / 2 + wallT / 2, 0, D, wallT, 2.3, y1Local, floorH, pahadiHouseMat, cedarMat);
+      addWindowedWallZ(house, W / 2 - wallT / 2, 0, D, wallT, 2.3, y1Local, floorH, pahadiHouseMat, cedarMat);
+
+      // 1F Interior Double-Room Divider Wall along X = +0.2 with central open archway
+      const archHalf = 1.15;
+      const divSegD = (D - wallT * 2) / 2 - archHalf;
+      if (divSegD > 0.35) {
+        const divGeo = trackGeo(new THREE.BoxGeometry(0.34, floorH, divSegD));
+        const d1 = new THREE.Mesh(divGeo, cedarMat);
+        d1.position.set(0.2, y1Local + floorH / 2, -D / 2 + wallT + divSegD / 2);
+        const d2 = new THREE.Mesh(divGeo, cedarMat);
+        d2.position.set(0.2, y1Local + floorH / 2, D / 2 - wallT - divSegD / 2);
+        const archHdr = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.9, archHalf * 2)), cedarMat);
+        archHdr.position.set(0.2, y1Local + floorH - 0.45, 0);
+        house.add(d1, d2, archHdr);
+      }
+
+      // Front Door (swings INWARD: openYaw = +Math.PI * 0.54)
+      const doorPivot = new THREE.Group();
+      doorPivot.position.set(doorLocalX - doorW / 2, y1Local + 0.02, D / 2 - wallT / 2);
+      const doorPanel = new THREE.Mesh(doorPanelGeo, doorMat);
+      doorPanel.position.set((doorW - 0.08) / 2, 1.425, 0);
+      doorPanel.castShadow = castShadow;
+      doorPivot.add(doorPanel);
+      house.add(doorPivot);
+
+      doors.push({
+        id: hs.doorId,
+        pivot: doorPivot,
+        doorX: hs.doorX,
+        doorY: hs.doorY,
+        doorZ: hs.doorZ,
+        closedYaw: 0,
+        openYaw: Math.PI * 0.54,
+        currentYaw: 0,
+        open: false,
+        colliderIndex: hs.doorColliderIndex,
+      });
+
+      if (hs.stories === 2) {
+        // 10-Step Interior Staircase at localX = -3.45 from z = +1.3 to z = -2.3
+        const stairSteps = 10;
+        const stairStartZ = 1.3;
+        const stairEndZ = -2.3;
+        const stepSpan = (stairStartZ - stairEndZ) / stairSteps;
+        const stepGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.34, stepSpan + 0.2));
+        for (let st = 1; st <= stairSteps; st++) {
+          const frac = st / stairSteps;
+          const sz = stairStartZ - (st - 0.5) * stepSpan;
+          const sy = y1Local + frac * floorH;
+          const tread = new THREE.Mesh(stepGeo, cedarMat);
+          tread.position.set(-3.45, sy - 0.17, sz);
+          tread.castShadow = castShadow;
+          tread.receiveShadow = true;
+          house.add(tread);
+        }
+        // Stairwell Handrail
+        const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.12, 4.8)), cedarMat);
+        rail.position.set(-2.5, y1Local + floorH * 0.55 + 0.65, -0.5);
+        rail.rotation.x = Math.atan2(floorH, stairStartZ - stairEndZ);
+        house.add(rail);
+
+        // 2nd Floor Walkable Slabs (leaving stairwell opening clean!)
+        const rightHalfW = W / 2 - -2.25;
+        const slabR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rightHalfW, 0.28, D - 0.2)), cedarMat);
+        slabR.position.set(-2.25 + rightHalfW / 2, y2Local - 0.14, 0);
+        slabR.receiveShadow = true;
+        const slabBackL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 0.28, 2.1)), cedarMat);
+        slabBackL.position.set(-3.7, y2Local - 0.14, -3.15);
+        slabBackL.receiveShadow = true;
+        const slabFrontL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 0.28, 2.6)), cedarMat);
+        slabFrontL.position.set(-3.7, y2Local - 0.14, 2.85);
+        slabFrontL.receiveShadow = true;
+        house.add(slabR, slabBackL, slabFrontL);
+
+        // 2F Exterior Walls with Windows
+        addWindowedWallX(house, -W / 4, D / 2 - wallT / 2, W / 2, wallT, 2.2, y2Local, floorH, pahadiHouseMat, cedarMat);
+        addWindowedWallX(house, W / 4, D / 2 - wallT / 2, W / 2, wallT, 2.2, y2Local, floorH, pahadiHouseMat, cedarMat);
+        addWindowedWallX(house, -W / 4, -D / 2 + wallT / 2, W / 2, wallT, 2.2, y2Local, floorH, pahadiHouseMat, cedarMat);
+        addWindowedWallX(house, W / 4, -D / 2 + wallT / 2, W / 2, wallT, 2.2, y2Local, floorH, pahadiHouseMat, cedarMat);
+        addWindowedWallZ(house, -W / 2 + wallT / 2, 0, D, wallT, 2.4, y2Local, floorH, pahadiHouseMat, cedarMat);
+        addWindowedWallZ(house, W / 2 - wallT / 2, 0, D, wallT, 2.4, y2Local, floorH, pahadiHouseMat, cedarMat);
+
+        // 2F Interior Divider Wall with Archway
+        if (divSegD > 0.35) {
+          const divGeo2 = trackGeo(new THREE.BoxGeometry(0.34, floorH, divSegD));
+          const d2a = new THREE.Mesh(divGeo2, cedarMat);
+          d2a.position.set(0.2, y2Local + floorH / 2, -D / 2 + wallT + divSegD / 2);
+          const d2b = new THREE.Mesh(divGeo2, cedarMat);
+          d2b.position.set(0.2, y2Local + floorH / 2, D / 2 - wallT - divSegD / 2);
+          const archHdr2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 0.9, archHalf * 2)), cedarMat);
+          archHdr2.position.set(0.2, y2Local + floorH - 0.45, 0);
+          house.add(d2a, d2b, archHdr2);
+        }
+
+        // 2F Roof & Chimney
+        const roof2 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(Math.max(W, D) * 0.78, 3.1, 4)), hs.snowy ? snowMat : slateMat);
+        roof2.position.set(0, y2Local + floorH + 1.45, 0);
+        roof2.rotation.y = Math.PI / 4;
+        roof2.castShadow = castShadow;
+        const chimney2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.75, 2.5, 0.75)), stoneMat);
+        chimney2.position.set(2.8, y2Local + floorH + 1.5, -1.8);
+        house.add(roof2, chimney2);
+      } else {
+        // 1-Story Roof & Chimney
+        const roof1 = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(Math.max(W, D) * 0.76, 2.7, 4)), hs.snowy ? snowMat : slateMat);
+        roof1.position.set(0, y1Local + floorH + 1.3, 0);
+        roof1.rotation.y = Math.PI / 4;
+        roof1.castShadow = castShadow;
+        const chimney1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 2.2, 0.65)), stoneMat);
+        chimney1.position.set(2.3, y1Local + floorH + 1.4, -1.5);
+        house.add(roof1, chimney1);
+      }
+
+      scene.add(house);
     }
   }
 
   // =========================================================================
-  // 8. REALISTIC 4-TIER SCULPTED DEODAR PINE TREES WITH BARK & SOLID TRUNKS
+  // 7B. TACTICAL ENTERABLE WAREHOUSES (6 Districts)
   // =========================================================================
-  const treeCount = isLite ? 150 : 250;
+  {
+    const whDoorW = 2.8;
+    const whDoorPanelGeo = trackGeo(new THREE.BoxGeometry(whDoorW - 0.1, 3.15, 0.18));
+
+    for (const wh of warehouses) {
+      const W = wh.width;
+      const D = wh.depth;
+      const H = wh.height;
+      const y1Local = 0.36;
+      const sideFrontW = (W - whDoorW) / 2;
+
+      const whGroup = new THREE.Group();
+      whGroup.position.set(wh.wx, wh.wy, wh.wz);
+      whGroup.rotation.y = wh.rotY;
+
+      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 2.4, D)), stoneMat);
+      plinth.position.set(0, -0.84, 0);
+      plinth.receiveShadow = true;
+      whGroup.add(plinth);
+
+      // Side walls with high window openings
+      addWindowedWallZ(whGroup, -W / 2 + 0.25, 0, D, 0.52, 3.0, y1Local, H, warehouseWallMat, steelMat);
+      addWindowedWallZ(whGroup, W / 2 - 0.25, 0, D, 0.52, 3.0, y1Local, H, warehouseWallMat, steelMat);
+
+      // Front (+Z) & Back (-Z) walls with 2.8m center door frames
+      for (const zSign of [1, -1]) {
+        const zWall = zSign * (D / 2 - 0.25);
+        const sideWallGeo = trackGeo(new THREE.BoxGeometry(sideFrontW, H, 0.52));
+        const wL = new THREE.Mesh(sideWallGeo, warehouseWallMat);
+        wL.position.set(-whDoorW / 2 - sideFrontW / 2, y1Local + H / 2, zWall);
+        wL.castShadow = castShadow;
+        const wR = new THREE.Mesh(sideWallGeo, warehouseWallMat);
+        wR.position.set(whDoorW / 2 + sideFrontW / 2, y1Local + H / 2, zWall);
+        wR.castShadow = castShadow;
+        const lint = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(whDoorW + 0.2, H - 3.2, 0.52)), steelMat);
+        lint.position.set(0, y1Local + 3.2 + (H - 3.2) / 2, zWall);
+        whGroup.add(wL, wR, lint);
+      }
+
+      // Roof Deck & Trusses
+      const roof = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W + 0.8, 0.45, D + 0.8)),
+        wh.snowy ? snowMat : slateMat
+      );
+      roof.position.set(0, y1Local + H + 0.2, 0);
+      roof.castShadow = castShadow;
+      const ridge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W + 0.4, 1.3, 3.4)), steelMat);
+      ridge.position.set(0, y1Local + H + 0.9, 0);
+      whGroup.add(roof, ridge);
+
+      // Interior tactical cover crates
+      for (const cr of [{ x: -3.8, z: -1.6 }, { x: 3.8, z: 1.6 }]) {
+        const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 1.6, 1.5)), cedarMat);
+        crate.position.set(cr.x, y1Local + 0.8, cr.z);
+        crate.castShadow = castShadow;
+        crate.receiveShadow = true;
+        whGroup.add(crate);
+      }
+
+      // Front Door (+Z) swings inward (+PI*0.54)
+      const fPivot = new THREE.Group();
+      fPivot.position.set(-whDoorW / 2, y1Local + 0.02, D / 2 - 0.25);
+      const fPanel = new THREE.Mesh(whDoorPanelGeo, steelMat);
+      fPanel.position.set((whDoorW - 0.1) / 2, 1.58, 0);
+      fPivot.add(fPanel);
+      whGroup.add(fPivot);
+      doors.push({
+        id: wh.frontDoorId,
+        pivot: fPivot,
+        doorX: wh.frontDoorX,
+        doorY: wh.frontDoorY,
+        doorZ: wh.frontDoorZ,
+        closedYaw: 0,
+        openYaw: Math.PI * 0.54,
+        currentYaw: 0,
+        open: false,
+        colliderIndex: wh.frontDoorColliderIndex,
+      });
+
+      // Back Door (-Z) swings inward (-PI*0.54)
+      const bPivot = new THREE.Group();
+      bPivot.position.set(-whDoorW / 2, y1Local + 0.02, -D / 2 + 0.25);
+      const bPanel = new THREE.Mesh(whDoorPanelGeo, steelMat);
+      bPanel.position.set((whDoorW - 0.1) / 2, 1.58, 0);
+      bPivot.add(bPanel);
+      whGroup.add(bPivot);
+      doors.push({
+        id: wh.backDoorId,
+        pivot: bPivot,
+        doorX: wh.backDoorX,
+        doorY: wh.backDoorY,
+        doorZ: wh.backDoorZ,
+        closedYaw: 0,
+        openYaw: -Math.PI * 0.54,
+        currentYaw: 0,
+        open: false,
+        colliderIndex: wh.backDoorColliderIndex,
+      });
+
+      scene.add(whGroup);
+    }
+  }
+
+  // =========================================================================
+  // 7C. CLIMBABLE SNIPER WATCHTOWERS ("TAWERES" - 8 Strategic Peaks)
+  // =========================================================================
+  {
+    for (const wt of watchtowers) {
+      const S = wt.size;
+      const deckH = wt.deckHeight;
+      const wtGroup = new THREE.Group();
+      wtGroup.position.set(wt.tx, wt.ty, wt.tz);
+      wtGroup.rotation.y = wt.rotY;
+
+      // Ground concrete plinth
+      const basePad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(S + 0.5, 0.9, S + 0.5)), stoneMat);
+      basePad.position.set(0, -0.15, 0);
+      basePad.receiveShadow = true;
+      wtGroup.add(basePad);
+
+      // 4 Corner Support Pillars (up to canopy)
+      const pillarGeo = trackGeo(new THREE.BoxGeometry(0.5, deckH + 3.5, 0.5));
+      for (const px of [-S / 2 + 0.3, S / 2 - 0.3]) {
+        for (const pz of [-S / 2 + 0.3, S / 2 - 0.3]) {
+          const p = new THREE.Mesh(pillarGeo, cedarMat);
+          p.position.set(px, (deckH + 3.5) / 2, pz);
+          p.castShadow = castShadow;
+          wtGroup.add(p);
+        }
+      }
+
+      // Elevated Sniper Deck + Entry Landing
+      const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(S, 0.34, S)), cedarMat);
+      deck.position.set(0, deckH - 0.17, 0);
+      deck.castShadow = castShadow;
+      deck.receiveShadow = true;
+      const entryLanding = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.8, 0.32, 1.9)), cedarMat);
+      entryLanding.position.set(S / 2 + 0.4, deckH - 0.17, -1.5);
+      wtGroup.add(deck, entryLanding);
+
+      // 12-Step Exterior Wooden Staircase on +X Side
+      const stairX = S / 2 + 1.15;
+      const numSteps = 12;
+      const zStart = 2.6;
+      const zEnd = -2.0;
+      const dzStep = (zStart - zEnd) / numSteps;
+      const stepGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.28, dzStep + 0.22));
+      for (let st = 1; st <= numSteps; st++) {
+        const sy = 0.3 + (st / numSteps) * (deckH - 0.3);
+        const sz = zStart - (st - 0.5) * dzStep;
+        const step = new THREE.Mesh(stepGeo, cedarMat);
+        step.position.set(stairX, sy - 0.14, sz);
+        step.receiveShadow = true;
+        wtGroup.add(step);
+      }
+
+      // Waist-High Sniper Cover Parapets (1.05m tall around deck)
+      const pN = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(S, 1.05, 0.34)), pahadiHouseMat);
+      pN.position.set(0, deckH + 0.525, -S / 2 + 0.2);
+      const pS = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(S, 1.05, 0.34)), pahadiHouseMat);
+      pS.position.set(0, deckH + 0.525, S / 2 - 0.2);
+      const pW = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 1.05, S)), pahadiHouseMat);
+      pW.position.set(-S / 2 + 0.2, deckH + 0.525, 0);
+      const pE = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 1.05, 2.5)), pahadiHouseMat);
+      pE.position.set(S / 2 - 0.2, deckH + 0.525, 1.1);
+      wtGroup.add(pN, pS, pW, pE);
+
+      // Watchtower Roof Canopy
+      const canopy = new THREE.Mesh(
+        trackGeo(new THREE.ConeGeometry(S * 0.85, 1.9, 4)),
+        wt.snowy ? snowMat : redRoofMat
+      );
+      canopy.position.set(0, deckH + 4.1, 0);
+      canopy.rotation.y = Math.PI / 4;
+      canopy.castShadow = castShadow;
+      wtGroup.add(canopy);
+
+      scene.add(wtGroup);
+    }
+  }
+
+  // =========================================================================
+  // 8. REALISTIC 4-TIER SCULPTED DEODAR PINE TREES (Fixed 250 count = 1:1 parity)
+  // =========================================================================
+  const treeCount = trees.length;
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.72, 4.6, 8));
   trunkGeo.translate(0, 2.3, 0);
   const trunkMat = trackMat(
@@ -781,55 +902,36 @@ export function buildHimachalLandmarks(
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
-  let placedTrees = 0;
-  let attempts = 0;
 
-  while (placedTrees < treeCount && attempts < 1900) {
-    attempts++;
-    const angle = attempts * 2.39996;
-    const rad = 32 + ((attempts * 17) % 226);
-    const tx = Math.cos(angle) * rad;
-    const tz = Math.sin(angle) * rad;
-
-    if (Math.abs(tx - riverCenterXAtZ(tz)) < 18) continue;
-    const nearTown = HIMACHAL_DROP_ZONES.some((d) => Math.hypot(tx - d.x, tz - d.z) < 33);
-    if (nearTown) continue;
-
-    const ty = groundHeightAt(tx, tz);
-    if (ty < 1.5) continue;
-
-    const sc = 0.88 + ((attempts * 37) % 32) / 100;
-    dummy.position.set(tx, ty - 0.15, tz);
-    dummy.rotation.set(((attempts % 5) - 2) * 0.015, (attempts * 1.1) % (Math.PI * 2), 0);
-    dummy.scale.set(sc, sc, sc);
+  for (let i = 0; i < trees.length; i++) {
+    const tr = trees[i];
+    dummy.position.set(tr.x, tr.y, tr.z);
+    dummy.rotation.set(tr.rotX, tr.rotY, 0);
+    dummy.scale.set(tr.scale, tr.scale, tr.scale);
     dummy.updateMatrix();
 
-    trunkInst.setMatrixAt(placedTrees, dummy.matrix);
-    bough1Inst.setMatrixAt(placedTrees, dummy.matrix);
-    bough2Inst.setMatrixAt(placedTrees, dummy.matrix);
-    bough3Inst.setMatrixAt(placedTrees, dummy.matrix);
-    bough4Inst.setMatrixAt(placedTrees, dummy.matrix);
+    trunkInst.setMatrixAt(i, dummy.matrix);
+    bough1Inst.setMatrixAt(i, dummy.matrix);
+    bough2Inst.setMatrixAt(i, dummy.matrix);
+    bough3Inst.setMatrixAt(i, dummy.matrix);
+    bough4Inst.setMatrixAt(i, dummy.matrix);
 
-    const isSnowTree = tz < -95 && ty > 15;
-    tint.setHSL(0.32 + (attempts % 4) * 0.014, 0.42, 0.36 + (attempts % 3) * 0.04);
-    bough1Inst.setColorAt(placedTrees, tint);
-    bough2Inst.setColorAt(placedTrees, tint);
+    const isSnowTree = tr.z < -95 && tr.y > 14.8;
+    tint.setHSL(0.32 + (tr.seed % 4) * 0.014, 0.42, 0.36 + (tr.seed % 3) * 0.04);
+    bough1Inst.setColorAt(i, tint);
+    bough2Inst.setColorAt(i, tint);
 
     if (isSnowTree) {
       tint.setRGB(0.84, 0.9, 0.96);
     }
-    bough3Inst.setColorAt(placedTrees, tint);
+    bough3Inst.setColorAt(i, tint);
     if (isSnowTree) {
       tint.setRGB(0.95, 0.98, 1.0);
     }
-    bough4Inst.setColorAt(placedTrees, tint);
-
-    // Solid trunk collision so neither characters nor vehicles can clip into any tree!
-    pushCollider(colliders, tx, tz, 1.45 * sc, 1.45 * sc, ty + 5.2 * sc, 'tree');
-    placedTrees++;
+    bough4Inst.setColorAt(i, tint);
   }
   [trunkInst, bough1Inst, bough2Inst, bough3Inst, bough4Inst].forEach((inst) => {
-    inst.count = placedTrees;
+    inst.count = treeCount;
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
@@ -854,12 +956,7 @@ export function buildHimachalLandmarks(
       const nx = -Math.sin(ang);
       const nz = Math.cos(ang);
       const base = p * 4;
-      positions.push(
-        -cx, 0, -cz,
-        cx, 0, cz,
-        cx, h, cz,
-        -cx, h, -cz
-      );
+      positions.push(-cx, 0, -cz, cx, 0, cz, cx, h, cz, -cx, h, -cz);
       normals.push(nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz);
       uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -914,9 +1011,9 @@ export function buildHimachalLandmarks(
   scene.add(grassInst);
 
   // =========================================================================
-  // 10. REAL SCULPTED GRANITE BOULDERS WITH CRAGGY ROCK TEXTURE & SOLID COLLIDERS
+  // 10. REAL SCULPTED GRANITE BOULDERS (Fixed 115 count = 1:1 parity)
   // =========================================================================
-  const rockCount = isLite ? 65 : 115;
+  const rockCount = rocks.length;
   const rockGeo = trackGeo(createSculptedGraniteRockGeometry());
   const rockMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -930,33 +1027,18 @@ export function buildHimachalLandmarks(
   rockInst.castShadow = castShadow;
   rockInst.receiveShadow = true;
 
-  let placedRocks = 0;
-  let rAttempt = 0;
-  while (placedRocks < rockCount && rAttempt < 600) {
-    rAttempt++;
-    const a = rAttempt * 1.618 * Math.PI * 2;
-    const r = 24 + ((rAttempt * 29) % 228);
-    const rx = Math.cos(a) * r;
-    const rz = Math.sin(a) * r;
-    const nearTown = HIMACHAL_DROP_ZONES.some((d) => Math.hypot(rx - d.x, rz - d.z) < 28);
-    if (nearTown) continue;
-
-    const ry = groundHeightAt(rx, rz);
-    const sc = 0.75 + ((rAttempt * 19) % 65) / 100;
-    dummy.position.set(rx, ry - 0.25, rz);
-    dummy.rotation.set(0, rAttempt * 0.9, 0);
-    dummy.scale.set(sc * 1.15, sc * 0.92, sc);
+  for (let i = 0; i < rocks.length; i++) {
+    const rk = rocks[i];
+    dummy.position.set(rk.x, rk.y, rk.z);
+    dummy.rotation.set(0, rk.rotY, 0);
+    dummy.scale.set(rk.scale * 1.15, rk.scale * 0.92, rk.scale);
     dummy.updateMatrix();
-    rockInst.setMatrixAt(placedRocks, dummy.matrix);
+    rockInst.setMatrixAt(i, dummy.matrix);
 
-    tint.setHSL(0.08, 0.07, 0.72 + (rAttempt % 5) * 0.05);
-    rockInst.setColorAt(placedRocks, tint);
-
-    // Solid granite boulder collision so characters/cars NEVER glitch inside stones!
-    pushCollider(colliders, rx, rz, 3.1 * sc, 2.8 * sc, ry + 2.6 * sc, 'rock');
-    placedRocks++;
+    tint.setHSL(0.08, 0.07, 0.72 + (rk.seed % 5) * 0.05);
+    rockInst.setColorAt(i, tint);
   }
-  rockInst.count = placedRocks;
+  rockInst.count = rockCount;
   rockInst.instanceMatrix.needsUpdate = true;
   if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
   rockInst.computeBoundingSphere();

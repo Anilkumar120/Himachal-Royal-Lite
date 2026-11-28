@@ -145,32 +145,32 @@ function buildFullLayout(
   overrides: Partial<Record<MobileControlId, Partial<ControlLayoutItem>>>
 ): Record<MobileControlId, ControlLayoutItem> {
   const base: Record<MobileControlId, ControlLayoutItem> = {
-    joystick: { id: 'joystick', label: 'Move', xPct: 14, yPct: 76, scale: 1.0, opacity: 0.9, visible: true },
-    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 22, yPct: 24, scale: 1.15, opacity: 0.92, visible: true },
-    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 84, yPct: 72, scale: 1.05, opacity: 0.92, visible: true },
-    scope: { id: 'scope', label: 'Scope', xPct: 86, yPct: 48, scale: 1.05, opacity: 0.92, visible: true },
-    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 71, yPct: 48, scale: 0.9, opacity: 0.88, visible: true },
-    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 78, yPct: 41, scale: 0.9, opacity: 0.88, visible: true },
-    crouch: { id: 'crouch', label: 'Crouch', xPct: 75, yPct: 76, scale: 0.95, opacity: 0.88, visible: true },
-    prone: { id: 'prone', label: 'Prone', xPct: 66, yPct: 83, scale: 0.9, opacity: 0.88, visible: true },
-    jump: { id: 'jump', label: 'Jump', xPct: 92, yPct: 58, scale: 0.95, opacity: 0.9, visible: true },
-    reload: { id: 'reload', label: 'Reload', xPct: 92, yPct: 82, scale: 0.9, opacity: 0.9, visible: true },
-    medkit: { id: 'medkit', label: 'Med', xPct: 8, yPct: 57, scale: 0.85, opacity: 0.88, visible: true },
-    frag: { id: 'frag', label: 'Frag', xPct: 8, yPct: 46, scale: 0.85, opacity: 0.88, visible: true },
-    smoke: { id: 'smoke', label: 'Smoke', xPct: 16, yPct: 51, scale: 0.85, opacity: 0.88, visible: true },
-    sprint_lock: { id: 'sprint_lock', label: 'Sprint', xPct: 14, yPct: 59, scale: 0.78, opacity: 0.85, visible: true },
-    fpp_tpp: { id: 'fpp_tpp', label: 'FPP/TPP', xPct: 30, yPct: 86, scale: 0.82, opacity: 0.88, visible: true },
-    canted: { id: 'canted', label: 'Canted', xPct: 93, yPct: 40, scale: 0.78, opacity: 0.85, visible: true },
-    quick_scope: { id: 'quick_scope', label: 'Q-Scope', xPct: 93, yPct: 31, scale: 0.8, opacity: 0.88, visible: true },
-    slide: { id: 'slide', label: 'Slide', xPct: 83, yPct: 86, scale: 0.82, opacity: 0.85, visible: true },
-    mark: { id: 'mark', label: 'Mark', xPct: 79, yPct: 26, scale: 0.8, opacity: 0.88, visible: true },
-    backpack: { id: 'backpack', label: 'Bag', xPct: 25, yPct: 86, scale: 0.82, opacity: 0.9, visible: true },
-    door: { id: 'door', label: 'Door', xPct: 62, yPct: 64, scale: 0.85, opacity: 0.9, visible: true },
-    drive: { id: 'drive', label: 'Drive', xPct: 62, yPct: 54, scale: 0.88, opacity: 0.92, visible: true },
-    horn: { id: 'horn', label: 'Horn', xPct: 72, yPct: 64, scale: 0.82, opacity: 0.9, visible: true },
-    boost: { id: 'boost', label: 'Nitro', xPct: 91, yPct: 69, scale: 0.88, opacity: 0.92, visible: true },
-    revive: { id: 'revive', label: 'Revive', xPct: 52, yPct: 66, scale: 0.95, opacity: 0.95, visible: true },
-    cancel_throw: { id: 'cancel_throw', label: 'Cancel', xPct: 50, yPct: 30, scale: 0.8, opacity: 0.85, visible: false },
+    joystick: { id: 'joystick', label: 'Move', xPct: 13, yPct: 79, scale: 1.0, opacity: 0.9, visible: true },
+    fire_left: { id: 'fire_left', label: 'Fire (L)', xPct: 27, yPct: 18, scale: 1.12, opacity: 0.92, visible: true },
+    fire_right: { id: 'fire_right', label: 'Fire (R)', xPct: 82, yPct: 66, scale: 1.02, opacity: 0.92, visible: true },
+    scope: { id: 'scope', label: 'Scope', xPct: 93, yPct: 46, scale: 1.0, opacity: 0.92, visible: true },
+    peek_left: { id: 'peek_left', label: 'Peek-L', xPct: 74, yPct: 44, scale: 0.88, opacity: 0.88, visible: true },
+    peek_right: { id: 'peek_right', label: 'Peek-R', xPct: 83, yPct: 44, scale: 0.88, opacity: 0.88, visible: true },
+    crouch: { id: 'crouch', label: 'Crouch', xPct: 84, yPct: 84, scale: 0.92, opacity: 0.88, visible: true },
+    prone: { id: 'prone', label: 'Prone', xPct: 93, yPct: 84, scale: 0.92, opacity: 0.88, visible: true },
+    jump: { id: 'jump', label: 'Jump', xPct: 93, yPct: 63, scale: 0.94, opacity: 0.9, visible: true },
+    reload: { id: 'reload', label: 'Reload', xPct: 74, yPct: 88, scale: 0.9, opacity: 0.9, visible: true },
+    medkit: { id: 'medkit', label: 'Med', xPct: 24, yPct: 72, scale: 0.82, opacity: 0.88, visible: true },
+    frag: { id: 'frag', label: 'Frag', xPct: 5, yPct: 62, scale: 0.8, opacity: 0.88, visible: true },
+    smoke: { id: 'smoke', label: 'Smoke', xPct: 5, yPct: 74, scale: 0.8, opacity: 0.88, visible: true },
+    sprint_lock: { id: 'sprint_lock', label: 'Sprint', xPct: 16, yPct: 59, scale: 0.78, opacity: 0.85, visible: true },
+    fpp_tpp: { id: 'fpp_tpp', label: 'FPP', xPct: 65, yPct: 71, scale: 0.84, opacity: 0.88, visible: true },
+    canted: { id: 'canted', label: 'Canted', xPct: 94, yPct: 21, scale: 0.84, opacity: 0.88, visible: true },
+    quick_scope: { id: 'quick_scope', label: 'Scope+', xPct: 85, yPct: 21, scale: 0.84, opacity: 0.88, visible: true },
+    slide: { id: 'slide', label: 'Slide', xPct: 65, yPct: 85, scale: 0.84, opacity: 0.85, visible: true },
+    mark: { id: 'mark', label: 'Mark', xPct: 75, yPct: 21, scale: 0.84, opacity: 0.88, visible: true },
+    backpack: { id: 'backpack', label: 'Bag', xPct: 24, yPct: 84, scale: 0.84, opacity: 0.9, visible: true },
+    door: { id: 'door', label: 'Door', xPct: 57, yPct: 63, scale: 0.84, opacity: 0.9, visible: true },
+    drive: { id: 'drive', label: 'Drive', xPct: 57, yPct: 50, scale: 0.85, opacity: 0.92, visible: true },
+    horn: { id: 'horn', label: 'Horn', xPct: 72, yPct: 60, scale: 0.82, opacity: 0.9, visible: true },
+    boost: { id: 'boost', label: 'Nitro', xPct: 92, yPct: 73, scale: 0.85, opacity: 0.92, visible: true },
+    revive: { id: 'revive', label: 'Revive', xPct: 50, yPct: 66, scale: 0.95, opacity: 0.95, visible: true },
+    cancel_throw: { id: 'cancel_throw', label: 'Cancel', xPct: 50, yPct: 30, scale: 0.82, opacity: 0.85, visible: false },
   };
   for (const key of Object.keys(overrides) as MobileControlId[]) {
     base[key] = { ...base[key], ...overrides[key] };
@@ -180,58 +180,61 @@ function buildFullLayout(
 
 export const MOBILE_PRESET_LAYOUTS: Record<FingerPreset, Record<MobileControlId, ControlLayoutItem>> = {
   '2finger': buildFullLayout({
-    fire_left: { xPct: 16, yPct: 54, scale: 1.0 },
-    fire_right: { xPct: 84, yPct: 70, scale: 1.2 },
-    scope: { xPct: 90, yPct: 48, scale: 1.05 },
-    peek_left: { xPct: 74, yPct: 54, scale: 0.88 },
-    peek_right: { xPct: 81, yPct: 47, scale: 0.88 },
-    crouch: { xPct: 74, yPct: 78, scale: 0.95 },
-    prone: { xPct: 66, yPct: 84, scale: 0.9 },
-    jump: { xPct: 92, yPct: 60, scale: 0.95 },
+    fire_left: { xPct: 25, yPct: 53, scale: 0.98 },
+    fire_right: { xPct: 82, yPct: 66, scale: 1.12 },
+    scope: { xPct: 93, yPct: 46, scale: 1.0 },
+    peek_left: { xPct: 74, yPct: 44, scale: 0.88 },
+    peek_right: { xPct: 83, yPct: 44, scale: 0.88 },
+    crouch: { xPct: 84, yPct: 84, scale: 0.92 },
+    prone: { xPct: 93, yPct: 84, scale: 0.92 },
+    jump: { xPct: 93, yPct: 63, scale: 0.94 },
   }),
   '3finger': buildFullLayout({
-    fire_left: { xPct: 20, yPct: 24, scale: 1.18 },
-    fire_right: { xPct: 84, yPct: 72, scale: 1.02 },
-    scope: { xPct: 86, yPct: 48, scale: 1.05 },
-    peek_left: { xPct: 72, yPct: 50, scale: 0.9 },
-    peek_right: { xPct: 79, yPct: 42, scale: 0.9 },
+    fire_left: { xPct: 27, yPct: 18, scale: 1.14 },
+    fire_right: { xPct: 82, yPct: 66, scale: 1.02 },
+    scope: { xPct: 93, yPct: 46, scale: 1.0 },
+    peek_left: { xPct: 74, yPct: 44, scale: 0.88 },
+    peek_right: { xPct: 83, yPct: 44, scale: 0.88 },
   }),
   '4finger': buildFullLayout({
-    joystick: { xPct: 13, yPct: 77, scale: 1.0 },
-    fire_left: { xPct: 24, yPct: 22, scale: 1.22 },
-    fire_right: { xPct: 73, yPct: 78, scale: 0.88 },
-    scope: { xPct: 76, yPct: 24, scale: 1.2 },
-    peek_left: { xPct: 66, yPct: 35, scale: 0.95 },
-    peek_right: { xPct: 75, yPct: 41, scale: 0.95 },
-    crouch: { xPct: 84, yPct: 54, scale: 1.0 },
-    prone: { xPct: 77, yPct: 63, scale: 0.95 },
-    jump: { xPct: 92, yPct: 53, scale: 1.0 },
-    reload: { xPct: 91, yPct: 76, scale: 0.95 },
+    joystick: { xPct: 13, yPct: 79, scale: 1.0 },
+    fire_left: { xPct: 27, yPct: 18, scale: 1.15 },
+    fire_right: { xPct: 74, yPct: 71, scale: 0.9 },
+    scope: { xPct: 74, yPct: 33, scale: 1.1 },
+    peek_left: { xPct: 71, yPct: 49, scale: 0.9 },
+    peek_right: { xPct: 81, yPct: 49, scale: 0.9 },
+    crouch: { xPct: 84, yPct: 85, scale: 0.95 },
+    prone: { xPct: 93, yPct: 85, scale: 0.92 },
+    jump: { xPct: 93, yPct: 61, scale: 0.98 },
+    reload: { xPct: 83, yPct: 68, scale: 0.92 },
+    fpp_tpp: { xPct: 64, yPct: 72, scale: 0.84 },
+    slide: { xPct: 64, yPct: 86, scale: 0.84 },
   }),
   '5finger': buildFullLayout({
-    joystick: { xPct: 13, yPct: 77, scale: 1.0 },
-    fire_left: { xPct: 22, yPct: 20, scale: 1.22 },
-    fire_right: { xPct: 68, yPct: 29, scale: 0.95 },
-    scope: { xPct: 78, yPct: 21, scale: 1.2 },
-    peek_left: { xPct: 63, yPct: 42, scale: 0.95 },
-    peek_right: { xPct: 72, yPct: 42, scale: 0.95 },
-    crouch: { xPct: 84, yPct: 49, scale: 1.0 },
-    prone: { xPct: 74, yPct: 59, scale: 0.95 },
-    jump: { xPct: 91, yPct: 49, scale: 1.0 },
-    reload: { xPct: 91, yPct: 73, scale: 0.95 },
+    joystick: { xPct: 13, yPct: 79, scale: 1.0 },
+    fire_left: { xPct: 27, yPct: 17, scale: 1.16 },
+    fire_right: { xPct: 67, yPct: 28, scale: 0.92 },
+    scope: { xPct: 78, yPct: 24, scale: 1.12 },
+    peek_left: { xPct: 71, yPct: 46, scale: 0.92 },
+    peek_right: { xPct: 81, yPct: 46, scale: 0.92 },
+    crouch: { xPct: 84, yPct: 84, scale: 0.95 },
+    prone: { xPct: 93, yPct: 84, scale: 0.92 },
+    jump: { xPct: 93, yPct: 61, scale: 0.98 },
+    reload: { xPct: 83, yPct: 66, scale: 0.92 },
+    mark: { xPct: 67, yPct: 41, scale: 0.78 },
   }),
   '6finger': buildFullLayout({
-    joystick: { xPct: 12, yPct: 77, scale: 1.0 },
-    fire_left: { xPct: 21, yPct: 19, scale: 1.22 },
-    fire_right: { xPct: 28, yPct: 30, scale: 0.92 },
-    scope: { xPct: 76, yPct: 19, scale: 1.22 },
-    peek_left: { xPct: 66, yPct: 28, scale: 0.98 },
-    peek_right: { xPct: 75, yPct: 32, scale: 0.98 },
-    crouch: { xPct: 85, yPct: 44, scale: 1.02 },
-    prone: { xPct: 76, yPct: 54, scale: 0.95 },
-    jump: { xPct: 92, yPct: 46, scale: 1.02 },
-    reload: { xPct: 92, yPct: 72, scale: 0.95 },
-    slide: { xPct: 84, yPct: 64, scale: 0.92 },
+    joystick: { xPct: 13, yPct: 79, scale: 1.0 },
+    fire_left: { xPct: 27, yPct: 17, scale: 1.16 },
+    fire_right: { xPct: 34, yPct: 28, scale: 0.9 },
+    scope: { xPct: 77, yPct: 24, scale: 1.14 },
+    peek_left: { xPct: 71, yPct: 46, scale: 0.92 },
+    peek_right: { xPct: 81, yPct: 46, scale: 0.92 },
+    crouch: { xPct: 84, yPct: 84, scale: 0.95 },
+    prone: { xPct: 93, yPct: 84, scale: 0.92 },
+    jump: { xPct: 93, yPct: 61, scale: 0.98 },
+    reload: { xPct: 83, yPct: 66, scale: 0.92 },
+    slide: { xPct: 66, yPct: 82, scale: 0.85 },
   }),
 };
 
@@ -966,68 +969,323 @@ export const PET_CATALOG: PetSpec[] = [
   },
 ];
 
+export type CharacterGenderCategory = 'boy' | 'girl' | 'man' | 'woman';
+
 export type CreatureId =
   | 'commando'
   | 'yeti'
   | 'kullu_shera'
   | 'cyber_pahadi'
-  | 'alpine_wolf';
+  | 'alpine_wolf'
+  | 'boy_blue_hoodie'
+  | 'boy_white_cap'
+  | 'boy_gold_biker'
+  | 'boy_jersey_pro'
+  | 'boy_bandana'
+  | 'girl_purple_tactical'
+  | 'girl_pink_hoodie'
+  | 'girl_cap_neon'
+  | 'girl_pahadi_traditional'
+  | 'girl_denim'
+  | 'man_red_fury'
+  | 'man_charcoal_suit'
+  | 'woman_crimson_tactical'
+  | 'woman_ranger';
 
 export interface CreatureSpec {
   id: CreatureId;
   name: string;
+  gender: CharacterGenderCategory;
+  styleTag: string;
   tagline: string;
   primaryHex: number;
   secondaryHex: number;
   accentHex: number;
+  skinToneHex: number;
+  hairHex: number;
+  hasShades?: boolean;
+  hasCap?: boolean;
+  headbandHex?: number;
+  isFemale?: boolean;
+  isDress?: boolean;
   cssAccent: string;
 }
 
 export const CREATURE_CATALOG: CreatureSpec[] = [
+  // MEN & WOMEN (ALL STYLES)
+  {
+    id: 'man_red_fury',
+    name: 'Shimla Red Fury',
+    gender: 'man',
+    styleTag: 'Street Rider',
+    tagline: 'Fur-collar red & black tactical jacket with dark shades and cargo pants.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x27272a,
+    accentHex: 0xdc2626,
+    skinToneHex: 0xd9a17b,
+    hairHex: 0x111827,
+    hasShades: true,
+    cssAccent: '#ef4444',
+  },
+  {
+    id: 'woman_crimson_tactical',
+    name: 'Kullu Crimson Striker',
+    gender: 'woman',
+    styleTag: 'Tactical Elite',
+    tagline: 'Crimson & obsidian stealth rig with dark sunglasses and high ponytail.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x991b1b,
+    accentHex: 0xf43f5e,
+    skinToneHex: 0xe8b998,
+    hairHex: 0x171717,
+    hasShades: true,
+    isFemale: true,
+    cssAccent: '#f43f5e',
+  },
+  {
+    id: 'man_charcoal_suit',
+    name: 'Mall Road Agent',
+    gender: 'man',
+    styleTag: 'Executive Suit',
+    tagline: 'Tailored charcoal three-piece suit, silk tie, tactical gloves & shades.',
+    primaryHex: 0x27272a,
+    secondaryHex: 0x18181b,
+    accentHex: 0xe2e8f0,
+    skinToneHex: 0xd8a07a,
+    hairHex: 0x111827,
+    hasShades: true,
+    cssAccent: '#94a3b8',
+  },
   {
     id: 'commando',
     name: 'Himachal Commando',
-    tagline: 'Mountain infantry specialist with tactical vest & olive armor.',
+    gender: 'man',
+    styleTag: 'Army Recon',
+    tagline: 'Mountain infantry specialist with olive combat vest & tactical boonie.',
     primaryHex: 0x3f6212,
     secondaryHex: 0x1e293b,
-    accentHex: 0x4d7c0f,
+    accentHex: 0x65a30d,
+    skinToneHex: 0xd39872,
+    hairHex: 0x1c1917,
+    hasCap: true,
     cssAccent: '#65a30d',
   },
   {
-    id: 'yeti',
-    name: 'Manali Snow Yeti',
-    tagline: 'Broad-shouldered Himalayan frost guardian with snow fur armor.',
-    primaryHex: 0xe2e8f0,
-    secondaryHex: 0x94a3b8,
-    accentHex: 0x38bdf8,
-    cssAccent: '#38bdf8',
+    id: 'woman_ranger',
+    name: 'Solan Alpine Ranger',
+    gender: 'woman',
+    styleTag: 'Field Scout',
+    tagline: 'Olive ranger crop rig with cap, shades & reinforced knee armor.',
+    primaryHex: 0x4d7c0f,
+    secondaryHex: 0x365314,
+    accentHex: 0xa3e635,
+    skinToneHex: 0xe6b491,
+    hairHex: 0x292524,
+    hasShades: true,
+    hasCap: true,
+    isFemale: true,
+    cssAccent: '#84cc16',
   },
   {
     id: 'kullu_shera',
     name: 'Kullu Shera',
-    tagline: 'Warrior wearing traditional Kullu patti weave & crimson cloak.',
+    gender: 'man',
+    styleTag: 'Royal Heritage',
+    tagline: 'Warrior wearing traditional Kullu patti weave & crimson mountain cloak.',
     primaryHex: 0x991b1b,
     secondaryHex: 0x1e293b,
     accentHex: 0xdc2626,
-    cssAccent: '#ef4444',
+    skinToneHex: 0xd69b75,
+    hairHex: 0x18181b,
+    hasCap: true,
+    cssAccent: '#dc2626',
   },
   {
     id: 'cyber_pahadi',
-    name: 'Cyber Pahadi',
-    tagline: 'Neon-visored high-altitude recon operative.',
-    primaryHex: 0x0f172a,
-    secondaryHex: 0x334155,
-    accentHex: 0xf59e0b,
-    cssAccent: '#f59e0b',
+    name: 'Cyber Nova',
+    gender: 'woman',
+    styleTag: 'Futuristic',
+    tagline: 'Neon-visored high-altitude operative with sapphire hair & white armor.',
+    primaryHex: 0xe2e8f0,
+    secondaryHex: 0x1e293b,
+    accentHex: 0x38bdf8,
+    skinToneHex: 0xecc4a8,
+    hairHex: 0x2563eb,
+    isFemale: true,
+    cssAccent: '#38bdf8',
+  },
+  {
+    id: 'yeti',
+    name: 'Manali Snow Jacket',
+    gender: 'man',
+    styleTag: 'Winter Ops',
+    tagline: 'White & glacier-blue snow tactical jacket built for Lahaul-Spiti peaks.',
+    primaryHex: 0xe2e8f0,
+    secondaryHex: 0x1e293b,
+    accentHex: 0x2563eb,
+    skinToneHex: 0xd7a07d,
+    hairHex: 0x111827,
+    hasShades: true,
+    cssAccent: '#2563eb',
   },
   {
     id: 'alpine_wolf',
-    name: 'Kangra Alpine Wolf',
-    tagline: 'Obsidian & bronze fort stalker built for ambush raids.',
-    primaryHex: 0x27272a,
-    secondaryHex: 0x3f3f46,
-    accentHex: 0xd97706,
-    cssAccent: '#d97706',
+    name: 'Kangra Gold Bomber',
+    gender: 'man',
+    styleTag: 'Puffer Style',
+    tagline: 'Bright saffron-gold alpine puffer jacket with black combat pants & shades.',
+    primaryHex: 0xf59e0b,
+    secondaryHex: 0x18181b,
+    accentHex: 0xfbbf24,
+    skinToneHex: 0xd79f7b,
+    hairHex: 0x18181b,
+    hasShades: true,
+    cssAccent: '#f59e0b',
+  },
+
+  // BOYS
+  {
+    id: 'boy_blue_hoodie',
+    name: 'Blue Street Boy',
+    gender: 'boy',
+    styleTag: 'Cobalt Hoodie',
+    tagline: 'Cobalt-blue athletic hoodie, dark tech cargos & white-blue sneakers.',
+    primaryHex: 0x1d4ed8,
+    secondaryHex: 0x0f172a,
+    accentHex: 0x38bdf8,
+    skinToneHex: 0xe0ac88,
+    hairHex: 0x1e1b18,
+    cssAccent: '#3b82f6',
+  },
+  {
+    id: 'boy_white_cap',
+    name: 'Solan Cap Boy',
+    gender: 'boy',
+    styleTag: 'Snow Hoodie',
+    tagline: 'Crisp white hoodie, gold-badge cap & rugged mountain denim.',
+    primaryHex: 0xf1f5f9,
+    secondaryHex: 0x334155,
+    accentHex: 0xf59e0b,
+    skinToneHex: 0xdeb08c,
+    hairHex: 0x292524,
+    hasCap: true,
+    cssAccent: '#e2e8f0',
+  },
+  {
+    id: 'boy_gold_biker',
+    name: 'Manali Gold Biker',
+    gender: 'boy',
+    styleTag: 'Biker Jacket',
+    tagline: 'Black leather biker jacket with gold racing stripes and shades.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x27272a,
+    accentHex: 0xfacc15,
+    skinToneHex: 0xdca47e,
+    hairHex: 0x111827,
+    hasShades: true,
+    cssAccent: '#eab308',
+  },
+  {
+    id: 'boy_jersey_pro',
+    name: 'Dharamshala Pro',
+    gender: 'boy',
+    styleTag: 'Esports Jersey',
+    tagline: 'Pro tournament jersey in glacier white & royal blue trim.',
+    primaryHex: 0xf8fafc,
+    secondaryHex: 0x1e3a8a,
+    accentHex: 0x2563eb,
+    skinToneHex: 0xdca682,
+    hairHex: 0x171717,
+    cssAccent: '#60a5fa',
+  },
+  {
+    id: 'boy_bandana',
+    name: 'Kangra Bandana Boy',
+    gender: 'boy',
+    styleTag: 'Red Headband',
+    tagline: 'Tactical vest over sleeveless tee with crimson warrior headband.',
+    primaryHex: 0x3f3f46,
+    secondaryHex: 0x27272a,
+    accentHex: 0xdc2626,
+    skinToneHex: 0xd3956e,
+    hairHex: 0x111827,
+    headbandHex: 0xdc2626,
+    cssAccent: '#dc2626',
+  },
+
+  // GIRLS
+  {
+    id: 'girl_purple_tactical',
+    name: 'Spiti Violet Girl',
+    gender: 'girl',
+    styleTag: 'Purple Striker',
+    tagline: 'Violet-strap black crop rig with matching purple combat sneakers.',
+    primaryHex: 0x1e1b2e,
+    secondaryHex: 0x6d28d9,
+    accentHex: 0xa855f7,
+    skinToneHex: 0xebc0a2,
+    hairHex: 0x1c1917,
+    isFemale: true,
+    cssAccent: '#a855f7',
+  },
+  {
+    id: 'girl_pink_hoodie',
+    name: 'Chamba Pink Girl',
+    gender: 'girl',
+    styleTag: 'Magenta Hoodie',
+    tagline: 'Vibrant magenta cropped hoodie with black cargo straps.',
+    primaryHex: 0xdb2777,
+    secondaryHex: 0x18181b,
+    accentHex: 0xf472b6,
+    skinToneHex: 0xedc3a5,
+    hairHex: 0x1c1917,
+    isFemale: true,
+    cssAccent: '#ec4899',
+  },
+  {
+    id: 'girl_cap_neon',
+    name: 'Kullu Neon Cap Girl',
+    gender: 'girl',
+    styleTag: 'Violet Cap',
+    tagline: 'Street tactical cap, obsidian crop jacket & neon purple highlights.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x581c87,
+    accentHex: 0xc084fc,
+    skinToneHex: 0xe7b795,
+    hairHex: 0x18181b,
+    hasCap: true,
+    isFemale: true,
+    cssAccent: '#c084fc',
+  },
+  {
+    id: 'girl_pahadi_traditional',
+    name: 'Kinnaur Pahadi Queen',
+    gender: 'girl',
+    styleTag: 'Himachali Dress',
+    tagline: 'Traditional Kullu-Kinnaur crimson & gold bordered pleated dress with topi.',
+    primaryHex: 0x881337,
+    secondaryHex: 0x18181b,
+    accentHex: 0xf59e0b,
+    skinToneHex: 0xeac0a1,
+    hairHex: 0x18181b,
+    hasCap: true,
+    isFemale: true,
+    isDress: true,
+    cssAccent: '#be123c',
+  },
+  {
+    id: 'girl_denim',
+    name: 'Una Denim Girl',
+    gender: 'girl',
+    styleTag: 'Denim Crop',
+    tagline: 'Blue cropped denim jacket over pink tee and black tactical pants.',
+    primaryHex: 0x2563eb,
+    secondaryHex: 0x1e293b,
+    accentHex: 0xf472b6,
+    skinToneHex: 0xebc1a3,
+    hairHex: 0x292524,
+    isFemale: true,
+    cssAccent: '#38bdf8',
   },
 ];
 
@@ -1573,10 +1831,10 @@ export interface MatchTierSpec {
 }
 
 export const MATCH_TIERS: MatchTierSpec[] = [
-  { id: 'rookie', name: 'Rookie Valley', minLevel: 1, maxLevel: 15, botAccuracy: 0.16, botReactionMs: 1200, botArmor: 20, badgeColor: '#38bdf8' },
-  { id: 'veteran', name: 'Veteran Ridge', minLevel: 16, maxLevel: 35, botAccuracy: 0.24, botReactionMs: 920, botArmor: 40, badgeColor: '#10b981' },
-  { id: 'ace', name: 'Ace Peaks', minLevel: 36, maxLevel: 65, botAccuracy: 0.33, botReactionMs: 720, botArmor: 65, badgeColor: '#f59e0b' },
-  { id: 'conqueror', name: 'Conqueror Summit', minLevel: 66, maxLevel: 100, botAccuracy: 0.44, botReactionMs: 560, botArmor: 85, badgeColor: '#f43f5e' },
+  { id: 'rookie', name: 'Rookie Valley', minLevel: 1, maxLevel: 15, botAccuracy: 0.22, botReactionMs: 950, botArmor: 20, badgeColor: '#38bdf8' },
+  { id: 'veteran', name: 'Veteran Ridge', minLevel: 16, maxLevel: 35, botAccuracy: 0.30, botReactionMs: 780, botArmor: 40, badgeColor: '#10b981' },
+  { id: 'ace', name: 'Ace Peaks', minLevel: 36, maxLevel: 65, botAccuracy: 0.39, botReactionMs: 620, botArmor: 65, badgeColor: '#f59e0b' },
+  { id: 'conqueror', name: 'Conqueror Summit', minLevel: 66, maxLevel: 100, botAccuracy: 0.48, botReactionMs: 480, botArmor: 85, badgeColor: '#f43f5e' },
 ];
 
 export function getMatchTierForLevel(level: number): MatchTierSpec {
@@ -1636,12 +1894,16 @@ export interface ZoneStageConfig {
   label: string;
 }
 
-// 10-Minute (600 second) match across 4 shrinking zones
+// 4x4 km Himachal Map Scale + 10-Minute (600s) match across 4 shrinking zones (2:30 each)
+export const MAP_SIZE_KM = 4;
+export const PLANE_DURATION_SEC = 38;
+export const PLANE_JUMP_LOCK_SEC = 10;
+
 export const ZONE_SCHEDULE_10MIN: ZoneStageConfig[] = [
-  { stage: 1, startSec: 0, endSec: 150, startRadius: 265, endRadius: 175, dpsOutside: 2.2, label: 'Zone 1 / 4' },
+  { stage: 1, startSec: 0, endSec: 150, startRadius: 345, endRadius: 175, dpsOutside: 2.2, label: 'Zone 1 / 4' },
   { stage: 2, startSec: 150, endSec: 300, startRadius: 175, endRadius: 108, dpsOutside: 5.5, label: 'Zone 2 / 4' },
   { stage: 3, startSec: 300, endSec: 450, startRadius: 108, endRadius: 52, dpsOutside: 10.5, label: 'Zone 3 / 4' },
-  { stage: 4, startSec: 450, endSec: 600, startRadius: 52, endRadius: 14, dpsOutside: 18.0, label: 'Final Zone 4 / 4' },
+  { stage: 4, startSec: 450, endSec: 600, startRadius: 52, endRadius: 14, dpsOutside: 22.0, label: 'Final Zone 4 / 4' },
 ];
 
 export interface VoicePackLine {
@@ -1746,6 +2008,41 @@ export interface RemoteActorState {
   weapon: WeaponId;
   peekLean: number;
   kills: number;
+  damageDealt?: number;
+}
+
+export interface IndoorSpot {
+  x: number;
+  y: number;
+  z: number;
+  kind?: 'house_1f' | 'house_2f' | 'warehouse' | 'tower';
+}
+
+export interface MatchWinnerMember {
+  id: string;
+  name: string;
+  kills: number;
+  damageDealt: number;
+  alive: boolean;
+  isMvp: boolean;
+  isLocal: boolean;
+  creatureId?: CreatureId;
+  skinId?: string;
+  equippedSkins?: Partial<EquippedSkins>;
+}
+
+export interface MatchEndResult {
+  won: boolean;
+  kills: number;
+  damageDealt?: number;
+  placement: number;
+  winnerName: string;
+  mvpName?: string;
+  mvpKills?: number;
+  mvpDamage?: number;
+  winningTeam?: MatchWinnerMember[];
+  medals?: string[];
+  isTdm?: boolean;
 }
 
 export interface VehicleState {
@@ -1883,6 +2180,11 @@ export interface RoomSnapshot {
   doors: DoorSyncState[];
   winnerId: string | null;
   winnerName: string | null;
+  mvpName?: string | null;
+  mvpKills?: number;
+  mvpDamage?: number;
+  winningTeam?: MatchWinnerMember[];
+  medals?: string[];
 }
 
 export interface KillFeedItem {

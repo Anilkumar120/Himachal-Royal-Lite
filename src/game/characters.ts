@@ -205,113 +205,118 @@ function getParachuteTexture(
   return tex;
 }
 
-let cachedRealisticFaceTex: THREE.CanvasTexture | null = null;
-function getRealisticFaceTexture(): THREE.CanvasTexture {
-  if (cachedRealisticFaceTex) return cachedRealisticFaceTex;
+const cachedFaceTexMap = new Map<string, THREE.CanvasTexture>();
+function getRealisticFaceTexture(isFemale: boolean): THREE.CanvasTexture {
+  const key = isFemale ? 'female' : 'male';
+  const existing = cachedFaceTexMap.get(key);
+  if (existing) return existing;
+
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Warm Himalayan skin base gradient
-    const base = ctx.createRadialGradient(128, 122, 18, 128, 128, 128);
-    base.addColorStop(0, '#dfb18d');
-    base.addColorStop(0.65, '#cfa07b');
-    base.addColorStop(1, '#ab7d5b');
+    // Crisp neutral-warm studio skin base (multiplies cleanly with skinMat or renders clear directly)
+    const base = ctx.createRadialGradient(128, 120, 22, 128, 128, 134);
+    base.addColorStop(0, isFemale ? '#f3cbb0' : '#eab998');
+    base.addColorStop(0.68, isFemale ? '#e5b694' : '#d8a27e');
+    base.addColorStop(1, isFemale ? '#c69372' : '#b47e5c');
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle cheekbone & temple shading
-    ctx.fillStyle = 'rgba(120, 68, 44, 0.18)';
+    // Soft cheekbone contour / blush
+    ctx.fillStyle = isFemale ? 'rgba(218, 108, 118, 0.16)' : 'rgba(120, 68, 44, 0.15)';
     ctx.beginPath();
-    ctx.ellipse(72, 146, 24, 34, 0.25, 0, Math.PI * 2);
-    ctx.ellipse(184, 146, 24, 34, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(72, 146, 24, 30, 0.25, 0, Math.PI * 2);
+    ctx.ellipse(184, 146, 24, 30, -0.25, 0, Math.PI * 2);
     ctx.fill();
 
-    // Natural stubble jaw contour
-    const jawGrad = ctx.createLinearGradient(0, 158, 0, 248);
-    jawGrad.addColorStop(0, 'rgba(30, 22, 18, 0)');
-    jawGrad.addColorStop(0.5, 'rgba(30, 22, 18, 0.16)');
-    jawGrad.addColorStop(1, 'rgba(24, 18, 16, 0.34)');
-    ctx.fillStyle = jawGrad;
-    ctx.beginPath();
-    ctx.ellipse(128, 198, 62, 54, 0, 0, Math.PI);
-    ctx.fill();
+    if (!isFemale) {
+      // Sculpted light designer stubble/beard contour for male characters
+      const jawGrad = ctx.createLinearGradient(0, 158, 0, 248);
+      jawGrad.addColorStop(0, 'rgba(26, 20, 18, 0)');
+      jawGrad.addColorStop(0.45, 'rgba(26, 20, 18, 0.22)');
+      jawGrad.addColorStop(1, 'rgba(20, 15, 14, 0.42)');
+      ctx.fillStyle = jawGrad;
+      ctx.beginPath();
+      ctx.ellipse(128, 198, 62, 54, 0, 0, Math.PI);
+      ctx.fill();
+    }
 
-    // Natural eyebrows
-    ctx.strokeStyle = '#1f1612';
-    ctx.lineWidth = 5.5;
+    // Well-defined expressive eyebrows
+    ctx.strokeStyle = '#1b130f';
+    ctx.lineWidth = isFemale ? 4.2 : 5.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(78, 99);
-    ctx.quadraticCurveTo(96, 92, 113, 98);
+    ctx.moveTo(76, 98);
+    ctx.quadraticCurveTo(96, isFemale ? 89 : 92, 114, 97);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(143, 98);
-    ctx.quadraticCurveTo(160, 92, 178, 99);
+    ctx.moveTo(142, 97);
+    ctx.quadraticCurveTo(160, isFemale ? 89 : 92, 180, 98);
     ctx.stroke();
 
-    // Detailed almond eyes (left & right)
+    // High-contrast clear eyes with iris highlight
     for (const ex of [95, 161]) {
-      // Upper lid crease shadow
-      ctx.fillStyle = 'rgba(84, 48, 30, 0.38)';
+      ctx.fillStyle = 'rgba(72, 40, 26, 0.34)';
       ctx.beginPath();
-      ctx.ellipse(ex, 111, 16, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, 111, 16, 8.5, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Sclera
-      ctx.fillStyle = '#f4f6f8';
+
+      ctx.fillStyle = '#f8fafc';
       ctx.beginPath();
-      ctx.ellipse(ex, 113, 13, 6.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex, 114, 13.5, isFemale ? 7.2 : 6.4, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Iris
-      ctx.fillStyle = '#3b2416';
+
+      ctx.fillStyle = isFemale ? '#2d1c14' : '#3b2416';
       ctx.beginPath();
-      ctx.arc(ex, 113, 5.2, 0, Math.PI * 2);
+      ctx.arc(ex, 114, 5.6, 0, Math.PI * 2);
       ctx.fill();
-      // Pupil + specular catchlight
-      ctx.fillStyle = '#0c0a09';
+
+      ctx.fillStyle = '#09090b';
       ctx.beginPath();
-      ctx.arc(ex, 113, 2.5, 0, Math.PI * 2);
+      ctx.arc(ex, 114, 2.7, 0, Math.PI * 2);
       ctx.fill();
+
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(ex - 1.5, 111.5, 1.2, 0, Math.PI * 2);
+      ctx.arc(ex - 1.6, 112, 1.4, 0, Math.PI * 2);
       ctx.fill();
-      // Upper lash line
-      ctx.strokeStyle = '#1c120d';
-      ctx.lineWidth = 2.2;
+
+      ctx.strokeStyle = '#160e0a';
+      ctx.lineWidth = isFemale ? 2.8 : 2.2;
       ctx.beginPath();
-      ctx.ellipse(ex, 112.5, 13.5, 6.2, 0, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.ellipse(ex, 113.2, 14, isFemale ? 7.4 : 6.4, 0, Math.PI * 1.06, Math.PI * 1.94);
       ctx.stroke();
     }
 
-    // Sculpted nose bridge highlight & shadow
-    ctx.fillStyle = 'rgba(255, 226, 200, 0.25)';
+    // Nose bridge highlight & shadow
+    ctx.fillStyle = 'rgba(255, 234, 215, 0.28)';
     ctx.beginPath();
     ctx.ellipse(128, 134, 4.5, 19, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(110, 62, 40, 0.32)';
+    ctx.fillStyle = 'rgba(110, 62, 40, 0.30)';
     ctx.beginPath();
     ctx.ellipse(122, 152, 4.5, 2.8, 0, 0, Math.PI * 2);
     ctx.ellipse(134, 152, 4.5, 2.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Realistic shaded mouth/lips
-    ctx.fillStyle = '#9f5d52';
+    // Clear lips
+    ctx.fillStyle = isFemale ? '#b94858' : '#a15b50';
     ctx.beginPath();
-    ctx.ellipse(128, 174, 17, 4.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(128, 174, isFemale ? 15.5 : 17, isFemale ? 5.6 : 4.6, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(72, 34, 28, 0.65)';
+    ctx.strokeStyle = isFemale ? 'rgba(105, 28, 42, 0.7)' : 'rgba(72, 34, 28, 0.65)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(111, 173.5);
-    ctx.quadraticCurveTo(128, 176, 145, 173.5);
+    ctx.moveTo(112, 173.8);
+    ctx.quadraticCurveTo(128, 176.2, 144, 173.8);
     ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  cachedRealisticFaceTex = tex;
+  cachedFaceTexMap.set(key, tex);
   return tex;
 }
 
@@ -334,11 +339,15 @@ export function createOperatorRig(
     color: palette.torso,
     roughness: 0.72,
     metalness: 0.14,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.015,
   });
   const legMat = new THREE.MeshStandardMaterial({
     color: palette.legs,
     roughness: 0.78,
     metalness: 0.1,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.015,
   });
   const armorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -349,6 +358,8 @@ export function createOperatorRig(
     color: 0x365314,
     roughness: 0.65,
     metalness: 0.22,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.015,
   });
   const bagAccentMat = new THREE.MeshStandardMaterial({
     color: 0x84cc16,
@@ -370,12 +381,16 @@ export function createOperatorRig(
     roughness: 0.36,
     metalness: palette.metalness,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.01,
   });
   const capMat = new THREE.MeshStandardMaterial({
     color: 0x365314,
     roughness: 0.66,
     metalness: 0.14,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.014,
   });
   const capBandMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
@@ -388,14 +403,14 @@ export function createOperatorRig(
     metalness: 0.03,
   });
   const defaultFaceMat = new THREE.MeshStandardMaterial({
-    map: getRealisticFaceTexture(),
+    map: getRealisticFaceTexture(false),
     color: 0xffffff,
-    roughness: 0.58,
+    roughness: 0.54,
     metalness: 0.04,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: 0x171412,
-    roughness: 0.82,
+    roughness: 0.78,
     metalness: 0.08,
   });
   const facePlateMat = new THREE.MeshStandardMaterial({
@@ -491,7 +506,20 @@ export function createOperatorRig(
   const pouchR = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.05, 4, 8), armorMat);
   pouchR.position.set(0.21, 0.96, 0.02);
 
-  bodyPivot.add(leftLeg, rightLeg, pelvis, waistBelt, beltBuckle, pouchL, pouchR);
+  const dressSkirtMat = new THREE.MeshStandardMaterial({
+    color: 0x881337,
+    roughness: 0.72,
+    metalness: 0.14,
+  });
+  const dressSkirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.175, 0.34, 0.72, 18, 1, true),
+    dressSkirtMat
+  );
+  dressSkirt.material.side = THREE.DoubleSide;
+  dressSkirt.position.set(0, 0.56, 0);
+  dressSkirt.visible = false;
+
+  bodyPivot.add(leftLeg, rightLeg, pelvis, waistBelt, beltBuckle, pouchL, pouchR, dressSkirt);
 
   // 3. Athletic V-Tapered Torso (LatheGeometry) + Contoured Plate Carrier + Scarf Collar + Pauldrons
   const torsoProfile = [
@@ -550,24 +578,61 @@ export function createOperatorRig(
   jaw.scale.set(0.84, 0.92, 0.96);
   jaw.position.set(0, 0.755, 0.028);
 
-  // Smooth curved facial texture surface mapped to front of head
+  // Smooth curved facial texture surface mapped to FRONT (+Z) of head
   const facePatch = new THREE.Mesh(
-    new THREE.SphereGeometry(0.133, 20, 16, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.16, Math.PI * 0.68),
+    new THREE.SphereGeometry(0.1355, 22, 18, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.16, Math.PI * 0.68),
     defaultFaceMat
   );
   facePatch.scale.set(0.86, 1.08, 0.97);
-  facePatch.position.set(0, 0.835, 0.012);
-  // Rotate so sphere seam/front aligns to +Z
-  facePatch.rotation.y = -Math.PI / 2;
+  facePatch.position.set(0, 0.835, 0.015);
+  // Rotate +PI/2 so Three.js sphere phi=0 (-X) faces +Z front!
+  facePatch.rotation.y = Math.PI / 2;
 
   // Sculpted stylized tactical hair crown + front quiff
-  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.138, 16, 12), hairMat);
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.139, 16, 12), hairMat);
   hairBack.scale.set(0.89, 1.0, 0.96);
-  hairBack.position.set(0, 0.865, -0.015);
+  hairBack.position.set(0, 0.868, -0.02);
   const hairTop = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.09, 6, 10), hairMat);
   hairTop.rotation.x = Math.PI / 2 - 0.25;
   hairTop.scale.set(1.18, 1, 0.8);
-  hairTop.position.set(0, 0.945, 0.028);
+  hairTop.position.set(0, 0.946, 0.024);
+
+  // Female Ponytail / Flowing Hair Back
+  const hairPonytail = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 6, 10), hairMat);
+  hairPonytail.rotation.x = 0.28;
+  hairPonytail.position.set(0, 0.77, -0.155);
+  hairPonytail.visible = false;
+
+  // Aviator / Tactical Sunglasses (matching Image 1 heroes)
+  const shadesGroup = new THREE.Group();
+  const shadesLensMat = new THREE.MeshStandardMaterial({
+    color: 0x09090b,
+    roughness: 0.12,
+    metalness: 0.88,
+  });
+  const shadesFrameMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    roughness: 0.25,
+    metalness: 0.9,
+  });
+  for (const sx of [-0.042, 0.042]) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.012, 10), shadesLensMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.scale.set(1.18, 1, 0.82);
+    lens.position.set(sx, 0.858, 0.132);
+    shadesGroup.add(lens);
+  }
+  const shadesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.012), shadesFrameMat);
+  shadesBridge.position.set(0, 0.862, 0.134);
+  shadesGroup.add(shadesBridge);
+  shadesGroup.visible = false;
+
+  // Warrior Headband (for headband characters)
+  const headbandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.1 });
+  const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.137, 0.139, 0.036, 16), headbandMat);
+  headband.scale.set(0.89, 1, 0.99);
+  headband.position.set(0, 0.898, 0.008);
+  headband.visible = false;
 
   // Smooth rounded anatomical ears
   const earGeo = new THREE.SphereGeometry(0.026, 8, 8);
@@ -587,7 +652,7 @@ export function createOperatorRig(
   facePlate.position.set(0, 0.825, 0.142);
   facePlate.visible = false;
 
-  // Cyber-Warrior / Tactical Full-Face Panther Visor Mask (for cyber_pahadi / kangra_obsidian)
+  // Cyber-Warrior / Tactical Full-Face Panther Visor Mask (for kangra_obsidian)
   const visorGroup = new THREE.Group();
   const visorMask = new THREE.Mesh(
     new THREE.SphereGeometry(0.141, 18, 14),
@@ -595,7 +660,7 @@ export function createOperatorRig(
   );
   visorMask.scale.set(0.89, 1.08, 0.99);
   visorMask.position.set(0, 0.835, 0.012);
-  const visorEyeMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  const visorEyeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const visorEyeL = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.026, 4, 6), visorEyeMat);
   visorEyeL.rotation.z = Math.PI / 2 - 0.28;
   visorEyeL.position.set(-0.044, 0.855, 0.142);
@@ -605,14 +670,24 @@ export function createOperatorRig(
   visorGroup.add(visorMask, visorEyeL, visorEyeR);
   visorGroup.visible = false;
 
-  // Contoured Tactical Ballistic Helmet + Authentic Kullu Topi
+  // Contoured Tactical Ballistic Helmet (with Rim Trim + Front NVG Shroud) & Authentic Kullu Topi
   const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.156, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    new THREE.SphereGeometry(0.156, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
     helmetMat
   );
   helmet.scale.set(0.92, 1.02, 1.02);
   helmet.position.set(0, 0.868, 0.0);
   helmet.castShadow = castShadow;
+
+  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.011, 8, 24), armorMat);
+  helmetRim.rotation.x = Math.PI / 2;
+  helmetRim.position.set(0, -0.014, 0);
+  const nvgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.048, 0.022), gunMetalMat);
+  nvgShroud.position.set(0, 0.068, 0.148);
+  nvgShroud.rotation.x = -0.32;
+  const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.325, 0.018, 0.065), armorMat);
+  sideRail.position.set(0, 0.02, 0.01);
+  helmet.add(helmetRim, nvgShroud, sideRail);
 
   const capGroup = new THREE.Group();
   const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.142, 0.095, 16), capMat);
@@ -630,37 +705,66 @@ export function createOperatorRig(
   hornR.position.set(0.09, 1.01, -0.01);
   hornR.rotation.z = -0.25;
 
-  // 6. Articulated Arms + Tactical Gloves + Natural Two-Handed Rifle Stance
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.58, metalness: 0.24 });
-  const upperArmGeo = new THREE.CylinderGeometry(0.062, 0.054, 0.27, 10);
-  const forearmGeo = new THREE.CylinderGeometry(0.052, 0.044, 0.24, 10);
-  const handGeo = new THREE.CapsuleGeometry(0.036, 0.045, 4, 8);
+  // 6. Anatomical Contoured Arms (LatheGeometry Deltoid->Bicep->Forearm + Elbow Pads + Wrist Cuffs + Tactical Gloves)
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.56, metalness: 0.26 });
+  const upperArmProfile = [
+    new THREE.Vector2(0.046, -0.14),
+    new THREE.Vector2(0.056, -0.04),
+    new THREE.Vector2(0.064, 0.06),
+    new THREE.Vector2(0.066, 0.13),
+  ];
+  const forearmProfile = [
+    new THREE.Vector2(0.036, -0.125),
+    new THREE.Vector2(0.044, -0.04),
+    new THREE.Vector2(0.053, 0.06),
+    new THREE.Vector2(0.048, 0.12),
+  ];
+  const upperArmGeo = new THREE.LatheGeometry(upperArmProfile, 12);
+  const forearmGeo = new THREE.LatheGeometry(forearmProfile, 12);
+  const elbowPadGeo = new THREE.SphereGeometry(0.046, 8, 8);
+  elbowPadGeo.scale(0.92, 1.15, 0.72);
+  const cuffGeo = new THREE.CylinderGeometry(0.041, 0.039, 0.042, 10);
+  const handGeo = new THREE.CapsuleGeometry(0.033, 0.044, 6, 10);
 
   const leftArm = new THREE.Group();
   leftArm.position.set(-0.26, 0.535, 0.01);
   const lUpper = new THREE.Mesh(upperArmGeo, torsoMat);
   lUpper.position.set(0.03, -0.1, 0.07);
   lUpper.rotation.set(-0.78, 0, 0.22);
+  lUpper.castShadow = castShadow;
+  const lElbow = new THREE.Mesh(elbowPadGeo, armorMat);
+  lElbow.position.set(0.08, -0.19, 0.14);
   const lFore = new THREE.Mesh(forearmGeo, skinMat);
   lFore.position.set(0.16, -0.175, 0.24);
   lFore.rotation.set(-1.32, 0, 0.58);
+  const lCuff = new THREE.Mesh(cuffGeo, armorMat);
+  lCuff.rotation.x = Math.PI / 2;
+  lCuff.position.set(0.245, -0.17, 0.34);
   const lGlove = new THREE.Mesh(handGeo, gloveMat);
   lGlove.rotation.x = Math.PI / 2;
+  lGlove.scale.set(0.95, 1.1, 0.78);
   lGlove.position.set(0.28, -0.165, 0.38);
-  leftArm.add(lUpper, lFore, lGlove);
+  leftArm.add(lUpper, lElbow, lFore, lCuff, lGlove);
 
   const rightArm = new THREE.Group();
   rightArm.position.set(0.26, 0.535, 0.01);
   const rUpper = new THREE.Mesh(upperArmGeo, torsoMat);
   rUpper.position.set(-0.02, -0.11, 0.06);
   rUpper.rotation.set(-0.72, 0, -0.18);
+  rUpper.castShadow = castShadow;
+  const rElbow = new THREE.Mesh(elbowPadGeo, armorMat);
+  rElbow.position.set(-0.045, -0.2, 0.12);
   const rFore = new THREE.Mesh(forearmGeo, skinMat);
   rFore.position.set(-0.065, -0.185, 0.19);
   rFore.rotation.set(-1.35, 0, -0.28);
+  const rCuff = new THREE.Mesh(cuffGeo, armorMat);
+  rCuff.rotation.x = Math.PI / 2;
+  rCuff.position.set(-0.075, -0.182, 0.25);
   const rGlove = new THREE.Mesh(handGeo, gloveMat);
   rGlove.rotation.x = Math.PI / 2;
+  rGlove.scale.set(0.95, 1.1, 0.78);
   rGlove.position.set(-0.08, -0.18, 0.28);
-  rightArm.add(rUpper, rFore, rGlove);
+  rightArm.add(rUpper, rElbow, rFore, rCuff, rGlove);
 
   const gunGroup = new THREE.Group();
   gunGroup.position.set(0.14, 0.375, 0.32);
@@ -837,6 +941,9 @@ export function createOperatorRig(
     facePatch,
     hairBack,
     hairTop,
+    hairPonytail,
+    shadesGroup,
+    headband,
     earL,
     earR,
     nose,
@@ -851,40 +958,78 @@ export function createOperatorRig(
     gunGroup
   );
 
-  // 8. Parachute Canopy with Skinable Rim & Center Panels
+  // 8. 7-Cell Tactical Ram-Air Parafoil Parachute Wing (Realistic Skinable Airfoil + Stabilizer Fins + 8 Tensioned Risers)
   const parachute = new THREE.Group();
-  parachute.position.set(0, 2.35, 0);
+  parachute.position.set(0, 1.55, 0);
   const canopyMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
-    roughness: 0.65,
-    metalness: 0.18,
+    roughness: 0.62,
+    metalness: 0.12,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.016,
     side: THREE.DoubleSide,
   });
   const canopyRimMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     roughness: 0.68,
-    metalness: 0.15,
+    metalness: 0.18,
     side: THREE.DoubleSide,
   });
-  const canopy = new THREE.Mesh(
-    new THREE.SphereGeometry(2.15, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.46),
-    canopyMat
-  );
-  canopy.position.y = 1.6;
-  const canopyRim = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.16, 2.2, 0.34, 14, 1, true),
-    canopyRimMat
-  );
-  canopyRim.position.y = 1.48;
-  parachute.add(canopy, canopyRim);
+
+  // Sculpted 7-cell arched airfoil wing preserving UV mapping across wingspan (x) & chord (z)
+  const wingGeo = new THREE.PlaneGeometry(4.5, 2.05, 21, 5);
+  wingGeo.rotateX(-Math.PI / 2);
+  const wPos = wingGeo.attributes.position;
+  for (let i = 0; i < wPos.count; i++) {
+    const vx = wPos.getX(i);
+    const vz = wPos.getZ(i);
+    const nx = vx / 2.25;
+    const nz = vz / 1.025;
+    const archY = Math.cos(nx * Math.PI * 0.44) * 0.72;
+    const cellPuff = Math.abs(Math.sin(((nx + 1) * 0.5) * 7 * Math.PI)) * 0.095;
+    const chordCamber = (1 - nz * nz) * 0.16;
+    wPos.setY(i, 2.05 + archY + cellPuff + chordCamber);
+    // Slight wingtip sweep-back for aerodynamic ram-air silhouette
+    wPos.setZ(i, vz - nx * nx * 0.24);
+  }
+  wingGeo.computeVertexNormals();
+  const canopy = new THREE.Mesh(wingGeo, canopyMat);
+  canopy.castShadow = castShadow;
+
+  // Under-wing pressure intake vents & side stabilizer fins
+  const intakeBar = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.14, 0.24), canopyRimMat);
+  intakeBar.position.set(0, 2.45, 0.78);
+  parachute.add(canopy, intakeBar);
+
+  for (const sx of [-2.22, 2.22]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.52, 1.72), canopyRimMat);
+    fin.position.set(sx, 2.12, -0.22);
+    fin.rotation.z = sx > 0 ? 0.22 : -0.22;
+    parachute.add(fin);
+  }
+
+  // 8 Tensioned suspension cords connecting outer & inner wing cells to shoulder harness risers
   const cordMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
-  const cordGeo = new THREE.CylinderGeometry(0.012, 0.012, 2.2, 4);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const cord = new THREE.Mesh(cordGeo, cordMat);
-    cord.position.set(Math.cos(a) * 0.85, 0.85, Math.sin(a) * 0.85);
-    cord.rotation.z = Math.cos(a) * 0.35;
-    cord.rotation.x = -Math.sin(a) * 0.35;
+  const riserPoints: Array<[number, number, number, number, number, number]> = [
+    [-2.05, 2.2, 0.52, -0.22, 0.02, 0.05],
+    [-2.05, 2.2, -0.78, -0.22, 0.02, -0.05],
+    [-0.95, 2.66, 0.68, -0.18, 0.02, 0.05],
+    [-0.95, 2.66, -0.72, -0.18, 0.02, -0.05],
+    [0.95, 2.66, 0.68, 0.18, 0.02, 0.05],
+    [0.95, 2.66, -0.72, 0.18, 0.02, -0.05],
+    [2.05, 2.2, 0.52, 0.22, 0.02, 0.05],
+    [2.05, 2.2, -0.78, 0.22, 0.02, -0.05],
+  ];
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const tmpDir = new THREE.Vector3();
+  const baseCordGeo = new THREE.CylinderGeometry(0.009, 0.009, 1, 4);
+  for (const [tx, ty, tz, bx, by, bz] of riserPoints) {
+    tmpDir.set(tx - bx, ty - by, tz - bz);
+    const len = tmpDir.length();
+    const cord = new THREE.Mesh(baseCordGeo, cordMat);
+    cord.scale.set(1, len, 1);
+    cord.position.set((tx + bx) * 0.5, (ty + by) * 0.5, (tz + bz) * 0.5);
+    cord.quaternion.setFromUnitVectors(upVec, tmpDir.normalize());
     parachute.add(cord);
   }
   parachute.visible = false;
@@ -910,11 +1055,15 @@ export function createOperatorRig(
   let currentWeaponId: WeaponId = 'm416lite';
   let showCapProminently = false;
 
+  let currentPeekLean = 0;
+
   const applyPose = () => {
+    const leanAbs = Math.abs(currentPeekLean);
     if (isKnocked) {
-      bodyPivot.rotation.x = 1.16;
+      bodyPivot.rotation.set(1.16, 0, 0);
       bodyPivot.position.set(0, 0.44, -0.12);
-      upperBody.rotation.x = 0;
+      upperBody.rotation.set(0, 0, 0);
+      upperBody.position.set(0, 0.92, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
       gunGroup.visible = false;
@@ -930,21 +1079,24 @@ export function createOperatorRig(
     }
 
     if (currentPosture === 'prone') {
-      bodyPivot.rotation.x = Math.PI / 2 - 0.12;
+      bodyPivot.rotation.set(Math.PI / 2 - 0.12, 0, -currentPeekLean * 0.08);
       bodyPivot.position.set(0, 0.30, -0.34);
-      upperBody.rotation.x = -0.32;
+      upperBody.rotation.set(-0.32, 0, -currentPeekLean * 0.18);
+      upperBody.position.set(currentPeekLean * 0.035, 0.92, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     } else if (currentPosture === 'crouch') {
-      bodyPivot.rotation.x = 0;
-      bodyPivot.position.set(0, -0.255, 0);
-      upperBody.rotation.x = 0.14;
+      bodyPivot.rotation.set(0, 0, -currentPeekLean * 0.07);
+      bodyPivot.position.set(0, -0.255 + leanAbs * 0.015, 0);
+      upperBody.rotation.set(0.14, 0, -currentPeekLean * 0.25);
+      upperBody.position.set(currentPeekLean * 0.045, 0.91 - leanAbs * 0.012, 0);
       leftLeg.scale.y = 0.68;
       rightLeg.scale.y = 0.68;
     } else {
-      bodyPivot.rotation.x = 0;
-      bodyPivot.position.set(0, 0.018, 0);
-      upperBody.rotation.x = 0;
+      bodyPivot.rotation.set(0, 0, -currentPeekLean * 0.08);
+      bodyPivot.position.set(0, 0.018 + leanAbs * 0.015, 0);
+      upperBody.rotation.set(0, 0, -currentPeekLean * 0.26);
+      upperBody.position.set(currentPeekLean * 0.048, 0.91 - leanAbs * 0.012, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     }
@@ -962,7 +1114,7 @@ export function createOperatorRig(
       const hs = 0.96 + currentHelmetLevel * 0.035;
       helmet.scale.set(hs * 0.92, hs * 1.02, hs * 1.02);
     }
-    capGroup.visible = currentHelmetLevel === 0 || showCapProminently;
+    capGroup.visible = currentHelmetLevel === 0 && showCapProminently;
 
     backpack.visible = currentBagLevel > 0;
     if (currentBagLevel > 0) {
@@ -1092,21 +1244,34 @@ export function createOperatorRig(
     helmetMat.needsUpdate = true;
 
     showCapProminently =
-      eq.cap !== DEFAULT_EQUIPPED_SKINS.cap || nextSkin === 'kullu_topi' || nextCreature === 'kullu_shera';
+      eq.cap !== DEFAULT_EQUIPPED_SKINS.cap ||
+      nextSkin === 'kullu_topi' ||
+      nextCreature === 'kullu_shera' ||
+      Boolean(creatureSpec.hasCap);
     capGroup.position.y = showCapProminently ? 0.035 : 0;
-    if (capSkin) {
+    if (eq.cap !== DEFAULT_EQUIPPED_SKINS.cap && capSkin) {
       capMat.color.setHex(capSkin.primaryHex);
       capBandMat.color.setHex(capSkin.accentHex);
       capMat.map = capSkin.id === 'cap_kullu_topi' || nextSkin === 'kullu_topi' ? textures.kulluWeave : null;
+      capMat.needsUpdate = true;
+    } else if (capSkin) {
+      capMat.color.setHex(creatureSpec.hasCap ? creatureSpec.primaryHex : capSkin.primaryHex);
+      capBandMat.color.setHex(creatureSpec.hasCap ? creatureSpec.accentHex : capSkin.accentHex);
+      capMat.map = nextCreature === 'kullu_shera' || nextCreature === 'girl_pahadi_traditional' || nextSkin === 'kullu_topi' ? textures.kulluWeave : null;
       capMat.needsUpdate = true;
     }
 
     if (eq.gun !== DEFAULT_EQUIPPED_SKINS.gun && gunSkin) {
       activeGunTint = gunSkin.primaryHex;
       gunBodyMat.color.setHex(gunSkin.primaryHex);
-      gunBodyMat.metalness = gunSkin.rarity === 'Conqueror' || gunSkin.rarity === 'Mythic' ? 0.85 : 0.55;
+      gunBodyMat.metalness = gunSkin.rarity === 'Conqueror' || gunSkin.rarity === 'Mythic' ? 0.85 : 0.58;
+      gunBodyMat.emissive.setHex(gunSkin.accentHex);
+      gunBodyMat.emissiveIntensity =
+        gunSkin.rarity === 'Conqueror' ? 0.28 : gunSkin.rarity === 'Mythic' ? 0.22 : gunSkin.rarity === 'Epic' ? 0.14 : 0.05;
     } else {
       activeGunTint = null;
+      gunBodyMat.emissive.setHex(0x000000);
+      gunBodyMat.emissiveIntensity = 0;
     }
 
     if (chuteSkin) {
@@ -1121,10 +1286,29 @@ export function createOperatorRig(
       canopyRimMat.color.setHex(chuteSkin.secondaryHex);
     }
 
-    const isYeti = nextCreature === 'yeti';
-    const isCyberMasked = !hasCustomFace && (nextCreature === 'cyber_pahadi' || nextSkin === 'kangra_obsidian');
-    torso.scale.set(isYeti ? 1.18 : 1.08, isYeti ? 1.04 : 1, isYeti ? 0.76 : 0.68);
-    hornL.visible = nextCreature === 'yeti' || nextCreature === 'alpine_wolf' || isCyberMasked;
+    const isFemale = Boolean(creatureSpec.isFemale);
+    const isDress = Boolean(creatureSpec.isDress);
+    const isCyberMasked = !hasCustomFace && nextSkin === 'kangra_obsidian';
+
+    skinMat.color.setHex(creatureSpec.skinToneHex);
+    hairMat.color.setHex(creatureSpec.hairHex);
+    defaultFaceMat.map = getRealisticFaceTexture(isFemale);
+    defaultFaceMat.needsUpdate = true;
+
+    torso.scale.set(isFemale ? 0.92 : 1.08, isFemale ? 0.96 : 1.0, isFemale ? 0.62 : 0.68);
+    dressSkirt.visible = isDress;
+    if (isDress) {
+      dressSkirtMat.color.setHex(creatureSpec.primaryHex);
+    }
+
+    hairPonytail.visible = isFemale && !isCyberMasked;
+    shadesGroup.visible = !hasCustomFace && !isCyberMasked && Boolean(creatureSpec.hasShades);
+    headband.visible = !isCyberMasked && Boolean(creatureSpec.headbandHex);
+    if (creatureSpec.headbandHex) {
+      headbandMat.color.setHex(creatureSpec.headbandHex);
+    }
+
+    hornL.visible = isCyberMasked;
     hornR.visible = hornL.visible;
     visorGroup.visible = isCyberMasked;
     facePatch.visible = !hasCustomFace && !isCyberMasked;
@@ -1182,8 +1366,10 @@ export function createOperatorRig(
       parachute.visible = open;
     },
     setPeekLean: (lean: number) => {
-      upperBody.rotation.z = -lean * 0.34;
-      upperBody.position.x = lean * 0.24;
+      if (Math.abs(currentPeekLean - lean) > 0.002) {
+        currentPeekLean = lean;
+        applyPose();
+      }
     },
     setPosture: (posture: PlayerPosture) => {
       if (currentPosture !== posture) {
@@ -1264,29 +1450,64 @@ export function createAirDropGroup(textures: ProceduralTextureSet): AirDropRig {
   strapV.position.set(0, 0.95, 0);
   group.add(strapH, strapV);
 
-  // Tri-color descent parachute
+  // Ribbed 8-gore tactical cargo descent parachute with stabilizer skirt + 8 suspension cords
   const parachute = new THREE.Group();
-  parachute.position.set(0, 2.2, 0);
+  parachute.position.set(0, 1.9, 0);
+  const cargoDomeGeo = new THREE.SphereGeometry(2.75, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48);
+  const dPos = cargoDomeGeo.attributes.position;
+  for (let i = 0; i < dPos.count; i++) {
+    const vx = dPos.getX(i);
+    const vy = dPos.getY(i);
+    const vz = dPos.getZ(i);
+    const ang = Math.atan2(vz, vx);
+    const goreRib = 1 + Math.abs(Math.sin(ang * 4)) * 0.065;
+    dPos.setX(i, vx * goreRib);
+    dPos.setZ(i, vz * goreRib);
+    dPos.setY(i, vy * 0.92);
+  }
+  cargoDomeGeo.computeVertexNormals();
   const redDome = new THREE.Mesh(
-    new THREE.SphereGeometry(2.7, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.48),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, side: THREE.DoubleSide })
+    cargoDomeGeo,
+    new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.62,
+      bumpMap: textures.tacticalFabricBump,
+      bumpScale: 0.016,
+      side: THREE.DoubleSide,
+    })
   );
-  redDome.position.y = 2.4;
+  redDome.position.y = 2.6;
   const blueRim = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.7, 2.75, 0.45, 14, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65, side: THREE.DoubleSide })
+    new THREE.CylinderGeometry(2.74, 2.86, 0.48, 16, 1, true),
+    new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      roughness: 0.62,
+      bumpMap: textures.tacticalFabricBump,
+      bumpScale: 0.014,
+      side: THREE.DoubleSide,
+    })
   );
-  blueRim.position.y = 2.15;
+  blueRim.position.y = 2.38;
   parachute.add(redDome, blueRim);
 
   const cordMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const cordGeo = new THREE.CylinderGeometry(0.015, 0.015, 3.0, 4);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const cord = new THREE.Mesh(cordGeo, cordMat);
-    cord.position.set(Math.cos(a) * 1.15, 1.2, Math.sin(a) * 1.15);
-    cord.rotation.z = Math.cos(a) * 0.36;
-    cord.rotation.x = -Math.sin(a) * 0.36;
+  const cargoCordGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 4);
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const cordVec = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const tx = Math.cos(a) * 2.65;
+    const ty = 2.18;
+    const tz = Math.sin(a) * 2.65;
+    const bx = Math.cos(a) * 0.72;
+    const by = 0.05;
+    const bz = Math.sin(a) * 0.72;
+    cordVec.set(tx - bx, ty - by, tz - bz);
+    const len = cordVec.length();
+    const cord = new THREE.Mesh(cargoCordGeo, cordMat);
+    cord.scale.set(1, len, 1);
+    cord.position.set((tx + bx) * 0.5, (ty + by) * 0.5, (tz + bz) * 0.5);
+    cord.quaternion.setFromUnitVectors(upAxis, cordVec.normalize());
     parachute.add(cord);
   }
   group.add(parachute);
@@ -1309,77 +1530,211 @@ export function createAirDropGroup(textures: ProceduralTextureSet): AirDropRig {
 }
 
 // =========================================================================
-// 3D C-130 CARGO PLANE (100-Player Himachal Airdrop Transport)
+// 3D C-130J SUPER HERCULES MILITARY AIRLIFT TRANSPORT (100-Player Drop Plane)
 // =========================================================================
-export function createCargoPlaneGroup(castShadow: boolean): {
+export function createCargoPlaneGroup(
+  castShadow: boolean,
+  textures?: ProceduralTextureSet
+): {
   group: THREE.Group;
   propellers: THREE.Object3D[];
 } {
   const group = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.45 });
-  const wingMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.4 });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.8 });
-  const propMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.7 });
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: textures ? 0xffffff : 0x3b4552,
+    map: textures?.aircraftHull ?? null,
+    roughness: 0.44,
+    metalness: 0.58,
+  });
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    map: textures?.aircraftHull ?? null,
+    roughness: 0.48,
+    metalness: 0.52,
+  });
+  const darkMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.34,
+    metalness: 0.78,
+  });
+  const radomeMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.35,
+    metalness: 0.45,
+  });
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    roughness: 0.4,
+    metalness: 0.35,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.08,
+    metalness: 0.92,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.14,
+  });
+  const rampGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.72,
+  });
 
-  // Main Fuselage (+Z forward)
-  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.0, 15.5, 12), hullMat);
-  fuselage.rotation.x = Math.PI / 2;
+  // 1. Contoured Lathe Fuselage (+Z forward after X rotation): nose taper -> wide cargo cabin -> upswept beaver tail
+  const hullProfile = [
+    new THREE.Vector2(0.01, -9.2),
+    new THREE.Vector2(0.85, -8.4),
+    new THREE.Vector2(1.45, -6.2),
+    new THREE.Vector2(2.02, -3.4),
+    new THREE.Vector2(2.08, 4.2),
+    new THREE.Vector2(1.88, 6.2),
+    new THREE.Vector2(1.42, 7.6),
+    new THREE.Vector2(0.75, 8.65),
+    new THREE.Vector2(0.01, 9.25),
+  ];
+  const fuselageGeo = new THREE.LatheGeometry(hullProfile, 18);
+  fuselageGeo.rotateX(Math.PI / 2);
+  const fuselage = new THREE.Mesh(fuselageGeo, hullMat);
+  fuselage.scale.set(0.96, 1.04, 1);
   fuselage.castShadow = castShadow;
 
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(1.9, 12, 10), hullMat);
-  nose.scale.set(1, 0.9, 1.7);
-  nose.position.set(0, -0.1, 7.6);
+  // Nose Weather Radar Radome + Chin Sensor Pod
+  const radome = new THREE.Mesh(new THREE.SphereGeometry(0.82, 12, 10), radomeMat);
+  radome.scale.set(0.96, 0.95, 1.35);
+  radome.position.set(0, -0.18, 8.65);
 
-  const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.72, 1.3), glassMat);
-  cockpit.position.set(0, 0.95, 7.2);
-  cockpit.rotation.x = 0.25;
+  // Armored Multi-Pane Cockpit Canopy + Frame Struts
+  const cockpitGlass = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.12, 1.56, 1.05, 12, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+    glassMat
+  );
+  cockpitGlass.position.set(0, 0.98, 6.65);
+  cockpitGlass.rotation.x = 0.34;
+  const cockpitFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.98), darkMetalMat);
+  cockpitFrame.position.set(0, 1.02, 6.82);
+  cockpitFrame.rotation.x = 0.34;
 
-  const amberStripe = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.35, 12.2), stripeMat);
-  amberStripe.position.set(0, 0.15, 0);
+  // Main Landing Gear Sponson Fairings along lower fuselage sides
+  for (const sx of [-1.92, 1.92]) {
+    const sponson = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 4.6, 6, 10), darkMetalMat);
+    sponson.rotation.x = Math.PI / 2;
+    sponson.scale.set(0.72, 1, 0.88);
+    sponson.position.set(sx, -1.05, -0.4);
+    group.add(sponson);
+  }
 
-  // High Wing
-  const wings = new THREE.Mesh(new THREE.BoxGeometry(23.5, 0.38, 3.6), wingMat);
-  wings.position.set(0, 1.65, 0.8);
-  wings.castShadow = castShadow;
+  // Swept Tapered High Airfoil Wings (ExtrudeGeometry)
+  const buildWingSide = (side: -1 | 1) => {
+    const wShape = new THREE.Shape();
+    wShape.moveTo(0, 2.35);
+    wShape.lineTo(side * 13.8, 0.55);
+    wShape.lineTo(side * 14.1, -0.95);
+    wShape.lineTo(0, -1.75);
+    wShape.closePath();
+    const geo = new THREE.ExtrudeGeometry(wShape, {
+      depth: 0.34,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 2,
+    });
+    geo.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geo, wingMat);
+    mesh.position.set(0, 1.55, 0.85);
+    mesh.castShadow = castShadow;
+    return mesh;
+  };
 
-  // Tail Fin & Horizontal Stabilizers
-  const tailV = new THREE.Mesh(new THREE.BoxGeometry(0.42, 4.8, 3.2), hullMat);
-  tailV.position.set(0, 3.2, -6.5);
-  tailV.rotation.x = -0.25;
-  const tailH = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.3, 2.0), wingMat);
-  tailH.position.set(0, 1.2, -6.9);
+  // Swept Vertical Tailfin + Horizontal Stabilizers
+  const finShape = new THREE.Shape();
+  finShape.moveTo(-2.4, 0);
+  finShape.lineTo(1.75, 0);
+  finShape.lineTo(0.25, 4.85);
+  finShape.lineTo(-1.35, 4.85);
+  finShape.closePath();
+  const finGeo = new THREE.ExtrudeGeometry(finShape, {
+    depth: 0.28,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  });
+  finGeo.rotateY(Math.PI / 2);
+  const tailV = new THREE.Mesh(finGeo, hullMat);
+  tailV.position.set(-0.14, 1.35, -7.1);
+  tailV.castShadow = castShadow;
 
-  // Open Rear Cargo Ramp Glow
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 3.0), stripeMat);
-  ramp.position.set(0, -1.25, -7.8);
-  ramp.rotation.x = -0.35;
+  const hStabShape = new THREE.Shape();
+  hStabShape.moveTo(-5.2, -0.75);
+  hStabShape.lineTo(5.2, -0.75);
+  hStabShape.lineTo(3.8, 0.85);
+  hStabShape.lineTo(-3.8, 0.85);
+  hStabShape.closePath();
+  const hStabGeo = new THREE.ExtrudeGeometry(hStabShape, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  });
+  hStabGeo.rotateX(-Math.PI / 2);
+  const tailH = new THREE.Mesh(hStabGeo, wingMat);
+  tailH.position.set(0, 1.28, -7.35);
 
-  group.add(fuselage, nose, cockpit, amberStripe, wings, tailV, tailH, ramp);
+  // Open Hydraulic Rear Cargo Ramp + Warm Cargo Bay Light
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 3.2), darkMetalMat);
+  ramp.position.set(0, -1.12, -7.9);
+  ramp.rotation.x = -0.34;
+  const bayLight = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.85, 0.4), rampGlowMat);
+  bayLight.position.set(0, -0.35, -6.5);
 
-  // 4 Wing Turboprops with spinning propellers
+  group.add(
+    fuselage,
+    radome,
+    cockpitGlass,
+    cockpitFrame,
+    buildWingSide(-1),
+    buildWingSide(1),
+    tailV,
+    tailH,
+    ramp,
+    bayLight
+  );
+
+  // 4 Sculpted Wing Turboprops with Spinners & 4-Blade Feathered Propellers
   const propellers: THREE.Object3D[] = [];
-  for (const ex of [-7.5, -4.1, 4.1, 7.5]) {
-    const engine = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 2.2, 8), propMat);
-    engine.rotation.x = Math.PI / 2;
-    engine.position.set(ex, 1.3, 1.6);
-    group.add(engine);
+  for (const ex of [-8.4, -4.35, 4.35, 8.4]) {
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, 2.85, 12), darkMetalMat);
+    nacelle.rotation.x = Math.PI / 2;
+    nacelle.position.set(ex, 1.48, 1.85);
+
+    const intakeScoop = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.3, 1.45), hullMat);
+    intakeScoop.position.set(ex, 1.12, 2.05);
+
+    const spinner = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.68, 10), stripeMat);
+    spinner.rotation.x = Math.PI / 2;
+    spinner.position.set(ex, 1.48, 3.5);
+    group.add(nacelle, intakeScoop, spinner);
 
     const bladeHub = new THREE.Group();
-    bladeHub.position.set(ex, 1.3, 2.75);
-    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 0.08), stripeMat);
-    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.4, 0.08), stripeMat);
-    bladeHub.add(blade1, blade2);
+    bladeHub.position.set(ex, 1.48, 3.35);
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.17, 0.06), darkMetalMat);
+    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.17, 2.85, 0.06), darkMetalMat);
+    const tip1 = new THREE.Mesh(new THREE.BoxGeometry(2.92, 0.14, 0.04), stripeMat);
+    const tip2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.92, 0.04), stripeMat);
+    bladeHub.add(blade1, blade2, tip1, tip2);
     group.add(bladeHub);
     propellers.push(bladeHub);
   }
 
-  // Wingtip beacon lights
-  const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.25, 6, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-  redLight.position.set(-11.7, 1.75, 0.8);
-  const greenLight = new THREE.Mesh(new THREE.SphereGeometry(0.25, 6, 6), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-  greenLight.position.set(11.7, 1.75, 0.8);
-  group.add(redLight, greenLight);
+  // Wingtip navigation beacons + anti-collision tail strobe
+  const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  redLight.position.set(-13.85, 1.72, 0.65);
+  const greenLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+  greenLight.position.set(13.85, 1.72, 0.65);
+  const tailBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+  tailBeacon.position.set(0, 6.25, -7.9);
+  group.add(redLight, greenLight, tailBeacon);
 
   return { group, propellers };
 }
@@ -1570,6 +1925,58 @@ export interface PetRig {
   animate: (timeSec: number, anim: PetAnimationState, speedNorm?: number) => void;
 }
 
+const cachedLeopardFurMap = new Map<string, THREE.CanvasTexture>();
+function getSnowLeopardFurTexture(variantId: string, bodyHex: number): THREE.CanvasTexture {
+  const key = `${variantId}_${bodyHex.toString(16)}`;
+  const cached = cachedLeopardFurMap.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const baseColor = new THREE.Color(bodyHex);
+    const brightCss = `#${baseColor.clone().lerp(new THREE.Color(0xffffff), 0.12).getHexString()}`;
+    const midCss = `#${baseColor.clone().lerp(new THREE.Color(0x94a3b8), 0.24).getHexString()}`;
+    ctx.fillStyle = brightCss;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Soft fur gradient shading
+    const furGrad = ctx.createLinearGradient(0, 0, 0, 256);
+    furGrad.addColorStop(0, midCss);
+    furGrad.addColorStop(0.5, 'rgba(255,255,255,0)');
+    furGrad.addColorStop(1, midCss);
+    ctx.fillStyle = furGrad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Authentic snow-leopard rosettes & spots
+    const darkRing = bodyHex === 0x1e293b ? 'rgba(148, 163, 184, 0.55)' : 'rgba(51, 65, 85, 0.72)';
+    const innerSpot = bodyHex === 0x1e293b ? 'rgba(94, 109, 133, 0.38)' : 'rgba(100, 116, 139, 0.35)';
+    for (let i = 0; i < 42; i++) {
+      const rx = ((i * 59 + 19) % 236) + 10;
+      const ry = ((i * 83 + 29) % 236) + 10;
+      const rad = 7 + (i % 5) * 2.2;
+      ctx.fillStyle = innerSpot;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rad * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = darkRing;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(rx, ry, rad, 0.2, Math.PI * 1.65);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  cachedLeopardFurMap.set(key, tex);
+  return tex;
+}
+
 export function createPetRig(
   petId: Exclude<PetId, 'none'>,
   variantId: PetVariantId,
@@ -1584,111 +1991,200 @@ export function createPetRig(
     spec.variants.find((v) => v.id === variantId) ?? spec.variants[0];
 
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: initialVar.bodyHex,
-    roughness: 0.72,
-    metalness: 0.08,
+    color: petId === 'snow_leopard' ? 0xdbe2ea : initialVar.bodyHex,
+    map: petId === 'snow_leopard' ? getSnowLeopardFurTexture(initialVar.id, initialVar.bodyHex) : null,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.85,
+    metalness: 0.02,
   });
   const scarfMat = new THREE.MeshStandardMaterial({
     color: initialVar.scarfHex,
-    roughness: 0.65,
+    roughness: 0.58,
     metalness: 0.14,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: initialVar.accentHex,
-    roughness: 0.42,
-    metalness: 0.45,
+    roughness: 0.35,
+    metalness: 0.55,
   });
   const packMat = new THREE.MeshStandardMaterial({
-    color: 0x78350f,
-    roughness: 0.68,
-    metalness: 0.18,
+    color: 0x7c3f18,
+    roughness: 0.65,
+    metalness: 0.16,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.28,
+    metalness: 0.85,
   });
   const darkMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
-    roughness: 0.45,
-    metalness: 0.25,
+    roughness: 0.42,
+    metalness: 0.2,
   });
-  const eyeBlueMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const nosePinkMat = new THREE.MeshStandardMaterial({
+    color: 0x3f2e32,
+    roughness: 0.45,
+    metalness: 0.1,
+  });
+  const eyeBlueMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.35,
+    roughness: 0.15,
+    metalness: 0.2,
+  });
+  const eyeCatchMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
   if (petId === 'snow_leopard') {
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.56), bodyMat);
-    torso.position.set(0, 0.28, 0);
+    // Sculpted anatomical Snow Leopard Cub torso + chest + haunches (zero cubes!)
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.28, 8, 14), bodyMat);
+    torso.rotation.x = Math.PI / 2;
+    torso.scale.set(1.06, 1.0, 0.95);
+    torso.position.set(0, 0.29, 0.0);
     torso.castShadow = castShadow;
 
-    // Head + muzzle + ears + blue cub eyes
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), bodyMat);
-    head.position.set(0, 0.49, 0.26);
+    const chestFluff = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), bellyMat);
+    chestFluff.scale.set(0.95, 1.05, 0.88);
+    chestFluff.position.set(0, 0.3, 0.16);
+
+    const rump = new THREE.Mesh(new THREE.SphereGeometry(0.175, 14, 12), bodyMat);
+    rump.scale.set(1.02, 0.96, 1.08);
+    rump.position.set(0, 0.29, -0.14);
+
+    // Sculpted Cub Head + Cheek Fluff + Rounded Muzzle + Nose + Big Expressive Blue Eyes
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.205, 18, 16), bodyMat);
+    head.scale.set(1.08, 0.98, 1.02);
+    head.position.set(0, 0.51, 0.25);
     head.castShadow = castShadow;
 
-    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.12), bodyMat);
-    muzzle.position.set(0, 0.44, 0.44);
-    const nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.04), darkMat);
-    nose.position.set(0, 0.46, 0.50);
+    const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), bellyMat);
+    cheekL.position.set(-0.14, 0.46, 0.29);
+    const cheekR = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 8), bellyMat);
+    cheekR.position.set(0.14, 0.46, 0.29);
 
-    for (const sx of [-0.12, 0.12]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 6), bodyMat);
-      ear.position.set(sx, 0.66, 0.22);
-      ear.rotation.z = sx > 0 ? -0.25 : 0.25;
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), eyeBlueMat);
-      eye.position.set(sx * 0.65, 0.52, 0.44);
-      pivot.add(ear, eye);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.088, 14, 12), bellyMat);
+    muzzle.scale.set(1.14, 0.86, 1.06);
+    muzzle.position.set(0, 0.455, 0.415);
+
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.026, 10, 8), nosePinkMat);
+    nose.scale.set(1.25, 0.85, 0.8);
+    nose.position.set(0, 0.48, 0.495);
+
+    for (const sx of [-1, 1]) {
+      const earOuter = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), bodyMat);
+      earOuter.scale.set(0.95, 1.12, 0.55);
+      earOuter.position.set(sx * 0.145, 0.675, 0.22);
+      earOuter.rotation.z = sx * -0.35;
+      const earInner = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), darkMat);
+      earInner.scale.set(0.9, 1.05, 0.35);
+      earInner.position.set(sx * 0.148, 0.67, 0.245);
+      earInner.rotation.z = sx * -0.35;
+
+      const eyeRing = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), darkMat);
+      eyeRing.scale.set(1.08, 1.05, 0.55);
+      eyeRing.position.set(sx * 0.082, 0.535, 0.418);
+
+      const eyeIris = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), eyeBlueMat);
+      eyeIris.scale.set(1.0, 1.0, 0.65);
+      eyeIris.position.set(sx * 0.082, 0.535, 0.428);
+
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), darkMat);
+      pupil.position.set(sx * 0.082, 0.535, 0.448);
+
+      const catchlight = new THREE.Mesh(new THREE.SphereGeometry(0.009, 6, 6), eyeCatchMat);
+      catchlight.position.set(sx * 0.072, 0.548, 0.456);
+
+      pivot.add(earOuter, earInner, eyeRing, eyeIris, pupil, catchlight);
     }
 
-    // Leopard spots
-    const spotCoords: [number, number, number][] = [
-      [-0.14, 0.34, 0.08],
-      [0.14, 0.32, -0.08],
-      [0.1, 0.4, 0.0],
-      [-0.1, 0.38, -0.15],
-      [0.0, 0.63, 0.3],
-    ];
-    for (const [x, y, z] of spotCoords) {
-      const sp = new THREE.Mesh(new THREE.SphereGeometry(0.034, 6, 6), darkMat);
-      sp.position.set(x, y, z);
-      pivot.add(sp);
-    }
+    // Blue Expedition Bandana Scarf with White Mountain Trim
+    const scarfCollar = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.046, 10, 20), scarfMat);
+    scarfCollar.rotation.x = Math.PI / 2 + 0.18;
+    scarfCollar.position.set(0, 0.395, 0.21);
+    const scarfBib = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.2, 4), scarfMat);
+    scarfBib.rotation.x = Math.PI - 0.28;
+    scarfBib.rotation.y = Math.PI / 4;
+    scarfBib.scale.set(1.1, 1, 0.42);
+    scarfBib.position.set(0, 0.33, 0.34);
+    const scarfStripe = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.11, 4), bellyMat);
+    scarfStripe.rotation.x = Math.PI - 0.28;
+    scarfStripe.rotation.y = Math.PI / 4;
+    scarfStripe.scale.set(1.05, 1, 0.44);
+    scarfStripe.position.set(0, 0.305, 0.352);
 
-    // Expedition Scarf + Backpack
-    const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.09, 12), scarfMat);
-    scarf.position.set(0, 0.39, 0.22);
-    const scarfTail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.18, 4), scarfMat);
-    scarfTail.rotation.x = Math.PI;
-    scarfTail.position.set(0, 0.33, 0.35);
+    // Sculpted Leather Mini Expedition Backpack + Gold Buckle Clasps
+    const miniPack = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.12, 8, 12), packMat);
+    miniPack.scale.set(1.12, 0.92, 0.78);
+    miniPack.position.set(0, 0.43, -0.02);
+    const packFlap = new THREE.Mesh(new THREE.SphereGeometry(0.102, 12, 10), packMat);
+    packFlap.scale.set(1.14, 0.52, 0.84);
+    packFlap.position.set(0, 0.49, -0.02);
+    const packClasp = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.025, 10), goldMat);
+    packClasp.rotation.x = Math.PI / 2;
+    packClasp.position.set(0, 0.46, -0.105);
+    const packAccent = new THREE.Mesh(new THREE.TorusGeometry(0.108, 0.012, 6, 16), accentMat);
+    packAccent.rotation.x = Math.PI / 2;
+    packAccent.position.set(0, 0.43, -0.02);
 
-    const miniPack = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.16), packMat);
-    miniPack.position.set(0, 0.43, -0.04);
-    const packTrim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.17), accentMat);
-    packTrim.position.set(0, 0.49, -0.04);
-
-    // 4 Articulated Legs + Tail
-    const legGeo = new THREE.CylinderGeometry(0.055, 0.048, 0.2, 8);
-    legGeo.translate(0, -0.1, 0);
+    // 4 Sculpted Cub Legs + Rounded Paws
+    const legGeo = new THREE.CapsuleGeometry(0.052, 0.13, 6, 10);
+    legGeo.translate(0, -0.095, 0);
+    const pawGeo = new THREE.SphereGeometry(0.056, 10, 8);
+    pawGeo.scale(1.05, 0.68, 1.25);
     const legs: THREE.Mesh[] = [];
     for (const [lx, lz] of [
-      [-0.12, 0.18],
-      [0.12, 0.18],
-      [-0.12, -0.18],
-      [0.12, -0.18],
+      [-0.12, 0.155],
+      [0.12, 0.155],
+      [-0.125, -0.165],
+      [0.125, -0.165],
     ]) {
       const leg = new THREE.Mesh(legGeo, bodyMat);
-      leg.position.set(lx, 0.2, lz);
+      leg.position.set(lx, 0.21, lz);
       leg.castShadow = castShadow;
+      const paw = new THREE.Mesh(pawGeo, bellyMat);
+      paw.position.set(0, -0.175, 0.018);
+      leg.add(paw);
       pivot.add(leg);
       legs.push(leg);
     }
 
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.055, 0.42, 8), bodyMat);
-    tail.rotation.x = -0.95;
-    tail.position.set(0, 0.33, -0.38);
+    // Fluffy Curved Snow Leopard Tail
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.34, 6, 10), bodyMat);
+    tail.rotation.x = -0.92;
+    tail.position.set(0, 0.33, -0.35);
 
-    pivot.add(torso, head, muzzle, nose, scarf, scarfTail, miniPack, packTrim, tail);
+    pivot.add(
+      torso,
+      chestFluff,
+      rump,
+      head,
+      cheekL,
+      cheekR,
+      muzzle,
+      nose,
+      scarfCollar,
+      scarfBib,
+      scarfStripe,
+      miniPack,
+      packFlap,
+      packClasp,
+      packAccent,
+      tail
+    );
 
     return {
       petId,
       root,
       setVariant: (nextVar) => {
         const v = spec.variants.find((item) => item.id === nextVar) ?? spec.variants[0];
-        bodyMat.color.setHex(v.bodyHex);
+        bodyMat.map = getSnowLeopardFurTexture(v.id, v.bodyHex);
+        bodyMat.color.setHex(v.id === 'snow' ? 0xdbe2ea : v.bodyHex);
+        bodyMat.needsUpdate = true;
         scarfMat.color.setHex(v.scarfHex);
         accentMat.color.setHex(v.accentHex);
       },
@@ -1702,7 +2198,7 @@ export function createPetRig(
           return;
         }
         pivot.rotation.z = 0;
-        head.position.y = 0.49 + Math.sin(timeSec * 3) * 0.014;
+        head.position.y = 0.51 + Math.sin(timeSec * 3) * 0.014;
         if (anim === 'jump') {
           pivot.position.y = 0.015 + Math.abs(Math.sin(timeSec * 5.2)) * 0.34;
           pivot.rotation.x = -Math.sin(timeSec * 5.2) * 0.16;
@@ -1724,62 +2220,69 @@ export function createPetRig(
     };
   }
 
-  // Himalayan Parrot (3D)
-  const pBody = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.18, 0.44, 12), bodyMat);
+  // Himalayan Parrot (3D Sculpted)
+  const pBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.24, 8, 14), bodyMat);
   pBody.position.set(0, 0.34, 0);
   pBody.rotation.x = 0.15;
   pBody.castShadow = castShadow;
 
-  const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), bodyMat);
-  pHead.position.set(0, 0.62, 0.06);
+  const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 14), bodyMat);
+  pHead.position.set(0, 0.61, 0.05);
   pHead.castShadow = castShadow;
 
-  const beakUpper = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.16, 7), darkMat);
-  beakUpper.rotation.x = Math.PI / 2 + 0.3;
-  beakUpper.position.set(0, 0.59, 0.23);
+  const beakUpper = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.15, 10), darkMat);
+  beakUpper.rotation.x = Math.PI / 2 + 0.32;
+  beakUpper.position.set(0, 0.585, 0.22);
 
-  // Aviator Goggles + Bandana Scarf + Mini Backpack
-  const goggleBand = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.168, 0.04, 14), packMat);
-  goggleBand.position.set(0, 0.69, 0.04);
-  for (const gx of [-0.065, 0.065]) {
+  // Aviator Goggles + Bandana Scarf + Sculpted Mini Backpack
+  const goggleBand = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.018, 8, 20), packMat);
+  goggleBand.rotation.x = Math.PI / 2;
+  goggleBand.position.set(0, 0.675, 0.04);
+  for (const gx of [-0.062, 0.062]) {
     const lens = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.048, 0.04, 10),
-      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.85 })
+      new THREE.CylinderGeometry(0.046, 0.046, 0.036, 14),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.82 })
     );
     lens.rotation.x = Math.PI / 2;
-    lens.position.set(gx, 0.7, 0.17);
+    lens.position.set(gx, 0.685, 0.175);
     pivot.add(lens);
   }
 
-  const pScarf = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.17, 0.1, 12), scarfMat);
-  pScarf.position.set(0, 0.49, 0.05);
-  const pPack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.14), packMat);
-  pPack.position.set(0, 0.37, -0.14);
+  const pScarf = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.038, 8, 18), scarfMat);
+  pScarf.rotation.x = Math.PI / 2 + 0.15;
+  pScarf.position.set(0, 0.49, 0.04);
+  const pPack = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.1, 6, 10), packMat);
+  pPack.scale.set(1.05, 1.0, 0.72);
+  pPack.position.set(0, 0.37, -0.135);
 
-  // Articulated Feathered Wings
-  const wingGeo = new THREE.BoxGeometry(0.36, 0.045, 0.22);
+  // Sculpted Feathered Wings
+  const wingGeo = new THREE.SphereGeometry(0.18, 12, 10);
+  wingGeo.scale(1.15, 0.24, 0.62);
+  const tipGeo = new THREE.SphereGeometry(0.11, 10, 8);
+  tipGeo.scale(1.1, 0.2, 0.55);
+
   const leftWingPivot = new THREE.Group();
-  leftWingPivot.position.set(-0.15, 0.44, 0.0);
+  leftWingPivot.position.set(-0.14, 0.44, 0.0);
   const lwMain = new THREE.Mesh(wingGeo, accentMat);
-  lwMain.position.set(-0.18, 0, 0);
-  const lwTip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.19), scarfMat);
-  lwTip.position.set(-0.34, 0, -0.02);
+  lwMain.position.set(-0.17, 0, 0);
+  const lwTip = new THREE.Mesh(tipGeo, scarfMat);
+  lwTip.position.set(-0.32, 0, -0.02);
   leftWingPivot.add(lwMain, lwTip);
 
   const rightWingPivot = new THREE.Group();
-  rightWingPivot.position.set(0.15, 0.44, 0.0);
+  rightWingPivot.position.set(0.14, 0.44, 0.0);
   const rwMain = new THREE.Mesh(wingGeo, accentMat);
-  rwMain.position.set(0.18, 0, 0);
-  const rwTip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.19), scarfMat);
-  rwTip.position.set(0.34, 0, -0.02);
+  rwMain.position.set(0.17, 0, 0);
+  const rwTip = new THREE.Mesh(tipGeo, scarfMat);
+  rwTip.position.set(0.32, 0, -0.02);
   rightWingPivot.add(rwMain, rwTip);
 
   // Tail Feathers & Feet
-  const pTail = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.38, 6), scarfMat);
+  const pTail = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.38, 8), scarfMat);
   pTail.rotation.x = -Math.PI * 0.72;
   pTail.position.set(0, 0.12, -0.18);
 
-  const footGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.14, 6);
+  const footGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8);
   const footL = new THREE.Mesh(footGeo, darkMat);
   footL.position.set(-0.08, 0.07, 0.03);
   const footR = new THREE.Mesh(footGeo, darkMat);

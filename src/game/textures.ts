@@ -15,6 +15,8 @@ export interface ProceduralTextureSet {
   pineNeedles: THREE.CanvasTexture;
   graniteRock: THREE.CanvasTexture;
   carvedDoor: THREE.CanvasTexture;
+  aircraftHull: THREE.CanvasTexture;
+  tacticalFabricBump: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -309,6 +311,77 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dCtx.fillRect(92, 118, 14, 24);
   const carvedDoor = configureTexture(dCanvas, 1, 1, aniso);
 
+  // 14. Riveted Military Tactical Aircraft Hull (C-130J Airlift)
+  const hullCanvas = document.createElement('canvas');
+  hullCanvas.width = 512;
+  hullCanvas.height = 512;
+  const hCtx = hullCanvas.getContext('2d')!;
+  const hullGrad = hCtx.createLinearGradient(0, 0, 0, 512);
+  hullGrad.addColorStop(0, '#4a5562');
+  hullGrad.addColorStop(0.55, '#3b4552');
+  hullGrad.addColorStop(1, '#262e39');
+  hCtx.fillStyle = hullGrad;
+  hCtx.fillRect(0, 0, 512, 512);
+
+  // Panel seams & rivets
+  hCtx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+  hCtx.lineWidth = 2;
+  for (let y = 0; y < 512; y += 64) {
+    hCtx.beginPath();
+    hCtx.moveTo(0, y);
+    hCtx.lineTo(512, y);
+    hCtx.stroke();
+    hCtx.fillStyle = 'rgba(203, 213, 225, 0.25)';
+    for (let x = 8; x < 512; x += 16) {
+      hCtx.fillRect(x, y + 4, 2, 2);
+      hCtx.fillRect(x, y + 58, 2, 2);
+    }
+  }
+  for (let x = 0; x < 512; x += 64) {
+    hCtx.beginPath();
+    hCtx.moveTo(x, 0);
+    hCtx.lineTo(x, 512);
+    hCtx.stroke();
+  }
+  // Olive-slate camo / weathering smudges
+  for (let i = 0; i < 420; i++) {
+    const shade = 44 + Math.floor(Math.random() * 48);
+    hCtx.fillStyle = `rgba(${shade}, ${shade + 5}, ${shade + 10}, 0.14)`;
+    hCtx.fillRect(Math.random() * 512, Math.random() * 512, 6 + Math.random() * 14, 2 + Math.random() * 5);
+  }
+  // Tactical airlift hazard stripe & insignia band
+  hCtx.fillStyle = '#d97706';
+  hCtx.fillRect(0, 232, 512, 16);
+  hCtx.fillStyle = '#b91c1c';
+  hCtx.fillRect(0, 248, 512, 6);
+  hCtx.fillStyle = 'rgba(248, 250, 252, 0.82)';
+  hCtx.font = 'bold 20px sans-serif';
+  hCtx.fillText('HIMALAYA AIRLIFT  //  C-130J', 38, 222);
+  const aircraftHull = configureTexture(hullCanvas, 1, 1, aniso);
+
+  // 15. Micro-weave Ballistic Nylon Bump Map for Realistic Gear & Fabrics
+  const fbCanvas = document.createElement('canvas');
+  fbCanvas.width = 128;
+  fbCanvas.height = 128;
+  const fbCtx = fbCanvas.getContext('2d')!;
+  fbCtx.fillStyle = '#808080';
+  fbCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 4) {
+    for (let x = 0; x < 128; x += 4) {
+      const alt = ((x + y) / 4) % 2 === 0;
+      fbCtx.fillStyle = alt ? '#a2a2a2' : '#5c5c5c';
+      fbCtx.fillRect(x, y, 2, 2);
+      fbCtx.fillStyle = alt ? '#666666' : '#969696';
+      fbCtx.fillRect(x + 2, y + 2, 2, 2);
+    }
+  }
+  const tacticalFabricBump = new THREE.CanvasTexture(fbCanvas);
+  tacticalFabricBump.wrapS = THREE.RepeatWrapping;
+  tacticalFabricBump.wrapT = THREE.RepeatWrapping;
+  tacticalFabricBump.repeat.set(8, 8);
+  tacticalFabricBump.anisotropy = aniso;
+  tacticalFabricBump.needsUpdate = true;
+
   return {
     terrainDetail,
     stoneMasonry,
@@ -324,6 +397,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     pineNeedles,
     graniteRock,
     carvedDoor,
+    aircraftHull,
+    tacticalFabricBump,
     dispose: () => {
       terrainDetail.dispose();
       stoneMasonry.dispose();
@@ -339,6 +414,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       pineNeedles.dispose();
       graniteRock.dispose();
       carvedDoor.dispose();
+      aircraftHull.dispose();
+      tacticalFabricBump.dispose();
     },
   };
 }

@@ -316,7 +316,8 @@ export const BgmiCustomHudModal: React.FC<BgmiCustomHudModalProps> = ({
           const isFire = item.id === 'fire_left' || item.id === 'fire_right';
           const isJoy = item.id === 'joystick';
           const basePx = isJoy ? 92 : isFire ? 62 : 48;
-          const sizePx = Math.round(basePx * item.scale);
+          const rawPx = Math.round(basePx * item.scale);
+          const sizePx = isJoy || isFire ? rawPx : Math.max(46, rawPx);
           return (
             <button
               key={item.id}
@@ -368,8 +369,8 @@ export const BgmiCustomHudModal: React.FC<BgmiCustomHudModalProps> = ({
                 </>
               ) : (
                 <>
-                  <ControlButtonIcon id={item.id} className="h-[54%] w-[54%]" />
-                  <span className="mt-0.5 max-w-[90%] truncate text-[7px] font-black uppercase leading-none text-slate-200">
+                  <ControlButtonIcon id={item.id} className="h-[48%] w-[48%]" />
+                  <span className="mt-0.5 whitespace-nowrap px-0.5 text-[6.5px] font-black uppercase leading-none tracking-tighter text-slate-200">
                     {item.label}
                   </span>
                 </>

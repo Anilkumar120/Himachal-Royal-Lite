@@ -20,7 +20,7 @@ export default defineConfig(() => {
           description: 'Mobile-first 3D Battle Royale set across Himachal Pradesh (Shimla, Manali, Kangra, Hamirpur, Una, Sujanpur, Mandi, Chamba, Solan, Bilaspur, Kinnaur, Lahaul-Spiti).',
           theme_color: '#0f1722',
           background_color: '#0f1722',
-          display: 'fullscreen',
+          display: 'standalone',
           display_override: ['fullscreen', 'standalone'],
           launch_handler: {
             client_mode: 'focus-existing',
@@ -94,7 +94,9 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: 'module',
+          navigateFallback: 'index.html',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

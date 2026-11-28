@@ -198,12 +198,12 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 LV
               </span>
             </div>
-            <div className="min-w-0 leading-tight">
-              <div className="max-w-[110px] truncate text-xs font-extrabold tracking-wide text-white sm:max-w-[140px]">
+            <div className="min-w-[136px] leading-tight">
+              <div className="max-w-[155px] truncate text-xs font-extrabold tracking-wide text-white sm:max-w-[180px]">
                 {user?.name ?? 'Guest Warrior'}
               </div>
-              <div className="flex items-center gap-1 text-[10px] font-bold text-amber-300/95">
-                <span className="truncate">{user?.district ?? selectedZone}</span>
+              <div className="flex items-center gap-1 whitespace-nowrap text-[10px] font-bold text-amber-300/95">
+                <span>{user?.district ?? selectedZone}</span>
                 <span className="text-slate-500">·</span>
                 <span className="text-sky-300">{tier.name}</span>
               </div>
@@ -426,10 +426,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onOpenArmory}
-              className="flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-950/90 px-2 py-1.5 text-[10px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400"
+              className="flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-950/90 px-1.5 py-1.5 text-[10px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400"
             >
-              <HimachalCrest size="sm" className="h-3.5 w-5" />
-              <span className="truncate">{activePetSpec ? 'Pet' : 'Hero'}</span>
+              <HimachalCrest size="sm" className="h-3.5 w-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{activePetSpec ? 'Pet' : 'Hero'}</span>
             </button>
           </div>
 

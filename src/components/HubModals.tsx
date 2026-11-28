@@ -509,6 +509,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'workbench' | 'skins' | 'face' | 'pets'>('workbench');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
+  const [charFilter, setCharFilter] = useState<'all' | 'boy' | 'girl' | 'adult'>('all');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
   const [renameBusy, setRenameBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -609,7 +610,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-2.5 sm:p-4">
       <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-5xl flex-col rounded-xl border border-amber-500/35 bg-[#101822] text-slate-100 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-amber-400" />
             <div>
@@ -627,7 +628,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto border-b border-slate-800 bg-slate-950/60 px-4 py-2 sm:px-5">
+        <div className="hr-scroll-thin flex shrink-0 flex-wrap gap-1.5 border-b border-slate-800 bg-slate-950/60 px-4 py-2 sm:px-5">
           <button
             type="button"
             onClick={() => setTab('workbench')}
@@ -742,12 +743,52 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   </div>
 
                   <div>
-                    <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                      Character Archetype
+                    <div className="mb-1.5 flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                        Character Roster ({CREATURE_CATALOG.length})
+                      </span>
+                      <span className="text-[9px] font-bold text-amber-300">
+                        {activeCreatureSpec.styleTag}
+                      </span>
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {CREATURE_CATALOG.map((c) => {
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'boy', label: 'Boys' },
+                          { id: 'girl', label: 'Girls' },
+                          { id: 'adult', label: 'Men & Women' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setCharFilter(f.id)}
+                          className={`rounded px-2 py-0.5 text-[9px] font-black uppercase transition ${
+                            charFilter === f.id
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'bg-slate-800 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="hr-scroll-thin grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+                      {CREATURE_CATALOG.filter((c) => {
+                        if (charFilter === 'all') return true;
+                        if (charFilter === 'adult') return c.gender === 'man' || c.gender === 'woman';
+                        return c.gender === charFilter;
+                      }).map((c) => {
                         const active = selectedCreature === c.id;
+                        const gBadge =
+                          c.gender === 'boy'
+                            ? 'BOY'
+                            : c.gender === 'girl'
+                            ? 'GIRL'
+                            : c.gender === 'woman'
+                            ? 'WOMAN'
+                            : 'MAN';
                         return (
                           <button
                             key={c.id}
@@ -759,11 +800,19 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                                 : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
                             }`}
                           >
-                            <span
-                              className="mb-1 block h-1.5 w-6 rounded-sm"
-                              style={{ backgroundColor: c.cssAccent }}
-                            />
+                            <div className="mb-1 flex items-center justify-between gap-1">
+                              <span
+                                className="block h-1.5 w-6 rounded-sm"
+                                style={{ backgroundColor: c.cssAccent }}
+                              />
+                              <span className="rounded bg-slate-800 px-1 text-[8px] font-black text-sky-300">
+                                {gBadge}
+                              </span>
+                            </div>
                             <div className="truncate">{c.name}</div>
+                            <div className="truncate text-[8.5px] font-normal text-slate-400">
+                              {c.styleTag}
+                            </div>
                           </button>
                         );
                       })}
@@ -2314,7 +2363,7 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
               />
 
               {/* C-130 Cargo Plane Route */}
-              {(hud.matchPhase === 'boarding' || (hud.matchPhase === 'plane' && hud.planeProgress < 1)) && (
+              {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
                 <>
                   <line
                     x1={planeStart.x}

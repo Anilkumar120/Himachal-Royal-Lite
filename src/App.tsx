@@ -973,13 +973,22 @@ export default function App() {
         } else if (msg.type === 'snapshot') {
           engine.applyServerSnapshot(msg.snapshot as RoomSnapshot);
         } else if (msg.type === 'tracer') {
+          const ox = Number(msg.ox);
+          const oy = Number(msg.oy);
+          const oz = Number(msg.oz);
           engine.spawnTracer(
-            Number(msg.ox),
-            Number(msg.oy),
-            Number(msg.oz),
+            ox,
+            oy,
+            oz,
             Number(msg.dx),
             Number(msg.dy),
             Number(msg.dz)
+          );
+          engine.registerGunfirePing(
+            typeof msg.fromId === 'string' ? msg.fromId : `tr_${Date.now()}`,
+            ox,
+            oz,
+            true
           );
         } else if (msg.type === 'damaged') {
           engine.applyServerDamage(
@@ -1405,7 +1414,6 @@ export default function App() {
             onPeek={(dir, active) => engineRef.current?.setPeekInput(dir, active)}
             onScope={() => engineRef.current?.toggleScope()}
             onJump={() => engineRef.current?.triggerJump()}
-            onSkipWarmup={() => engineRef.current?.skipWarmup()}
             onPlaneJump={() => engineRef.current?.jumpFromPlane()}
             onOpenParachute={() => engineRef.current?.openParachute()}
             onToggleCrouch={() => engineRef.current?.toggleCrouch()}
