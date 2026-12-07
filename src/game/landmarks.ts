@@ -23,6 +23,8 @@ export interface InteractiveDoor {
   currentYaw: number;
   open: boolean;
   colliderIndex: number;
+  localPlusZX: number;
+  localPlusZZ: number;
 }
 
 export interface WorldDecorations {
@@ -30,6 +32,7 @@ export interface WorldDecorations {
   doors: InteractiveDoor[];
   floorPads: WalkableFloorPad[];
   indoorSpots: IndoorSpot[];
+  fuelStations: Array<{ x: number; z: number }>;
   dispose: () => void;
 }
 
@@ -580,7 +583,7 @@ export function buildHimachalLandmarks(
         house.add(d1, d2, archHdr);
       }
 
-      // Front Door (swings INWARD: openYaw = +Math.PI * 0.54)
+      // Front Door (swings 2-way away from opener via localPlusZ normal)
       const doorPivot = new THREE.Group();
       doorPivot.position.set(doorLocalX - doorW / 2, y1Local + 0.02, D / 2 - wallT / 2);
       const doorPanel = new THREE.Mesh(doorPanelGeo, doorMat);
@@ -589,6 +592,8 @@ export function buildHimachalLandmarks(
       doorPivot.add(doorPanel);
       house.add(doorPivot);
 
+      const housePlusZX = Math.sin(hs.rotY);
+      const housePlusZZ = Math.cos(hs.rotY);
       doors.push({
         id: hs.doorId,
         pivot: doorPivot,
@@ -596,19 +601,22 @@ export function buildHimachalLandmarks(
         doorY: hs.doorY,
         doorZ: hs.doorZ,
         closedYaw: 0,
-        openYaw: Math.PI * 0.54,
+        openYaw: Math.PI * 0.56,
         currentYaw: 0,
         open: false,
         colliderIndex: hs.doorColliderIndex,
+        localPlusZX: housePlusZX,
+        localPlusZZ: housePlusZZ,
       });
 
       if (hs.stories === 2) {
-        // 10-Step Interior Staircase at localX = -3.45 from z = +1.3 to z = -2.3
+        // 10-Step Interior Staircase with Brass Anti-Slip Nosing & Warm Stairwell Sconce
         const stairSteps = 10;
         const stairStartZ = 1.3;
         const stairEndZ = -2.3;
         const stepSpan = (stairStartZ - stairEndZ) / stairSteps;
         const stepGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.34, stepSpan + 0.2));
+        const nosingGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.05, 0.09));
         for (let st = 1; st <= stairSteps; st++) {
           const frac = st / stairSteps;
           const sz = stairStartZ - (st - 0.5) * stepSpan;
@@ -617,13 +625,20 @@ export function buildHimachalLandmarks(
           tread.position.set(-3.45, sy - 0.17, sz);
           tread.castShadow = castShadow;
           tread.receiveShadow = true;
-          house.add(tread);
+          const nosing = new THREE.Mesh(nosingGeo, creamTrimMat);
+          nosing.position.set(-3.45, sy - 0.01, sz + stepSpan * 0.42);
+          house.add(tread, nosing);
         }
-        // Stairwell Handrail
-        const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.12, 4.8)), cedarMat);
+        // Stairwell Handrail & Warm Lantern
+        const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.12, 4.8)), brassMat);
         rail.position.set(-2.5, y1Local + floorH * 0.55 + 0.65, -0.5);
         rail.rotation.x = Math.atan2(floorH, stairStartZ - stairEndZ);
-        house.add(rail);
+        const stairLamp = new THREE.Mesh(
+          trackGeo(new THREE.SphereGeometry(0.16, 8, 8)),
+          trackMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }))
+        );
+        stairLamp.position.set(-4.35, y1Local + floorH - 0.45, -0.6);
+        house.add(rail, stairLamp);
 
         // 2nd Floor Walkable Slabs (leaving stairwell opening clean!)
         const rightHalfW = W / 2 - -2.25;
@@ -743,7 +758,10 @@ export function buildHimachalLandmarks(
         whGroup.add(crate);
       }
 
-      // Front Door (+Z) swings inward (+PI*0.54)
+      const whPlusZX = Math.sin(wh.rotY);
+      const whPlusZZ = Math.cos(wh.rotY);
+
+      // Front Door (+Z) swings 2-way away from opener
       const fPivot = new THREE.Group();
       fPivot.position.set(-whDoorW / 2, y1Local + 0.02, D / 2 - 0.25);
       const fPanel = new THREE.Mesh(whDoorPanelGeo, steelMat);
@@ -757,13 +775,15 @@ export function buildHimachalLandmarks(
         doorY: wh.frontDoorY,
         doorZ: wh.frontDoorZ,
         closedYaw: 0,
-        openYaw: Math.PI * 0.54,
+        openYaw: Math.PI * 0.56,
         currentYaw: 0,
         open: false,
         colliderIndex: wh.frontDoorColliderIndex,
+        localPlusZX: whPlusZX,
+        localPlusZZ: whPlusZZ,
       });
 
-      // Back Door (-Z) swings inward (-PI*0.54)
+      // Back Door (-Z) swings 2-way away from opener
       const bPivot = new THREE.Group();
       bPivot.position.set(-whDoorW / 2, y1Local + 0.02, -D / 2 + 0.25);
       const bPanel = new THREE.Mesh(whDoorPanelGeo, steelMat);
@@ -777,10 +797,12 @@ export function buildHimachalLandmarks(
         doorY: wh.backDoorY,
         doorZ: wh.backDoorZ,
         closedYaw: 0,
-        openYaw: -Math.PI * 0.54,
+        openYaw: -Math.PI * 0.56,
         currentYaw: 0,
         open: false,
         colliderIndex: wh.backDoorColliderIndex,
+        localPlusZX: whPlusZX,
+        localPlusZZ: whPlusZZ,
       });
 
       scene.add(whGroup);
@@ -824,20 +846,23 @@ export function buildHimachalLandmarks(
       entryLanding.position.set(S / 2 + 0.4, deckH - 0.17, -1.5);
       wtGroup.add(deck, entryLanding);
 
-      // 12-Step Exterior Wooden Staircase on +X Side
+      // 12-Step Exterior Wooden Staircase on +X Side with High-Contrast Nosing
       const stairX = S / 2 + 1.15;
       const numSteps = 12;
       const zStart = 2.6;
       const zEnd = -2.0;
       const dzStep = (zStart - zEnd) / numSteps;
       const stepGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.28, dzStep + 0.22));
+      const wtNosingGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.05, 0.08));
       for (let st = 1; st <= numSteps; st++) {
         const sy = 0.3 + (st / numSteps) * (deckH - 0.3);
         const sz = zStart - (st - 0.5) * dzStep;
         const step = new THREE.Mesh(stepGeo, cedarMat);
         step.position.set(stairX, sy - 0.14, sz);
         step.receiveShadow = true;
-        wtGroup.add(step);
+        const wtNosing = new THREE.Mesh(wtNosingGeo, brassMat);
+        wtNosing.position.set(stairX, sy - 0.01, sz + dzStep * 0.4);
+        wtGroup.add(step, wtNosing);
       }
 
       // Waist-High Sniper Cover Parapets (1.05m tall around deck)
@@ -1044,11 +1069,67 @@ export function buildHimachalLandmarks(
   rockInst.computeBoundingSphere();
   scene.add(rockInst);
 
+  // =========================================================================
+  // 11. 3D HIMACHAL PETROL / FUEL STATIONS (5 Road Hubs)
+  // =========================================================================
+  const fuelStations: Array<{ x: number; z: number }> = [
+    { x: 186, z: -136 },
+    { x: 70, z: -38 },
+    { x: -158, z: 54 },
+    { x: 24, z: 172 },
+    { x: -28, z: -26 },
+  ];
+  {
+    const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, metalness: 0.35 }));
+    const stationWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.15 }));
+    const pumpRedMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.38, metalness: 0.4 }));
+    const padMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85, metalness: 0.08 }));
+    const beaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+
+    for (const fs of fuelStations) {
+      const fy = groundHeightAt(fs.x, fs.z);
+      const station = new THREE.Group();
+      station.position.set(fs.x, fy, fs.z);
+
+      const apron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.5, 0.25, 6.2)), padMat);
+      apron.position.set(0, 0.05, 0);
+      apron.receiveShadow = true;
+
+      const canopyRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.8, 0.55, 4.6)), stationWhiteMat);
+      canopyRoof.position.set(0, 4.15, 0);
+      canopyRoof.castShadow = castShadow;
+      const canopyTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.05, 0.26, 4.82)), canopyMat);
+      canopyTrim.position.set(0, 4.35, 0);
+      const glowStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.1, 0.12, 4.86)), beaconMat);
+      glowStrip.position.set(0, 3.92, 0);
+
+      for (const px of [-3.1, 3.1]) {
+        const pillar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 4.1, 8)), stationWhiteMat);
+        pillar.position.set(px, 2.05, 0);
+        pillar.castShadow = castShadow;
+        station.add(pillar);
+      }
+
+      for (const px of [-1.4, 1.4]) {
+        const pump = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.75, 1.55, 0.52)), pumpRedMat);
+        pump.position.set(px, 0.92, 0);
+        pump.castShadow = castShadow;
+        const screen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.32, 0.56)), beaconMat);
+        screen.position.set(px, 1.32, 0);
+        station.add(pump, screen);
+      }
+
+      station.add(apron, canopyRoof, canopyTrim, glowStrip);
+      scene.add(station);
+    }
+  }
+
   return {
     colliders,
     doors,
     floorPads,
     indoorSpots,
+    fuelStations,
     dispose: () => {
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());

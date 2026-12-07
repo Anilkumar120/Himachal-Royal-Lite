@@ -2,18 +2,25 @@ import * as THREE from 'three';
 import {
   ALL_SKIN_CATALOG,
   CREATURE_CATALOG,
+  DEFAULT_EQUIPPED_ATTACHMENTS,
   DEFAULT_EQUIPPED_SKINS,
+  DEFAULT_VEHICLE_SKIN,
   normalizeEquippedSkins,
   PET_CATALOG,
   WEAPON_SPECS,
   type CreatureId,
+  type EquippedAttachments,
   type EquippedSkins,
   type PetId,
   type PetVariantId,
   type PlayerPosture,
+  type VehicleKind,
   type WeaponId,
 } from '../shared/types.ts';
 import { loadFaceCanvasTexture, type ProceduralTextureSet } from './textures.ts';
+import { createDetailedVehicleRig, type VehicleRig } from './vehicles.ts';
+
+export type { VehicleRig };
 
 export interface CharacterRig {
   root: THREE.Group;
@@ -23,16 +30,20 @@ export interface CharacterRig {
   muzzlePoint: THREE.Object3D;
   parachute: THREE.Group;
   setAppearance: (skinId: string, creatureId: CreatureId, equippedSkins?: Partial<EquippedSkins>) => void;
-  setWeaponVisual: (weaponId: WeaponId) => void;
+  setWeaponVisual: (weaponId: WeaponId, attachments?: Partial<EquippedAttachments>) => void;
   setUnarmed: (unarmed: boolean) => void;
   setFacePhoto: (dataUrl?: string) => void;
   setParachuteOpen: (open: boolean) => void;
+  setSkydivingState: (freefalling: boolean, parachuting: boolean) => void;
+  setSwimming: (swimming: boolean) => void;
+  setSeated: (seated: boolean) => void;
   setPeekLean: (lean: number) => void;
   setPosture: (posture: PlayerPosture) => void;
   setKnockState: (knocked: boolean) => void;
   setGearVisual: (bagLevel: number, hasScope: boolean) => void;
   setGearLevels: (vestLevel: number, helmetLevel: number, bagLevel: number, hasScope: boolean) => void;
   setTeamMarker: (isTeammate: boolean, isKnocked: boolean) => void;
+  setLobbyPose: (active: boolean) => void;
   animateStride: (speedNorm: number, timeSec: number) => void;
 }
 
@@ -205,118 +216,416 @@ function getParachuteTexture(
   return tex;
 }
 
-const cachedFaceTexMap = new Map<string, THREE.CanvasTexture>();
-function getRealisticFaceTexture(isFemale: boolean): THREE.CanvasTexture {
-  const key = isFemale ? 'female' : 'male';
-  const existing = cachedFaceTexMap.get(key);
+const cachedSkinTexMap = new Map<string, THREE.CanvasTexture>();
+function getRealisticSkinShadeTexture(isFemale: boolean): THREE.CanvasTexture {
+  const key = isFemale ? 'female_shade_v3' : 'male_shade_v3';
+  const existing = cachedSkinTexMap.get(key);
   if (existing) return existing;
 
+  // SphereGeometry uses phiStart = -Math.PI/2 so u = 0.5 (x = 256) is EXACT CENTER FRONT
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Crisp neutral-warm studio skin base (multiplies cleanly with skinMat or renders clear directly)
-    const base = ctx.createRadialGradient(128, 120, 22, 128, 128, 134);
-    base.addColorStop(0, isFemale ? '#f3cbb0' : '#eab998');
-    base.addColorStop(0.68, isFemale ? '#e5b694' : '#d8a27e');
-    base.addColorStop(1, isFemale ? '#c69372' : '#b47e5c');
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#fcf6f2';
+    ctx.fillRect(0, 0, 512, 512);
 
-    // Soft cheekbone contour / blush
-    ctx.fillStyle = isFemale ? 'rgba(218, 108, 118, 0.16)' : 'rgba(120, 68, 44, 0.15)';
-    ctx.beginPath();
-    ctx.ellipse(72, 146, 24, 30, 0.25, 0, Math.PI * 2);
-    ctx.ellipse(184, 146, 24, 30, -0.25, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle cranial top-to-jaw ambient gradient for 3D sculptural realism
+    const skullGrad = ctx.createLinearGradient(0, 140, 0, 390);
+    skullGrad.addColorStop(0, 'rgba(255,255,255,0.06)');
+    skullGrad.addColorStop(0.65, 'rgba(255,255,255,0)');
+    skullGrad.addColorStop(1, 'rgba(110, 72, 54, 0.2)');
+    ctx.fillStyle = skullGrad;
+    ctx.fillRect(0, 0, 512, 512);
 
-    if (!isFemale) {
-      // Sculpted light designer stubble/beard contour for male characters
-      const jawGrad = ctx.createLinearGradient(0, 158, 0, 248);
-      jawGrad.addColorStop(0, 'rgba(26, 20, 18, 0)');
-      jawGrad.addColorStop(0.45, 'rgba(26, 20, 18, 0.22)');
-      jawGrad.addColorStop(1, 'rgba(20, 15, 14, 0.42)');
-      ctx.fillStyle = jawGrad;
-      ctx.beginPath();
-      ctx.ellipse(128, 198, 62, 54, 0, 0, Math.PI);
-      ctx.fill();
+    // Soft cheek contour & cheekbone highlight centered around u = 0.5 (x = 256)
+    for (const cx of [214, 298]) {
+      const blush = ctx.createRadialGradient(cx, 274, 8, cx, 274, 38);
+      blush.addColorStop(0, isFemale ? 'rgba(218, 92, 106, 0.24)' : 'rgba(170, 96, 74, 0.14)');
+      blush.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = blush;
+      ctx.fillRect(cx - 42, 230, 84, 86);
     }
 
-    // Well-defined expressive eyebrows
-    ctx.strokeStyle = '#1b130f';
-    ctx.lineWidth = isFemale ? 4.2 : 5.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(76, 98);
-    ctx.quadraticCurveTo(96, isFemale ? 89 : 92, 114, 97);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(142, 97);
-    ctx.quadraticCurveTo(160, isFemale ? 89 : 92, 180, 98);
-    ctx.stroke();
-
-    // High-contrast clear eyes with iris highlight
-    for (const ex of [95, 161]) {
-      ctx.fillStyle = 'rgba(72, 40, 26, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(ex, 111, 16, 8.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.ellipse(ex, 114, 13.5, isFemale ? 7.2 : 6.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = isFemale ? '#2d1c14' : '#3b2416';
-      ctx.beginPath();
-      ctx.arc(ex, 114, 5.6, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#09090b';
-      ctx.beginPath();
-      ctx.arc(ex, 114, 2.7, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ex - 1.6, 112, 1.4, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = '#160e0a';
-      ctx.lineWidth = isFemale ? 2.8 : 2.2;
-      ctx.beginPath();
-      ctx.ellipse(ex, 113.2, 14, isFemale ? 7.4 : 6.4, 0, Math.PI * 1.06, Math.PI * 1.94);
-      ctx.stroke();
+    // Natural eye-socket & brow contour depth shading
+    for (const ex of [230, 282]) {
+      const socket = ctx.createRadialGradient(ex, 240, 5, ex, 240, 26);
+      socket.addColorStop(0, 'rgba(105, 68, 54, 0.2)');
+      socket.addColorStop(1, 'rgba(105, 68, 54, 0)');
+      ctx.fillStyle = socket;
+      ctx.fillRect(ex - 28, 212, 56, 56);
     }
 
-    // Nose bridge highlight & shadow
-    ctx.fillStyle = 'rgba(255, 234, 215, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(128, 134, 4.5, 19, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(110, 62, 40, 0.30)';
-    ctx.beginPath();
-    ctx.ellipse(122, 152, 4.5, 2.8, 0, 0, Math.PI * 2);
-    ctx.ellipse(134, 152, 4.5, 2.8, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Subtle nose-bridge highlight & chin contour
+    const bridgeHi = ctx.createLinearGradient(246, 230, 266, 230);
+    bridgeHi.addColorStop(0, 'rgba(255,255,255,0)');
+    bridgeHi.addColorStop(0.5, 'rgba(255,255,255,0.14)');
+    bridgeHi.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = bridgeHi;
+    ctx.fillRect(246, 224, 20, 58);
 
-    // Clear lips
-    ctx.fillStyle = isFemale ? '#b94858' : '#a15b50';
-    ctx.beginPath();
-    ctx.ellipse(128, 174, isFemale ? 15.5 : 17, isFemale ? 5.6 : 4.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = isFemale ? 'rgba(105, 28, 42, 0.7)' : 'rgba(72, 34, 28, 0.65)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(112, 173.8);
-    ctx.quadraticCurveTo(128, 176.2, 144, 173.8);
-    ctx.stroke();
+    // Subtle organic skin pore micro-texture
+    for (let i = 0; i < 3200; i++) {
+      const px = (i * 137.5) % 512;
+      const py = (i * 73.1 + (i % 19) * 11) % 512;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(170, 125, 102, 0.035)' : 'rgba(255, 255, 255, 0.035)';
+      ctx.fillRect(px, py, 2, 2);
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  cachedFaceTexMap.set(key, tex);
+  cachedSkinTexMap.set(key, tex);
+  return tex;
+}
+
+const cachedOutfitTexMap = new Map<string, THREE.CanvasTexture>();
+function hexToCss(hex: number): string {
+  return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+function getOutfitChestTexture(
+  style: string,
+  primaryHex: number,
+  secondaryHex: number,
+  accentHex: number,
+  innerTeeHex?: number
+): THREE.CanvasTexture {
+  const key = `torso_${style}_${primaryHex.toString(16)}_${secondaryHex.toString(16)}_${accentHex.toString(16)}_${(innerTeeHex ?? 0).toString(16)}`;
+  const cached = cachedOutfitTexMap.get(key);
+  if (cached) return cached;
+
+  // LatheGeometry uses phiStart = Math.PI so x = 256 (u = 0.5) is EXACT CENTER FRONT
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const pCol = hexToCss(primaryHex);
+    const sCol = hexToCss(secondaryHex);
+    const aCol = hexToCss(accentHex);
+    const tCol = hexToCss(innerTeeHex ?? 0xf8fafc);
+
+    ctx.fillStyle = pCol;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle woven fabric shading top->bottom
+    const shade = ctx.createLinearGradient(0, 0, 0, 512);
+    shade.addColorStop(0, 'rgba(255,255,255,0.08)');
+    shade.addColorStop(0.55, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.22)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, 512, 512);
+
+    if (style === 'valkyrie') {
+      // Black & gold winged goddess bodysuit filigree
+      ctx.fillStyle = '#141418';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 7;
+      for (const dir of [-1, 1]) {
+        for (let f = 0; f < 4; f++) {
+          ctx.beginPath();
+          ctx.moveTo(256 + dir * 12, 165 + f * 22);
+          ctx.quadraticCurveTo(256 + dir * (62 + f * 10), 115 + f * 18, 256 + dir * (96 - f * 8), 75 + f * 22);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(256 + dir * 14, 210);
+        ctx.lineTo(256 + dir * 56, 390);
+        ctx.lineTo(256 + dir * 24, 505);
+        ctx.stroke();
+      }
+      // Gold central solar medallion
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(256, 128, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(236, 300, 40, 75);
+    } else if (style === 'neon_idol') {
+      // Neon magenta-pink & electric cyan idol top + laced cyan trim
+      const grad = ctx.createLinearGradient(0, 40, 512, 460);
+      grad.addColorStop(0, '#ec4899');
+      grad.addColorStop(0.5, '#db2777');
+      grad.addColorStop(1, '#2563eb');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(190, 95, 132, 340);
+      ctx.fillStyle = '#ec4899';
+      ctx.fillRect(210, 110, 92, 310);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(206, 108, 100, 314);
+      // Zipper / vertical cyan stripe
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(252, 0, 8, 115);
+    } else if (style === 'classic_tie') {
+      // Weathered dirty white button-up shirt with chest pockets & grime stains
+      ctx.fillStyle = '#e5e7eb';
+      ctx.fillRect(0, 0, 512, 512);
+      // Grime / battle smudges
+      for (let i = 0; i < 18; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 62, 52, 0.14)' : 'rgba(75, 65, 55, 0.11)';
+        ctx.beginPath();
+        ctx.arc(160 + ((i * 53) % 192), 140 + ((i * 79) % 300), 18 + (i % 4) * 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Button placket & two flap pockets
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(249, 0, 14, 512);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(184, 150, 54, 62);
+      ctx.strokeRect(274, 150, 54, 62);
+      // Collar V opening
+      ctx.fillStyle = '#d4a383';
+      ctx.beginPath();
+      ctx.moveTo(222, 0);
+      ctx.lineTo(256, 82);
+      ctx.lineTo(290, 0);
+      ctx.closePath();
+      ctx.fill();
+    } else if (style === 'suit_tie') {
+      // Crisp white shirt V-front inside charcoal 3-piece waistcoat & suit
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      // White shirt V
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(212, 0);
+      ctx.lineTo(256, 190);
+      ctx.lineTo(300, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Charcoal waistcoat vest inner V
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(210, 185, 92, 327);
+      // Suit buttons
+      ctx.fillStyle = '#94a3b8';
+      for (const by of [235, 305, 375]) {
+        ctx.beginPath();
+        ctx.arc(256, by, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Pocket square
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(298, 168, 34, 12);
+    } else if (style === 'biker_fur' || style === 'biker_open' || style === 'biker_crop' || style === 'denim_crop') {
+      // Open jacket panels showing inner white/black/pink tee in center front!
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = tCol;
+      ctx.fillRect(214, 0, 84, 512);
+      // Contrast racing stripe / zipper trim along open edges
+      ctx.fillStyle = aCol;
+      ctx.fillRect(204, 0, 11, 512);
+      ctx.fillRect(297, 0, 11, 512);
+      // Racing sleeve/chest graphic
+      ctx.fillStyle = aCol;
+      ctx.fillRect(142, 128, 52, 22);
+      ctx.fillRect(318, 128, 52, 22);
+    } else if (style === 'jersey') {
+      // White & royal blue esports jersey with shoulder yoke & crest
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = aCol;
+      ctx.fillRect(0, 0, 512, 108);
+      ctx.fillRect(0, 445, 512, 67);
+      // Athletic V-neck
+      ctx.fillStyle = '#1e3a8a';
+      ctx.beginPath();
+      ctx.moveTo(222, 0);
+      ctx.lineTo(256, 75);
+      ctx.lineTo(290, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Center crest
+      ctx.fillStyle = '#2563eb';
+      ctx.fillRect(228, 165, 56, 48);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(236, 174, 40, 12);
+    } else if (style === 'pahadi_gown') {
+      // Traditional Pahadi bodice with silver necklace collar & embroidered cuffs/hem
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      // Gold & crimson trim along waist & front placket
+      ctx.fillStyle = aCol;
+      ctx.fillRect(246, 80, 20, 432);
+      ctx.fillRect(0, 462, 512, 50);
+      ctx.fillStyle = sCol;
+      ctx.fillRect(0, 474, 512, 24);
+      // Silver Himachali necklace arc
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(256, 40, 48, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+    } else if (style === 'cyber_suit') {
+      // Silver-white & royal blue futuristic bodysuit seams
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = sCol;
+      ctx.beginPath();
+      ctx.moveTo(190, 0);
+      ctx.lineTo(256, 220);
+      ctx.lineTo(322, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(212, 260, 88, 252);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(184, 70, 144, 240);
+    } else if (style === 'hoodie' || style === 'crop_hoodie') {
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      // Drawstrings & kangaroo pocket
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(240, 24, 5, 130);
+      ctx.fillRect(267, 24, 5, 130);
+      ctx.strokeStyle = aCol;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(198, 290, 116, 115);
+      // Center emblem
+      ctx.fillStyle = aCol;
+      ctx.fillRect(228, 175, 56, 36);
+    } else if (style === 'tactical_jacket') {
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      // Glowing / crisp cyber zip & shoulder chest lines
+      ctx.fillStyle = aCol;
+      ctx.fillRect(252, 0, 8, 512);
+      ctx.fillRect(160, 75, 36, 220);
+      ctx.fillRect(316, 75, 36, 220);
+      ctx.fillRect(202, 160, 108, 12);
+    } else {
+      // Crop-tops, vests, ranger shirts: crisp accent seam & chest graphic
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = aCol;
+      ctx.fillRect(216, 155, 80, 28);
+      ctx.fillRect(178, 0, 14, 512);
+      ctx.fillRect(320, 0, 14, 512);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedOutfitTexMap.set(key, tex);
+  return tex;
+}
+
+function getPantsLegsTexture(
+  style: string,
+  pantsHex: number,
+  accentHex: number,
+  skinHex: number
+): THREE.CanvasTexture {
+  const key = `legs_${style}_${pantsHex.toString(16)}_${accentHex.toString(16)}_${skinHex.toString(16)}`;
+  const cached = cachedOutfitTexMap.get(key);
+  if (cached) return cached;
+
+  // LatheGeometry leg y goes from -0.78 (ankle, canvasY = 512) to +0.01 (hip, canvasY = 0)
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const pCol = hexToCss(pantsHex);
+    const aCol = hexToCss(accentHex);
+    const skCol = hexToCss(skinHex);
+
+    if (style === 'neon_idol') {
+      // Black leather hot-shorts (top 28%) + bare skin thighs/calves + pink/black boots below
+      ctx.fillStyle = skCol;
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, 0, 256, 150);
+      ctx.fillStyle = '#ec4899';
+      ctx.fillRect(0, 142, 256, 18);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 390, 256, 122);
+    } else if (style === 'valkyrie') {
+      // Bare legs + black/gold thigh-high warrior boots
+      ctx.fillStyle = skCol;
+      ctx.fillRect(0, 0, 256, 512);
+      ctx.fillStyle = '#141418';
+      ctx.fillRect(0, 330, 256, 182);
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(0, 326, 256, 14);
+    } else if (style === 'classic_tie') {
+      // Weathered dark tactical denim jeans with knee fade
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, 0, 256, 512);
+      const fade = ctx.createLinearGradient(0, 140, 0, 320);
+      fade.addColorStop(0, 'rgba(148,163,184,0)');
+      fade.addColorStop(0.5, 'rgba(148,163,184,0.16)');
+      fade.addColorStop(1, 'rgba(148,163,184,0)');
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 140, 256, 180);
+    } else {
+      ctx.fillStyle = pCol;
+      ctx.fillRect(0, 0, 256, 512);
+      // Colored cargo side strap stripe
+      ctx.fillStyle = aCol;
+      ctx.fillRect(54, 48, 16, 260);
+      ctx.fillRect(186, 48, 16, 260);
+      // Horizontal thigh strap
+      ctx.fillRect(0, 136, 256, 20);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedOutfitTexMap.set(key, tex);
+  return tex;
+}
+
+function getPahadiSkirtTexture(primaryHex: number, secondaryHex: number, accentHex: number): THREE.CanvasTexture {
+  const key = `skirt_${primaryHex.toString(16)}_${secondaryHex.toString(16)}_${accentHex.toString(16)}`;
+  const cached = cachedOutfitTexMap.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = hexToCss(primaryHex);
+    ctx.fillRect(0, 0, 512, 256);
+    // Vertical traditional pleats
+    for (let x = 0; x < 512; x += 24) {
+      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      ctx.fillRect(x, 0, 8, 256);
+    }
+    // Ornate belt at top
+    ctx.fillStyle = hexToCss(secondaryHex);
+    ctx.fillRect(0, 0, 512, 26);
+    ctx.fillStyle = hexToCss(accentHex);
+    ctx.fillRect(0, 20, 512, 8);
+    // Intricate Himachali floral/geometric border at hem
+    ctx.fillStyle = hexToCss(secondaryHex);
+    ctx.fillRect(0, 205, 512, 51);
+    ctx.fillStyle = hexToCss(accentHex);
+    ctx.fillRect(0, 200, 512, 10);
+    for (let x = 16; x < 512; x += 32) {
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(x, 214);
+      ctx.lineTo(x + 12, 232);
+      ctx.lineTo(x, 248);
+      ctx.lineTo(x - 12, 232);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedOutfitTexMap.set(key, tex);
   return tex;
 }
 
@@ -335,439 +644,988 @@ export function createOperatorRig(
 
   const palette = SKIN_PALETTES[skinId] ?? SKIN_PALETTES.default;
 
+  // Matte woven tactical materials calibrated against RoomEnvironment IBL (no plastic shine)
   const torsoMat = new THREE.MeshStandardMaterial({
     color: palette.torso,
-    roughness: 0.72,
-    metalness: 0.14,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.32,
     bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.015,
+    bumpScale: 0.012,
   });
   const legMat = new THREE.MeshStandardMaterial({
     color: palette.legs,
-    roughness: 0.78,
-    metalness: 0.1,
+    roughness: 0.9,
+    metalness: 0.02,
+    envMapIntensity: 0.3,
     bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.015,
+    bumpScale: 0.014,
   });
   const armorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    roughness: 0.34,
-    metalness: 0.62,
-  });
-  const bagMat = new THREE.MeshStandardMaterial({
-    color: 0x365314,
-    roughness: 0.65,
-    metalness: 0.22,
+    roughness: 0.8,
+    metalness: 0.08,
+    envMapIntensity: 0.38,
     bumpMap: textures.tacticalFabricBump,
     bumpScale: 0.015,
   });
+  const pouchMat = new THREE.MeshStandardMaterial({
+    color: 0x293548,
+    roughness: 0.84,
+    metalness: 0.05,
+    envMapIntensity: 0.34,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.012,
+  });
+  const innerShirtMat = new THREE.MeshStandardMaterial({
+    color: 0x1f2937,
+    roughness: 0.9,
+    metalness: 0.01,
+    envMapIntensity: 0.28,
+  });
+  const bagMat = new THREE.MeshStandardMaterial({
+    color: 0x365314,
+    roughness: 0.82,
+    metalness: 0.08,
+    envMapIntensity: 0.36,
+    bumpMap: textures.tacticalFabricBump,
+    bumpScale: 0.014,
+  });
   const bagAccentMat = new THREE.MeshStandardMaterial({
-    color: 0x84cc16,
-    roughness: 0.4,
-    metalness: 0.45,
+    color: 0x65a30d,
+    roughness: 0.72,
+    metalness: 0.14,
+    envMapIntensity: 0.4,
   });
   const beltMat = new THREE.MeshStandardMaterial({
-    color: 0x3f1d0b,
-    roughness: 0.56,
-    metalness: 0.3,
+    color: 0x2c1c12,
+    roughness: 0.72,
+    metalness: 0.12,
+    envMapIntensity: 0.36,
   });
   const beltBuckleMat = new THREE.MeshStandardMaterial({
-    color: 0xd97706,
-    roughness: 0.26,
-    metalness: 0.88,
+    color: 0x94a3b8,
+    roughness: 0.32,
+    metalness: 0.85,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
     color: palette.helmet,
-    roughness: 0.36,
-    metalness: palette.metalness,
+    roughness: 0.56,
+    metalness: 0.18,
+    envMapIntensity: 0.45,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
     bumpMap: textures.tacticalFabricBump,
     bumpScale: 0.01,
   });
   const capMat = new THREE.MeshStandardMaterial({
     color: 0x365314,
-    roughness: 0.66,
-    metalness: 0.14,
+    roughness: 0.84,
+    metalness: 0.04,
+    envMapIntensity: 0.32,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
     bumpMap: textures.tacticalFabricBump,
     bumpScale: 0.014,
   });
   const capBandMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
-    roughness: 0.45,
-    metalness: 0.35,
+    roughness: 0.72,
+    metalness: 0.08,
+    envMapIntensity: 0.35,
   });
   const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xd2a17e,
-    roughness: 0.62,
-    metalness: 0.03,
+    color: 0xd9a17b,
+    map: getRealisticSkinShadeTexture(false),
+    roughness: 0.68,
+    metalness: 0.0,
+    envMapIntensity: 0.32,
   });
-  const defaultFaceMat = new THREE.MeshStandardMaterial({
-    map: getRealisticFaceTexture(false),
-    color: 0xffffff,
-    roughness: 0.54,
-    metalness: 0.04,
+  const lipMat = new THREE.MeshStandardMaterial({
+    color: 0xb16960,
+    roughness: 0.56,
+    metalness: 0.0,
+    envMapIntensity: 0.35,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: 0x171412,
-    roughness: 0.78,
-    metalness: 0.08,
+    roughness: 0.84,
+    metalness: 0.04,
+    envMapIntensity: 0.3,
   });
   const facePlateMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.55,
-    metalness: 0.04,
+    roughness: 0.62,
+    metalness: 0.0,
+    envMapIntensity: 0.3,
     transparent: true,
-    opacity: 0.98,
+    alphaTest: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const gunMetalMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    roughness: 0.28,
-    metalness: 0.85,
+    roughness: 0.3,
+    metalness: 0.84,
   });
   const gunBodyMat = new THREE.MeshStandardMaterial({
     color: palette.gun,
-    roughness: 0.34,
-    metalness: 0.62,
+    roughness: 0.38,
+    metalness: 0.58,
   });
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0x7c3f18,
-    roughness: 0.72,
-    metalness: 0.08,
+    roughness: 0.74,
+    metalness: 0.06,
   });
   const magMat = new THREE.MeshStandardMaterial({
     color: 0x18181b,
-    roughness: 0.45,
-    metalness: 0.65,
+    roughness: 0.5,
+    metalness: 0.55,
   });
   const brassBeltMat = new THREE.MeshStandardMaterial({
     color: 0xd97706,
-    roughness: 0.28,
-    metalness: 0.88,
+    roughness: 0.3,
+    metalness: 0.85,
   });
 
-  // 1 & 2. Contoured Athletic Legs (Lathed Thigh->Knee->Calf + Rounded Knee Pad + Sculpted Combat Boot grounded at y=0)
+  // 1 & 2. Heroic Proportioned Athletic Legs (phiStart = Math.PI so u=0.5 is dead-center front)
   const legProfile = [
-    new THREE.Vector2(0.056, -0.78),
-    new THREE.Vector2(0.068, -0.58),
-    new THREE.Vector2(0.064, -0.44),
-    new THREE.Vector2(0.072, -0.34),
-    new THREE.Vector2(0.095, -0.14),
-    new THREE.Vector2(0.1, 0),
+    new THREE.Vector2(0.051, -0.78),
+    new THREE.Vector2(0.066, -0.58),
+    new THREE.Vector2(0.062, -0.43),
+    new THREE.Vector2(0.072, -0.32),
+    new THREE.Vector2(0.094, -0.14),
+    new THREE.Vector2(0.10, 0.01),
   ];
-  const legGeo = new THREE.LatheGeometry(legProfile, 14);
-  const bootMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.62, metalness: 0.25 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.1 });
+  const legGeo = new THREE.LatheGeometry(legProfile, 18, Math.PI, Math.PI * 2);
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.65,
+    metalness: 0.12,
+    envMapIntensity: 0.35,
+  });
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.82,
+    metalness: 0.05,
+    envMapIntensity: 0.3,
+  });
 
   const buildBoot = () => {
     const g = new THREE.Group();
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.074, 0.17, 12), bootMat);
-    cuff.position.set(0, -0.78, 0);
-    const vamp = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.11, 6, 10), bootMat);
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.059, 0.065, 0.155, 14), bootMat);
+    cuff.position.set(0, -0.785, 0);
+    const vamp = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.105, 6, 12), bootMat);
     vamp.rotation.x = Math.PI / 2;
-    vamp.scale.set(1.06, 1, 0.72);
-    vamp.position.set(0, -0.86, 0.055);
-    const sole = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.078, 0.032, 12), soleMat);
-    sole.scale.set(0.95, 1, 1.55);
-    sole.position.set(0, -0.904, 0.045);
+    vamp.scale.set(1.02, 1, 0.7);
+    vamp.position.set(0, -0.86, 0.05);
+    const sole = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.07, 0.03, 14), soleMat);
+    sole.scale.set(0.95, 1, 1.5);
+    sole.position.set(0, -0.905, 0.045);
     g.add(cuff, vamp, sole);
     return g;
   };
 
-  const kneePadGeo = new THREE.SphereGeometry(0.076, 12, 10);
-  kneePadGeo.scale(0.95, 1.15, 0.55);
+  const kneePadGeo = new THREE.BoxGeometry(0.088, 0.1, 0.022);
+  const cargoPocketGeo = new THREE.BoxGeometry(0.024, 0.125, 0.098);
+  const thighStrapMat = new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.6, metalness: 0.25 });
 
   const leftLeg = new THREE.Mesh(legGeo, legMat);
-  leftLeg.position.set(-0.125, 0.92, 0);
+  leftLeg.position.set(-0.108, 0.92, 0);
   leftLeg.castShadow = castShadow;
   const leftKnee = new THREE.Mesh(kneePadGeo, armorMat);
-  leftKnee.position.set(0, -0.42, 0.052);
-  leftLeg.add(leftKnee, buildBoot());
+  leftKnee.position.set(0, -0.42, 0.058);
+  const leftPocket = new THREE.Mesh(cargoPocketGeo, pouchMat);
+  leftPocket.position.set(-0.088, -0.21, 0.0);
+  const leftThighStrap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.092, 0.034, 14), thighStrapMat);
+  leftThighStrap.position.set(0, -0.17, 0);
+  leftLeg.add(leftKnee, leftPocket, leftThighStrap, buildBoot());
 
   const rightLeg = new THREE.Mesh(legGeo, legMat);
-  rightLeg.position.set(0.125, 0.92, 0);
+  rightLeg.position.set(0.108, 0.92, 0);
   rightLeg.castShadow = castShadow;
   const rightKnee = new THREE.Mesh(kneePadGeo, armorMat);
-  rightKnee.position.set(0, -0.42, 0.052);
-  rightLeg.add(rightKnee, buildBoot());
+  rightKnee.position.set(0, -0.42, 0.058);
+  const rightPocket = new THREE.Mesh(cargoPocketGeo, pouchMat);
+  rightPocket.position.set(0.088, -0.21, 0.0);
+  const rightThighStrap = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.092, 0.034, 14), thighStrapMat);
+  rightThighStrap.position.set(0, -0.17, 0);
+  rightLeg.add(rightKnee, rightPocket, rightThighStrap, buildBoot());
 
-  // Sculpted Pelvis, Holster Thigh Straps & Tactical Duty Belt
-  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.178, 0.17, 14), legMat);
-  pelvis.scale.set(1.16, 1, 0.68);
+  // Gold Thigh Crown (Solar Valkyrie) & Gold Thigh Chain (Arcane Neon Idol) attached cleanly to right thigh
+  const goldTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.26,
+    metalness: 0.88,
+    envMapIntensity: 0.9,
+  });
+  const thighCrownGroup = new THREE.Group();
+  const thighBand = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.093, 0.048, 16), goldTrimMat);
+  thighBand.position.set(0, -0.175, 0);
+  thighCrownGroup.add(thighBand);
+  for (let s = 0; s < 6; s++) {
+    const ang = (s / 6) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.034, 5), goldTrimMat);
+    spike.position.set(Math.sin(ang) * 0.094, -0.138, Math.cos(ang) * 0.094);
+    thighCrownGroup.add(spike);
+  }
+  thighCrownGroup.visible = false;
+  rightLeg.add(thighCrownGroup);
+
+  // Drop-leg Pistol Holster (Classic Survivor & Rangers)
+  const holsterGroup = new THREE.Group();
+  const hStrap = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.091, 0.028, 14), beltMat);
+  hStrap.position.set(0, -0.17, 0);
+  const hBox = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.14, 0.082), beltMat);
+  hBox.position.set(-0.095, -0.19, 0.01);
+  holsterGroup.add(hStrap, hBox);
+  holsterGroup.visible = false;
+  leftLeg.add(holsterGroup);
+
+  // Tailored Pelvis + Duty Belt + Second Diagonal Gun Belt
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.154, 0.162, 0.17, 16, 1, false, Math.PI), legMat);
+  pelvis.scale.set(1.14, 1, 0.68);
   pelvis.position.set(0, 0.92, 0);
-  const waistBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.178, 0.065, 14), beltMat);
-  waistBelt.scale.set(1.18, 1, 0.72);
-  waistBelt.position.set(0, 0.99, 0);
-  const beltBuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.025, 8), beltBuckleMat);
-  beltBuckle.rotation.x = Math.PI / 2;
-  beltBuckle.position.set(0, 0.99, 0.128);
-  const pouchL = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.05, 4, 8), armorMat);
-  pouchL.position.set(-0.21, 0.96, 0.02);
-  const pouchR = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.05, 4, 8), armorMat);
-  pouchR.position.set(0.21, 0.96, 0.02);
+  const waistBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.163, 0.166, 0.052, 16), beltMat);
+  waistBelt.scale.set(1.15, 1, 0.71);
+  waistBelt.position.set(0, 0.988, 0);
+  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.044, 0.022), beltBuckleMat);
+  beltBuckle.position.set(0, 0.988, 0.12);
+  const belt2Group = new THREE.Group();
+  const waistBelt2 = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.17, 0.042, 16), beltMat);
+  waistBelt2.scale.set(1.16, 1, 0.72);
+  waistBelt2.position.set(0, 0.938, 0);
+  waistBelt2.rotation.z = -0.07;
+  const buckle2 = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.04, 0.022), beltBuckleMat);
+  buckle2.position.set(0.028, 0.935, 0.123);
+  belt2Group.add(waistBelt2, buckle2);
+  belt2Group.visible = false;
 
+  const pouchL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.084, 0.068), pouchMat);
+  pouchL.position.set(-0.192, 0.96, 0.015);
+  const pouchR = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.098, 0.074), pouchMat);
+  pouchR.position.set(0.192, 0.945, 0.015);
+
+  // Traditional Pleated Pahadi Maxi Gown Skirt
   const dressSkirtMat = new THREE.MeshStandardMaterial({
     color: 0x881337,
-    roughness: 0.72,
-    metalness: 0.14,
+    roughness: 0.82,
+    metalness: 0.04,
+    envMapIntensity: 0.34,
+    side: THREE.DoubleSide,
   });
   const dressSkirt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.175, 0.34, 0.72, 18, 1, true),
+    new THREE.CylinderGeometry(0.168, 0.34, 0.76, 24, 1, true, Math.PI),
     dressSkirtMat
   );
-  dressSkirt.material.side = THREE.DoubleSide;
   dressSkirt.position.set(0, 0.56, 0);
   dressSkirt.visible = false;
 
-  bodyPivot.add(leftLeg, rightLeg, pelvis, waistBelt, beltBuckle, pouchL, pouchR, dressSkirt);
+  // Solar Valkyrie Split Flowing Black & Gold Gown Drapes
+  const valkyrieSkirtGroup = new THREE.Group();
+  const valkDrapeMat = new THREE.MeshStandardMaterial({
+    color: 0x141418,
+    roughness: 0.75,
+    metalness: 0.15,
+    side: THREE.DoubleSide,
+  });
+  const valkBackDrape = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.172, 0.31, 0.74, 18, 1, true, Math.PI * 0.45, Math.PI * 1.1),
+    valkDrapeMat
+  );
+  valkBackDrape.position.set(0, 0.57, 0);
+  const valkCenterTab = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.62, 0.02), valkDrapeMat);
+  valkCenterTab.position.set(0, 0.64, 0.125);
+  valkCenterTab.rotation.x = -0.05;
+  const valkCenterGold = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.6, 0.024), goldTrimMat);
+  valkCenterGold.position.set(0, 0.64, 0.127);
+  valkCenterGold.rotation.x = -0.05;
+  const valkBeltStar = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), goldTrimMat);
+  valkBeltStar.scale.set(1.1, 1.1, 0.45);
+  valkBeltStar.position.set(0.035, 0.96, 0.128);
+  valkyrieSkirtGroup.add(valkBackDrape, valkCenterTab, valkCenterGold, valkBeltStar);
+  valkyrieSkirtGroup.visible = false;
 
-  // 3. Athletic V-Tapered Torso (LatheGeometry) + Contoured Plate Carrier + Scarf Collar + Pauldrons
-  const torsoProfile = [
-    new THREE.Vector2(0.155, 0.0),
-    new THREE.Vector2(0.148, 0.15),
-    new THREE.Vector2(0.185, 0.34),
-    new THREE.Vector2(0.218, 0.51),
-    new THREE.Vector2(0.175, 0.59),
-    new THREE.Vector2(0.095, 0.63),
+  // Cyber Pop Neon Idol Ruffled High-Low Pink/Cyan Skirt
+  const neonIdolSkirtGroup = new THREE.Group();
+  const neonPinkMat = new THREE.MeshStandardMaterial({
+    color: 0xec4899,
+    roughness: 0.55,
+    metalness: 0.15,
+    emissive: 0xbe185d,
+    emissiveIntensity: 0.12,
+    side: THREE.DoubleSide,
+  });
+  const neonCyanMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    roughness: 0.45,
+    metalness: 0.25,
+    emissive: 0x0891b2,
+    emissiveIntensity: 0.15,
+    side: THREE.DoubleSide,
+  });
+  const ruffleUpper = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.168, 0.28, 0.34, 22, 1, true, Math.PI * 0.25, Math.PI * 1.48),
+    neonPinkMat
+  );
+  ruffleUpper.position.set(0, 0.77, 0);
+  const ruffleLower = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.37, 0.48, 22, 1, true, Math.PI * 0.38, Math.PI * 1.25),
+    neonPinkMat
+  );
+  ruffleLower.position.set(0, 0.52, -0.02);
+  const ruffleHem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.365, 0.38, 0.045, 22, 1, true, Math.PI * 0.38, Math.PI * 1.25),
+    neonCyanMat
+  );
+  ruffleHem.position.set(0, 0.285, -0.02);
+  neonIdolSkirtGroup.add(ruffleUpper, ruffleLower, ruffleHem);
+  neonIdolSkirtGroup.visible = false;
+
+  bodyPivot.add(
+    leftLeg,
+    rightLeg,
+    pelvis,
+    waistBelt,
+    beltBuckle,
+    belt2Group,
+    pouchL,
+    pouchR,
+    dressSkirt,
+    valkyrieSkirtGroup,
+    neonIdolSkirtGroup
+  );
+
+  // 3. Sculpted Heroic Torso Split (Upper Garment + Lower Midriff Zone so crop-tops show athletic waist!)
+  const torsoUpperProfile = [
+    new THREE.Vector2(0.15, 0.15),
+    new THREE.Vector2(0.184, 0.33),
+    new THREE.Vector2(0.214, 0.5),
+    new THREE.Vector2(0.178, 0.585),
+    new THREE.Vector2(0.104, 0.635),
   ];
-  const torsoGeo = new THREE.LatheGeometry(torsoProfile, 16);
-  const torso = new THREE.Mesh(torsoGeo, torsoMat);
+  const torsoLowerProfile = [
+    new THREE.Vector2(0.152, 0.0),
+    new THREE.Vector2(0.148, 0.085),
+    new THREE.Vector2(0.151, 0.165),
+  ];
+  const torsoUpperGeo = new THREE.LatheGeometry(torsoUpperProfile, 22, Math.PI, Math.PI * 2);
+  const torsoLowerGeo = new THREE.LatheGeometry(torsoLowerProfile, 20, Math.PI, Math.PI * 2);
+
+  const torso = new THREE.Mesh(torsoUpperGeo, torsoMat);
   torso.scale.set(1.08, 1, 0.68);
-  torso.position.set(0, 0.04, 0);
+  torso.position.set(0, 0.035, 0);
   torso.castShadow = castShadow;
 
-  const vestPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.178, 0.38, 14), armorMat);
-  vestPlate.scale.set(1.12, 1, 0.76);
-  vestPlate.position.set(0, 0.37, 0.005);
+  const torsoMidriff = new THREE.Mesh(torsoLowerGeo, torsoMat);
+  torsoMidriff.scale.set(1.08, 1, 0.68);
+  torsoMidriff.position.set(0, 0.035, 0);
+  torsoMidriff.castShadow = castShadow;
 
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.042, 8, 16), beltMat);
-  collar.rotation.x = Math.PI / 2 + 0.12;
-  collar.position.set(0, 0.635, 0.01);
+  const collarRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.098, 0.114, 0.062, 16, 1, true),
+    torsoMat
+  );
+  collarRing.material.side = THREE.DoubleSide;
+  collarRing.position.set(0, 0.648, 0.008);
+  const innerCrew = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.098, 0.038, 14), innerShirtMat);
+  innerCrew.position.set(0, 0.642, 0.008);
 
-  const shoulderGeo = new THREE.SphereGeometry(0.095, 12, 10);
-  shoulderGeo.scale(1.05, 0.92, 0.95);
-  const shoulderL = new THREE.Mesh(shoulderGeo, armorMat);
-  shoulderL.position.set(-0.255, 0.555, 0.0);
-  const shoulderR = new THREE.Mesh(shoulderGeo, armorMat);
-  shoulderR.position.set(0.255, 0.555, 0.0);
+  // Open Biker / Suit Lapels + Plush Fur Collar + Necktie + Gold Chain + Flower Necklace + Capelets + Scarf + Harness
+  const openJacketGroup = new THREE.Group();
+  const lapelMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72, metalness: 0.15 });
+  const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.34, 0.034), lapelMat);
+  lapelL.position.set(-0.074, 0.44, 0.136);
+  lapelL.rotation.z = -0.18;
+  const lapelR = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.34, 0.034), lapelMat);
+  lapelR.position.set(0.074, 0.44, 0.136);
+  lapelR.rotation.z = 0.18;
+  openJacketGroup.add(lapelL, lapelR);
+  openJacketGroup.visible = false;
+
+  const furCollarGroup = new THREE.Group();
+  const furMat = new THREE.MeshStandardMaterial({ color: 0xf1ebe4, roughness: 0.94, metalness: 0.0 });
+  const furTorus = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.038, 10, 18), furMat);
+  furTorus.rotation.x = Math.PI / 2 + 0.18;
+  furTorus.position.set(0, 0.635, 0.004);
+  furCollarGroup.add(furTorus);
+  furCollarGroup.visible = false;
+
+  const tieGroup = new THREE.Group();
+  const tieMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.65, metalness: 0.12 });
+  const tieKnot = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.036, 0.032), tieMat);
+  tieKnot.position.set(0, 0.605, 0.118);
+  const tieBlade = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.32, 0.018), tieMat);
+  tieBlade.position.set(0, 0.43, 0.144);
+  tieBlade.rotation.x = -0.09;
+  tieGroup.add(tieKnot, tieBlade);
+  tieGroup.visible = false;
+
+  const goldChainMesh = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.007, 6, 18), goldTrimMat);
+  goldChainMesh.rotation.x = Math.PI / 2 + 0.45;
+  goldChainMesh.position.set(0, 0.59, 0.048);
+  goldChainMesh.visible = false;
+
+  // Cyber Pop Neon Idol: Pearl Necklace + Purple Flower + Frilled Shoulder Capelets
+  const neonTopGroup = new THREE.Group();
+  const pearlMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.3 });
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0x9333ea, roughness: 0.35, metalness: 0.2 });
+  const pearlRing = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.012, 8, 20), pearlMat);
+  pearlRing.rotation.x = Math.PI / 2 + 0.48;
+  pearlRing.position.set(0, 0.595, 0.046);
+  const flowerCenter = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.016, 8), flowerMat);
+  flowerCenter.rotation.x = Math.PI / 2;
+  flowerCenter.position.set(0, 0.515, 0.145);
+  for (const sx of [-0.21, 0.21]) {
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.085, 0.145, 0.12, 14, 1, true),
+      sx < 0 ? neonPinkMat : neonCyanMat
+    );
+    cap.position.set(sx, 0.555, 0.0);
+    cap.rotation.z = sx < 0 ? 0.38 : -0.38;
+    neonTopGroup.add(cap);
+  }
+  neonTopGroup.add(pearlRing, flowerCenter);
+  neonTopGroup.visible = false;
+
+  // Solar Valkyrie: Blue-Gold Shoulder Armor Straps + Gold Gauntlet Trim
+  const valkyrieTopGroup = new THREE.Group();
+  const valkBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.32, metalness: 0.45 });
+  for (const sx of [-0.155, 0.155]) {
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 8, 16, Math.PI * 1.15), valkBlueMat);
+    strap.rotation.y = Math.PI / 2;
+    strap.rotation.z = -0.15;
+    strap.position.set(sx, 0.525, 0.005);
+    const goldEdge = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.007, 6, 16, Math.PI * 1.15), goldTrimMat);
+    goldEdge.rotation.y = Math.PI / 2;
+    goldEdge.rotation.z = -0.15;
+    goldEdge.position.set(sx + (sx < 0 ? -0.014 : 0.014), 0.528, 0.005);
+    valkyrieTopGroup.add(strap, goldEdge);
+  }
+  valkyrieTopGroup.visible = false;
+
+  // Hoodie Folded Back Hood
+  const hoodieCollarGroup = new THREE.Group();
+  const hoodBack = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.036, 8, 16), torsoMat);
+  hoodBack.rotation.x = Math.PI / 2 - 0.32;
+  hoodBack.position.set(0, 0.625, -0.036);
+  hoodieCollarGroup.add(hoodBack);
+  hoodieCollarGroup.visible = false;
+
+  // Tactical Keffiyeh Scarf (Commando)
+  const scarfGroup = new THREE.Group();
+  const scarfMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9, metalness: 0.02 });
+  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.034, 8, 16), scarfMat);
+  scarfWrap.rotation.x = Math.PI / 2 + 0.16;
+  scarfWrap.position.set(0, 0.642, 0.01);
+  const scarfBib = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.15, 5), scarfMat);
+  scarfBib.rotation.x = Math.PI - 0.18;
+  scarfBib.scale.set(1.2, 1, 0.35);
+  scarfBib.position.set(0, 0.55, 0.108);
+  scarfGroup.add(scarfWrap, scarfBib);
+  scarfGroup.visible = false;
+
+  // Leather Shoulder Harness Straps (Classic Survivor & Rangers)
+  const harnessGroup = new THREE.Group();
+  for (const sx of [-0.115, 0.115]) {
+    const hStrapChest = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.44, 0.245), beltMat);
+    hStrapChest.position.set(sx, 0.39, 0.004);
+    harnessGroup.add(hStrapChest);
+  }
+  harnessGroup.visible = false;
+
+  // Sleek Matte Cordura Tactical Vest (Only shown in-match when armor looted!)
+  const vestGroup = new THREE.Group();
+  const vestPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.194, 0.172, 0.34, 16), armorMat);
+  vestPlate.scale.set(1.12, 1, 0.74);
+  vestPlate.position.set(0, 0.38, 0.004);
+  vestGroup.add(vestPlate);
+
+  for (const sx of [-0.11, 0.11]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.105, 0.2), pouchMat);
+    strap.position.set(sx, 0.56, 0.004);
+    strap.rotation.x = 0.08;
+    vestGroup.add(strap);
+  }
+  for (const mx of [-0.078, 0, 0.078]) {
+    const magPouch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.042), pouchMat);
+    magPouch.position.set(mx, 0.295, 0.14);
+    vestGroup.add(magPouch);
+  }
+  const chestAdmin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.078, 0.03), pouchMat);
+  chestAdmin.position.set(0, 0.45, 0.146);
+  vestGroup.add(chestAdmin);
+
+  // Seamless Anatomical Deltoids tucked cleanly inside torso shoulder socket
+  const shoulderGeo = new THREE.SphereGeometry(0.068, 14, 12);
+  shoulderGeo.scale(0.92, 0.96, 0.92);
+  const shoulderL = new THREE.Mesh(shoulderGeo, torsoMat);
+  shoulderL.position.set(-0.194, 0.532, 0.0);
+  const shoulderR = new THREE.Mesh(shoulderGeo, torsoMat);
+  shoulderR.position.set(0.194, 0.532, 0.0);
 
   // 4. Contoured Tactical Backpack (Lv.1 / Lv.2 / Lv.3)
   const backpack = new THREE.Group();
-  backpack.position.set(0, 0.36, -0.2);
-  const packBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.2, 6, 12), bagMat);
-  packBody.scale.set(1.15, 1, 0.72);
+  backpack.position.set(0, 0.37, -0.19);
+  const packBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.126, 0.19, 6, 12), bagMat);
+  packBody.scale.set(1.12, 1, 0.7);
   packBody.castShadow = castShadow;
-  const packFlap = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.06, 4, 10), bagAccentMat);
-  packFlap.scale.set(1.18, 1, 0.76);
-  packFlap.position.set(0, 0.13, -0.02);
-  const packPocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.06, 4, 8), bagAccentMat);
-  packPocket.position.set(0, -0.09, -0.095);
+  const packFlap = new THREE.Mesh(new THREE.CapsuleGeometry(0.102, 0.058, 4, 10), bagAccentMat);
+  packFlap.scale.set(1.15, 1, 0.74);
+  packFlap.position.set(0, 0.125, -0.02);
+  const packPocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.058, 4, 8), bagAccentMat);
+  packPocket.position.set(0, -0.088, -0.092);
   backpack.add(packBody, packFlap, packPocket);
 
-  // 5. Realistic Sculpted Human Head & Face (Zero Cube/Box Features!)
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.078, 0.14, 12), skinMat);
-  neck.position.set(0, 0.68, 0.005);
+  // 5. Realistic Sculpted 3D Human Head (Cohesive cranium-jaw contour, zero floating face spheres)
+  const neckProfile = [
+    new THREE.Vector2(0.074, 0.0),
+    new THREE.Vector2(0.054, 0.048),
+    new THREE.Vector2(0.052, 0.095),
+    new THREE.Vector2(0.055, 0.135),
+  ];
+  const neck = new THREE.Mesh(new THREE.LatheGeometry(neckProfile, 16), skinMat);
+  neck.position.set(0, 0.625, 0.004);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.132, 24, 18), skinMat);
-  head.scale.set(0.86, 1.08, 0.96);
-  head.position.set(0, 0.835, 0.01);
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.114, 32, 24, -Math.PI / 2, Math.PI * 2),
+    skinMat
+  );
+  head.scale.set(0.91, 1.07, 1.0);
+  head.position.set(0, 0.822, 0.006);
   head.castShadow = castShadow;
 
-  // Tapered anatomically contoured jawline (smooth sphere, never a cube)
-  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.092, 16, 12), skinMat);
-  jaw.scale.set(0.84, 0.92, 0.96);
-  jaw.position.set(0, 0.755, 0.028);
+  // Smoothly tucked jaw & chin seamlessly blending into the lower cranium
+  const jaw = new THREE.Mesh(new THREE.SphereGeometry(0.082, 20, 14), skinMat);
+  jaw.scale.set(0.79, 0.68, 0.88);
+  jaw.position.set(0, 0.752, 0.021);
 
-  // Smooth curved facial texture surface mapped to FRONT (+Z) of head
-  const facePatch = new THREE.Mesh(
-    new THREE.SphereGeometry(0.1355, 22, 18, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.16, Math.PI * 0.68),
-    defaultFaceMat
+  const chin = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 10), skinMat);
+  chin.scale.set(0.84, 0.66, 0.82);
+  chin.position.set(0, 0.718, 0.048);
+
+  // Expressive Open 3D Eyes (White Sclera + Iris + Pupil + Specular Glint + Crisp Lash + Eyebrow!)
+  const scleraMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.22, metalness: 0.0 });
+  const irisMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.2, metalness: 0.06 });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x09090b });
+  const eyeSocketMat = new THREE.MeshStandardMaterial({
+    color: 0x8b5742,
+    roughness: 0.74,
+    metalness: 0.0,
+    envMapIntensity: 0.2,
+  });
+  const catchlightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+  const eyesGroup = new THREE.Group();
+  for (const side of [-1, 1] as const) {
+    const ex = side * 0.035;
+    const eyePivot = new THREE.Group();
+    eyePivot.position.set(ex, 0.828, 0.104);
+    eyePivot.rotation.y = side * 0.14;
+
+    const socketBack = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), eyeSocketMat);
+    socketBack.scale.set(1.25, 0.85, 0.45);
+    socketBack.position.set(0, 0.001, -0.006);
+
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.0155, 14, 12), scleraMat);
+    sclera.scale.set(1.22, 0.78, 0.58);
+
+    const iris = new THREE.Mesh(new THREE.CylinderGeometry(0.0082, 0.0082, 0.004, 14), irisMat);
+    iris.rotation.x = Math.PI / 2;
+    iris.position.set(0, 0, 0.0085);
+
+    const pupil = new THREE.Mesh(new THREE.CylinderGeometry(0.0042, 0.0042, 0.005, 10), pupilMat);
+    pupil.rotation.x = Math.PI / 2;
+    pupil.position.set(0, 0, 0.0092);
+
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0021, 6, 6), catchlightMat);
+    glint.position.set(-0.0028, 0.0028, 0.0112);
+
+    // Open upper eyelid (tilted back so eye stays wide open & lifelike!)
+    const upperLid = new THREE.Mesh(
+      new THREE.SphereGeometry(0.017, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.34),
+      skinMat
+    );
+    upperLid.scale.set(1.2, 0.82, 0.62);
+    upperLid.rotation.x = -0.36;
+    upperLid.position.set(0, 0.003, 0.001);
+
+    const lashRim = new THREE.Mesh(new THREE.CapsuleGeometry(0.002, 0.022, 4, 6), hairMat);
+    lashRim.rotation.z = Math.PI / 2;
+    lashRim.position.set(0, 0.0085, 0.0088);
+
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.0042, 0.028, 4, 8), hairMat);
+    brow.rotation.z = Math.PI / 2 - side * 0.08;
+    brow.scale.set(0.85, 1.0, 0.65);
+    brow.position.set(side * 0.002, 0.024, 0.004);
+
+    eyePivot.add(socketBack, sclera, iris, pupil, glint, upperLid, lashRim, brow);
+    eyesGroup.add(eyePivot);
+  }
+
+  // Refined Anatomical Nose
+  const noseGroup = new THREE.Group();
+  const noseBridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.0072, 0.024, 6, 10), skinMat);
+  noseBridge.scale.set(0.82, 1.0, 0.75);
+  noseBridge.rotation.x = -0.2;
+  noseBridge.position.set(0, 0.812, 0.109);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0105, 12, 10), skinMat);
+  noseTip.scale.set(0.95, 0.82, 0.86);
+  noseTip.position.set(0, 0.794, 0.115);
+  for (const nx of [-0.0085, 0.0085]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.0058, 8, 8), skinMat);
+    wing.position.set(nx, 0.792, 0.108);
+    noseGroup.add(wing);
+  }
+  noseGroup.add(noseBridge, noseTip);
+
+  // Subtle Sculpted 3D Lips
+  const lipsGroup = new THREE.Group();
+  const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0048, 0.021, 4, 8), lipMat);
+  upperLip.rotation.z = Math.PI / 2;
+  upperLip.scale.set(0.7, 1.0, 0.7);
+  upperLip.position.set(0, 0.761, 0.104);
+  const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0054, 0.018, 4, 8), lipMat);
+  lowerLip.rotation.z = Math.PI / 2;
+  lowerLip.scale.set(0.72, 1.0, 0.7);
+  lowerLip.position.set(0, 0.753, 0.102);
+  lipsGroup.add(upperLip, lowerLip);
+
+  // Sculpted Male Beard & Mustache (closely fitted to tucked jaw)
+  const beardGroup = new THREE.Group();
+  const beardMat = new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.9, metalness: 0.02 });
+  const jawBeard = new THREE.Mesh(new THREE.SphereGeometry(0.083, 18, 12, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52), beardMat);
+  jawBeard.scale.set(0.81, 0.70, 0.90);
+  jawBeard.position.set(0, 0.751, 0.023);
+  const mustache = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.022, 4, 8), beardMat);
+  mustache.rotation.z = Math.PI / 2;
+  mustache.position.set(0, 0.77, 0.105);
+  beardGroup.add(jawBeard, mustache);
+  beardGroup.visible = false;
+
+  // Half-Face Tactical Respirator Mask (Man White Tactical & Cyber Nova)
+  const halfMaskGroup = new THREE.Group();
+  const halfMaskMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.45 });
+  const halfMaskShell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.095, 16, 12, -Math.PI * 0.45, Math.PI * 0.9, Math.PI * 0.36, Math.PI * 0.5),
+    halfMaskMat
   );
-  facePatch.scale.set(0.86, 1.08, 0.97);
-  facePatch.position.set(0, 0.835, 0.015);
-  // Rotate +PI/2 so Three.js sphere phi=0 (-X) faces +Z front!
-  facePatch.rotation.y = Math.PI / 2;
+  halfMaskShell.scale.set(0.92, 0.9, 1.08);
+  halfMaskShell.position.set(0, 0.79, 0.036);
+  const maskFilter = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.018, 10), armorMat);
+  maskFilter.rotation.x = Math.PI / 2;
+  maskFilter.position.set(0, 0.76, 0.125);
+  halfMaskGroup.add(halfMaskShell, maskFilter);
+  halfMaskGroup.visible = false;
 
-  // Sculpted stylized tactical hair crown + front quiff
-  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.139, 16, 12), hairMat);
-  hairBack.scale.set(0.89, 1.0, 0.96);
-  hairBack.position.set(0, 0.868, -0.02);
-  const hairTop = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.09, 6, 10), hairMat);
-  hairTop.rotation.x = Math.PI / 2 - 0.25;
-  hairTop.scale.set(1.18, 1, 0.8);
-  hairTop.position.set(0, 0.946, 0.024);
+  // 5 Distinct Hairstyles (Short Quiff, Ponytail, Long Straight, Wavy Two-Tone Bob, Billowing Fiery Flame Locks)
+  const hairTipMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.76, metalness: 0.06 });
+  const flameMidMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.72,
+    metalness: 0.05,
+    emissive: 0xc2410c,
+    emissiveIntensity: 0.12,
+  });
 
-  // Female Ponytail / Flowing Hair Back
-  const hairPonytail = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 6, 10), hairMat);
-  hairPonytail.rotation.x = 0.28;
-  hairPonytail.position.set(0, 0.77, -0.155);
+  const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.119, 20, 14), hairMat);
+  hairBack.scale.set(0.94, 1.02, 0.98);
+  hairBack.position.set(0, 0.842, -0.012);
+  const hairTop = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.088, 6, 12), hairMat);
+  hairTop.rotation.x = Math.PI / 2 - 0.18;
+  hairTop.scale.set(1.22, 1, 0.74);
+  hairTop.position.set(0, 0.904, 0.024);
+  const hairFringe = new THREE.Mesh(new THREE.CapsuleGeometry(0.021, 0.106, 6, 10), hairMat);
+  hairFringe.rotation.z = Math.PI / 2;
+  hairFringe.scale.set(0.7, 1.0, 0.7);
+  hairFringe.position.set(0, 0.88, 0.084);
+  const sideburnGeo = new THREE.CapsuleGeometry(0.013, 0.05, 4, 8);
+  const sideburnL = new THREE.Mesh(sideburnGeo, hairMat);
+  sideburnL.position.set(-0.096, 0.818, 0.024);
+  const sideburnR = new THREE.Mesh(sideburnGeo, hairMat);
+  sideburnR.position.set(0.096, 0.818, 0.024);
+
+  const hairPonytail = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.24, 6, 10), hairMat);
+  hairPonytail.rotation.x = 0.24;
+  hairPonytail.position.set(0, 0.75, -0.138);
   hairPonytail.visible = false;
 
-  // Aviator / Tactical Sunglasses (matching Image 1 heroes)
+  // Long Straight Hair framing shoulders & back
+  const longHairGroup = new THREE.Group();
+  const longBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.28, 8, 12), hairMat);
+  longBack.scale.set(1.12, 1, 0.56);
+  longBack.position.set(0, 0.69, -0.092);
+  const longSideGeo = new THREE.CapsuleGeometry(0.032, 0.24, 6, 10);
+  const longSideL = new THREE.Mesh(longSideGeo, hairMat);
+  longSideL.position.set(-0.094, 0.72, 0.015);
+  longSideL.rotation.z = 0.08;
+  const longSideR = new THREE.Mesh(longSideGeo, hairMat);
+  longSideR.position.set(0.094, 0.72, 0.015);
+  longSideR.rotation.z = -0.08;
+  longHairGroup.add(longBack, longSideL, longSideR);
+  longHairGroup.visible = false;
+
+  // Wavy Two-Tone Shoulder Bob (Neon Idol lavender->cyan, Cyber Nova cyan) + Gold Hoop Earrings
+  const wavyBobGroup = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    const waveTop = new THREE.Mesh(new THREE.SphereGeometry(0.056, 12, 10), hairMat);
+    waveTop.scale.set(0.75, 1.35, 1.15);
+    waveTop.position.set(sx * 0.104, 0.835, -0.005);
+    const waveTip = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), hairTipMat);
+    waveTip.scale.set(0.82, 1.38, 1.2);
+    waveTip.position.set(sx * 0.112, 0.74, -0.01);
+    const earring = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.003, 6, 14), goldTrimMat);
+    earring.rotation.y = Math.PI / 2;
+    earring.position.set(sx * 0.112, 0.768, 0.012);
+    wavyBobGroup.add(waveTop, waveTip, earring);
+  }
+  const bobBack = new THREE.Mesh(new THREE.CapsuleGeometry(0.096, 0.12, 8, 12), hairTipMat);
+  bobBack.scale.set(1.16, 1, 0.72);
+  bobBack.position.set(0, 0.745, -0.065);
+  wavyBobGroup.add(bobBack);
+  wavyBobGroup.visible = false;
+
+  // Fiery Multi-Lock Billowing Flame Hair (Solar Valkyrie)
+  const flameHairGroup = new THREE.Group();
+  const flameBackMid = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 14), flameMidMat);
+  flameBackMid.scale.set(1.35, 1, 0.45);
+  flameBackMid.position.set(0, 0.72, -0.105);
+  const flameBackTip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.48, 14), hairTipMat);
+  flameBackTip.scale.set(1.42, 1, 0.42);
+  flameBackTip.position.set(0, 0.56, -0.118);
+  flameHairGroup.add(flameBackMid, flameBackTip);
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const tier = Math.floor(i / 2);
+    const lock = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.036, 0.24 + tier * 0.08, 6, 10),
+      tier === 0 ? hairMat : tier === 1 ? flameMidMat : hairTipMat
+    );
+    lock.position.set(side * (0.145 + tier * 0.048), 0.78 - tier * 0.14, -0.055 - tier * 0.015);
+    lock.rotation.z = side * (0.28 + tier * 0.14);
+    flameHairGroup.add(lock);
+  }
+  flameHairGroup.visible = false;
+
+  // Golden Sunburst Halo Crown (Solar Valkyrie)
+  const haloCrownGroup = new THREE.Group();
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.011, 8, 28), goldTrimMat);
+  haloRing.position.set(0, 0.89, -0.065);
+  haloCrownGroup.add(haloRing);
+  for (let r = 0; r < 9; r++) {
+    const a = ((r - 4) / 4) * (Math.PI * 0.48);
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.095, 5), goldTrimMat);
+    ray.position.set(Math.sin(a) * 0.205, 0.89 + Math.cos(a) * 0.205, -0.065);
+    ray.rotation.z = -a;
+    haloCrownGroup.add(ray);
+  }
+  haloCrownGroup.visible = false;
+
+  // Wide-Brimmed Tactical Boonie Hat (Commando)
+  const boonieGroup = new THREE.Group();
+  const boonieCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.118, 0.078, 18), capMat);
+  boonieCrown.position.set(0, 0.904, 0.004);
+  const boonieBand = new THREE.Mesh(new THREE.CylinderGeometry(0.119, 0.12, 0.022, 18), beltMat);
+  boonieBand.position.set(0, 0.875, 0.004);
+  const boonieBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.205, 0.014, 22), capMat);
+  boonieBrim.position.set(0, 0.865, 0.006);
+  boonieGroup.add(boonieCrown, boonieBand, boonieBrim);
+  boonieGroup.rotation.x = -0.05;
+  boonieGroup.visible = false;
+
+  // Aviator / Tactical Sunglasses
   const shadesGroup = new THREE.Group();
   const shadesLensMat = new THREE.MeshStandardMaterial({
     color: 0x09090b,
-    roughness: 0.12,
-    metalness: 0.88,
+    roughness: 0.1,
+    metalness: 0.9,
   });
   const shadesFrameMat = new THREE.MeshStandardMaterial({
     color: 0xd97706,
     roughness: 0.25,
     metalness: 0.9,
   });
-  for (const sx of [-0.042, 0.042]) {
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.028, 0.012, 10), shadesLensMat);
+  for (const sx of [-0.036, 0.036]) {
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.023, 0.01, 12), shadesLensMat);
     lens.rotation.x = Math.PI / 2;
     lens.scale.set(1.18, 1, 0.82);
-    lens.position.set(sx, 0.858, 0.132);
+    lens.position.set(sx, 0.83, 0.121);
     shadesGroup.add(lens);
   }
-  const shadesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.012), shadesFrameMat);
-  shadesBridge.position.set(0, 0.862, 0.134);
+  const shadesBridge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.007, 0.01), shadesFrameMat);
+  shadesBridge.position.set(0, 0.834, 0.123);
   shadesGroup.add(shadesBridge);
   shadesGroup.visible = false;
 
-  // Warrior Headband (for headband characters)
-  const headbandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65, metalness: 0.1 });
-  const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.137, 0.139, 0.036, 16), headbandMat);
-  headband.scale.set(0.89, 1, 0.99);
-  headband.position.set(0, 0.898, 0.008);
+  // Warrior Headband
+  const headbandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.75, metalness: 0.05 });
+  const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.118, 0.03, 18), headbandMat);
+  headband.scale.set(0.94, 1, 1.02);
+  headband.position.set(0, 0.875, 0.006);
   headband.visible = false;
 
-  // Smooth rounded anatomical ears
-  const earGeo = new THREE.SphereGeometry(0.026, 8, 8);
-  earGeo.scale(0.45, 1.2, 0.72);
+  // Smooth Anatomical Ears
+  const earGeo = new THREE.SphereGeometry(0.022, 10, 10);
+  earGeo.scale(0.42, 1.18, 0.72);
   const earL = new THREE.Mesh(earGeo, skinMat);
-  earL.position.set(-0.114, 0.825, 0.005);
+  earL.position.set(-0.106, 0.812, 0.004);
   const earR = new THREE.Mesh(earGeo, skinMat);
-  earR.position.set(0.114, 0.825, 0.005);
+  earR.position.set(0.106, 0.812, 0.004);
 
-  // Subtle sculpted nose ridge (integrated smoothly, not a rectangular stick)
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.055, 8), skinMat);
-  nose.rotation.x = Math.PI * 0.14;
-  nose.position.set(0, 0.818, 0.132);
-
-  // Uploaded Selfie Real Face overlay (smooth circular curved disc on front of face)
-  const facePlate = new THREE.Mesh(new THREE.CircleGeometry(0.092, 24), facePlateMat);
-  facePlate.position.set(0, 0.825, 0.142);
+  // Curved Spherical Front-Face Cap for Custom Face Photo (eliminates flat sticker z-fighting!)
+  const facePlate = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1165, 24, 18, Math.PI * 0.28, Math.PI * 0.44, Math.PI * 0.24, Math.PI * 0.50),
+    facePlateMat
+  );
+  facePlate.scale.set(0.91, 1.07, 1.0);
+  facePlate.position.set(0, 0.822, 0.008);
   facePlate.visible = false;
 
-  // Cyber-Warrior / Tactical Full-Face Panther Visor Mask (for kangra_obsidian)
+  // Cyber-Warrior Full-Face Panther Visor Mask (for kangra_obsidian)
   const visorGroup = new THREE.Group();
   const visorMask = new THREE.Mesh(
-    new THREE.SphereGeometry(0.141, 18, 14),
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.85 })
+    new THREE.SphereGeometry(0.122, 20, 16),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.82 })
   );
-  visorMask.scale.set(0.89, 1.08, 0.99);
-  visorMask.position.set(0, 0.835, 0.012);
+  visorMask.scale.set(0.93, 1.04, 1.01);
+  visorMask.position.set(0, 0.818, 0.008);
   const visorEyeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-  const visorEyeL = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.026, 4, 6), visorEyeMat);
-  visorEyeL.rotation.z = Math.PI / 2 - 0.28;
-  visorEyeL.position.set(-0.044, 0.855, 0.142);
-  const visorEyeR = new THREE.Mesh(new THREE.CapsuleGeometry(0.008, 0.026, 4, 6), visorEyeMat);
-  visorEyeR.rotation.z = Math.PI / 2 + 0.28;
-  visorEyeR.position.set(0.044, 0.855, 0.142);
+  const visorEyeL = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.021, 4, 6), visorEyeMat);
+  visorEyeL.rotation.z = Math.PI / 2 - 0.26;
+  visorEyeL.position.set(-0.036, 0.832, 0.126);
+  const visorEyeR = new THREE.Mesh(new THREE.CapsuleGeometry(0.006, 0.021, 4, 6), visorEyeMat);
+  visorEyeR.rotation.z = Math.PI / 2 + 0.26;
+  visorEyeR.position.set(0.036, 0.832, 0.126);
   visorGroup.add(visorMask, visorEyeL, visorEyeR);
   visorGroup.visible = false;
 
-  // Contoured Tactical Ballistic Helmet (with Rim Trim + Front NVG Shroud) & Authentic Kullu Topi
+  // Ballistic Kevlar Helmet + Signature Lv.3 Spetsnaz Slit Visor Shield & Chinstrap
   const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(0.156, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    new THREE.SphereGeometry(0.132, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
     helmetMat
   );
-  helmet.scale.set(0.92, 1.02, 1.02);
-  helmet.position.set(0, 0.868, 0.0);
+  helmet.scale.set(0.96, 1.02, 1.04);
+  helmet.position.set(0, 0.85, 0.004);
   helmet.castShadow = castShadow;
 
-  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.011, 8, 24), armorMat);
+  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.009, 8, 24), armorMat);
   helmetRim.rotation.x = Math.PI / 2;
   helmetRim.position.set(0, -0.014, 0);
-  const nvgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.048, 0.022), gunMetalMat);
-  nvgShroud.position.set(0, 0.068, 0.148);
+  const nvgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.04, 0.018), gunMetalMat);
+  nvgShroud.position.set(0, 0.056, 0.128);
   nvgShroud.rotation.x = -0.32;
-  const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.325, 0.018, 0.065), armorMat);
-  sideRail.position.set(0, 0.02, 0.01);
-  helmet.add(helmetRim, nvgShroud, sideRail);
+  const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.276, 0.014, 0.054), armorMat);
+  sideRail.position.set(0, 0.016, 0.006);
+
+  // Lv.3 Spetsnaz Armored Flipped-Down Slit Face Shield + Chinstrap
+  const spetsnazVisorGroup = new THREE.Group();
+  const visorPlateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
+  const visorUpper = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.132, 0.134, 0.036, 18, 1, false, -0.95, 1.9),
+    visorPlateMat
+  );
+  visorUpper.position.set(0, -0.002, 0.012);
+  const visorLower = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.134, 0.128, 0.052, 18, 1, false, -0.92, 1.84),
+    visorPlateMat
+  );
+  visorLower.position.set(0, -0.058, 0.012);
+  const visorSlitBack = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.126, 0.126, 0.022, 16, 1, false, -0.85, 1.7),
+    new THREE.MeshBasicMaterial({ color: 0x09090b })
+  );
+  visorSlitBack.position.set(0, -0.026, 0.01);
+  const chinstrap = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.01, 6, 18, Math.PI), beltMat);
+  chinstrap.rotation.y = Math.PI / 2;
+  chinstrap.rotation.z = Math.PI * 0.92;
+  chinstrap.position.set(0, -0.068, 0.018);
+  spetsnazVisorGroup.add(visorUpper, visorLower, visorSlitBack, chinstrap);
+  spetsnazVisorGroup.visible = false;
+
+  helmet.add(helmetRim, nvgShroud, sideRail, spetsnazVisorGroup);
 
   const capGroup = new THREE.Group();
-  const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.132, 0.142, 0.095, 16), capMat);
-  capCrown.position.set(0, 0.942, 0.0);
-  const capPatti = new THREE.Mesh(new THREE.CylinderGeometry(0.144, 0.146, 0.04, 16), capBandMat);
-  capPatti.position.set(0, 0.916, 0.0);
-  const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.142, 0.142, 0.014, 14, 1, false, -0.75, 1.5), capMat);
-  capBrim.position.set(0, 0.902, 0.045);
+  const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.119, 0.068, 20), capMat);
+  capCrown.scale.set(0.95, 1, 1.02);
+  capCrown.position.set(0, 0.896, 0.004);
+  const capPatti = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.122, 0.03, 20), capBandMat);
+  capPatti.scale.set(0.95, 1, 1.02);
+  capPatti.position.set(0, 0.875, 0.004);
+  const capBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.122, 0.122, 0.01, 16, 1, false, -0.78, 1.56), capMat);
+  capBrim.scale.set(0.95, 1, 1.05);
+  capBrim.position.set(0, 0.863, 0.042);
   capGroup.add(capCrown, capPatti, capBrim);
+  capGroup.rotation.x = -0.06;
 
-  const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.1, 8), armorMat);
-  hornL.position.set(-0.09, 1.01, -0.01);
-  hornL.rotation.z = 0.25;
-  const hornR = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.1, 8), armorMat);
-  hornR.position.set(0.09, 1.01, -0.01);
-  hornR.rotation.z = -0.25;
-
-  // 6. Anatomical Contoured Arms (LatheGeometry Deltoid->Bicep->Forearm + Elbow Pads + Wrist Cuffs + Tactical Gloves)
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.56, metalness: 0.26 });
+  // 6. Anatomical Contoured Arms
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.68,
+    metalness: 0.14,
+    envMapIntensity: 0.35,
+  });
   const upperArmProfile = [
-    new THREE.Vector2(0.046, -0.14),
-    new THREE.Vector2(0.056, -0.04),
-    new THREE.Vector2(0.064, 0.06),
-    new THREE.Vector2(0.066, 0.13),
+    new THREE.Vector2(0.047, -0.142),
+    new THREE.Vector2(0.058, -0.04),
+    new THREE.Vector2(0.065, 0.06),
+    new THREE.Vector2(0.068, 0.125),
   ];
   const forearmProfile = [
     new THREE.Vector2(0.036, -0.125),
     new THREE.Vector2(0.044, -0.04),
-    new THREE.Vector2(0.053, 0.06),
-    new THREE.Vector2(0.048, 0.12),
+    new THREE.Vector2(0.051, 0.055),
+    new THREE.Vector2(0.048, 0.115),
   ];
-  const upperArmGeo = new THREE.LatheGeometry(upperArmProfile, 12);
-  const forearmGeo = new THREE.LatheGeometry(forearmProfile, 12);
-  const elbowPadGeo = new THREE.SphereGeometry(0.046, 8, 8);
-  elbowPadGeo.scale(0.92, 1.15, 0.72);
-  const cuffGeo = new THREE.CylinderGeometry(0.041, 0.039, 0.042, 10);
-  const handGeo = new THREE.CapsuleGeometry(0.033, 0.044, 6, 10);
+  const upperArmGeo = new THREE.LatheGeometry(upperArmProfile, 14);
+  const forearmGeo = new THREE.LatheGeometry(forearmProfile, 14);
+  const sleeveCuffGeo = new THREE.CylinderGeometry(0.052, 0.052, 0.032, 12);
+  const wristWatchGeo = new THREE.CylinderGeometry(0.041, 0.04, 0.036, 12);
+  const handGeo = new THREE.CapsuleGeometry(0.029, 0.038, 6, 10);
 
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.26, 0.535, 0.01);
+  leftArm.position.set(-0.218, 0.535, 0.008);
   const lUpper = new THREE.Mesh(upperArmGeo, torsoMat);
-  lUpper.position.set(0.03, -0.1, 0.07);
-  lUpper.rotation.set(-0.78, 0, 0.22);
+  lUpper.position.set(0.016, -0.095, 0.062);
+  lUpper.rotation.set(-0.74, 0, 0.18);
   lUpper.castShadow = castShadow;
-  const lElbow = new THREE.Mesh(elbowPadGeo, armorMat);
-  lElbow.position.set(0.08, -0.19, 0.14);
+  const lSleeveCuff = new THREE.Mesh(sleeveCuffGeo, torsoMat);
+  lSleeveCuff.position.set(0.054, -0.182, 0.125);
+  lSleeveCuff.rotation.set(-0.74, 0, 0.18);
   const lFore = new THREE.Mesh(forearmGeo, skinMat);
-  lFore.position.set(0.16, -0.175, 0.24);
-  lFore.rotation.set(-1.32, 0, 0.58);
-  const lCuff = new THREE.Mesh(cuffGeo, armorMat);
+  lFore.position.set(0.138, -0.168, 0.228);
+  lFore.rotation.set(-1.3, 0, 0.52);
+  const lCuff = new THREE.Mesh(wristWatchGeo, armorMat);
   lCuff.rotation.x = Math.PI / 2;
-  lCuff.position.set(0.245, -0.17, 0.34);
+  lCuff.position.set(0.218, -0.162, 0.32);
   const lGlove = new THREE.Mesh(handGeo, gloveMat);
   lGlove.rotation.x = Math.PI / 2;
-  lGlove.scale.set(0.95, 1.1, 0.78);
-  lGlove.position.set(0.28, -0.165, 0.38);
-  leftArm.add(lUpper, lElbow, lFore, lCuff, lGlove);
+  lGlove.scale.set(0.95, 1.05, 0.78);
+  lGlove.position.set(0.248, -0.158, 0.356);
+  leftArm.add(lUpper, lSleeveCuff, lFore, lCuff, lGlove);
 
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.26, 0.535, 0.01);
+  rightArm.position.set(0.218, 0.535, 0.008);
   const rUpper = new THREE.Mesh(upperArmGeo, torsoMat);
-  rUpper.position.set(-0.02, -0.11, 0.06);
-  rUpper.rotation.set(-0.72, 0, -0.18);
+  rUpper.position.set(-0.014, -0.102, 0.056);
+  rUpper.rotation.set(-0.68, 0, -0.15);
   rUpper.castShadow = castShadow;
-  const rElbow = new THREE.Mesh(elbowPadGeo, armorMat);
-  rElbow.position.set(-0.045, -0.2, 0.12);
+  const rSleeveCuff = new THREE.Mesh(sleeveCuffGeo, torsoMat);
+  rSleeveCuff.position.set(-0.034, -0.186, 0.114);
+  rSleeveCuff.rotation.set(-0.68, 0, -0.15);
   const rFore = new THREE.Mesh(forearmGeo, skinMat);
-  rFore.position.set(-0.065, -0.185, 0.19);
-  rFore.rotation.set(-1.35, 0, -0.28);
-  const rCuff = new THREE.Mesh(cuffGeo, armorMat);
+  rFore.position.set(-0.058, -0.176, 0.18);
+  rFore.rotation.set(-1.32, 0, -0.25);
+  const rCuff = new THREE.Mesh(wristWatchGeo, armorMat);
   rCuff.rotation.x = Math.PI / 2;
-  rCuff.position.set(-0.075, -0.182, 0.25);
+  rCuff.position.set(-0.068, -0.174, 0.238);
   const rGlove = new THREE.Mesh(handGeo, gloveMat);
   rGlove.rotation.x = Math.PI / 2;
-  rGlove.scale.set(0.95, 1.1, 0.78);
-  rGlove.position.set(-0.08, -0.18, 0.28);
-  rightArm.add(rUpper, rElbow, rFore, rCuff, rGlove);
+  rGlove.scale.set(0.95, 1.05, 0.78);
+  rGlove.position.set(-0.072, -0.172, 0.268);
+  rightArm.add(rUpper, rSleeveCuff, rFore, rCuff, rGlove);
 
   const gunGroup = new THREE.Group();
-  gunGroup.position.set(0.14, 0.375, 0.32);
+  gunGroup.position.set(0.145, 0.375, 0.315);
 
   const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.105, 0.45), gunBodyMat);
   const upperRail = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.028, 0.42), gunMetalMat);
@@ -875,7 +1733,44 @@ export function createOperatorRig(
   sniperScope.add(sTube, sFront, sRear);
   sniperScope.position.set(0, 0.105, 0.02);
 
-  // Sidearm Pistol (P92) & Pahadi Knife Meshes
+  // Extended Weapon Silhouette Meshes (Bullpup, DP-28 Pan, Crossbow, Double Barrel, Flare, Melee Suite)
+  const bullpupBody = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.115, 0.52), gunBodyMat);
+  bullpupBody.position.set(0, 0.015, -0.14);
+  bullpupBody.visible = false;
+
+  const dp28Pan = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.042, 16), gunMetalMat);
+  dp28Pan.position.set(0, 0.088, 0.05);
+  dp28Pan.visible = false;
+
+  const doubleBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.48, 10), gunMetalMat);
+  doubleBarrel.rotation.x = Math.PI / 2;
+  doubleBarrel.position.set(0, -0.012, 0.44);
+  doubleBarrel.visible = false;
+
+  const crossbowGroup = new THREE.Group();
+  const bowLimb = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.016, 6, 16, Math.PI * 0.88), brassBeltMat);
+  bowLimb.rotation.x = Math.PI / 2;
+  bowLimb.rotation.z = -Math.PI * 0.44;
+  bowLimb.position.set(0, 0.02, 0.36);
+  const bowBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.52, 6), chromeBoltMatFix());
+  function chromeBoltMatFix() {
+    return new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25, metalness: 0.75 });
+  }
+  bowBolt.rotation.x = Math.PI / 2;
+  bowBolt.position.set(0, 0.032, 0.24);
+  crossbowGroup.add(bowLimb, bowBolt);
+  crossbowGroup.visible = false;
+
+  // Dual MP7 second offhand gun
+  const dualOffhandGroup = new THREE.Group();
+  const dualSlide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.082, 0.34), gunBodyMat);
+  dualSlide.position.set(-0.32, 0.02, 0.08);
+  const dualGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.05), magMat);
+  dualGrip.position.set(-0.32, -0.06, 0.03);
+  dualOffhandGroup.add(dualSlide, dualGrip);
+  dualOffhandGroup.visible = false;
+
+  // Sidearm Pistol (P92/P1911/P18C/Revolvers/Deagle/Skorpion) & Flare Gun
   const pistolGroup = new THREE.Group();
   const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.05, 0.22), gunBodyMat);
   pSlide.position.set(0, 0.028, 0.055);
@@ -887,6 +1782,7 @@ export function createOperatorRig(
   pistolGroup.add(pSlide, pFrame, pGrip);
   pistolGroup.visible = false;
 
+  // Melee Weapons Suite: Dagger/Knife, Pan, Machete, Crowbar, Sickle
   const knifeGroup = new THREE.Group();
   const kHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.13, 8), magMat);
   kHandle.rotation.x = Math.PI / 2;
@@ -900,6 +1796,77 @@ export function createOperatorRig(
   kBlade.position.set(0, 0.005, 0.22);
   knifeGroup.add(kHandle, kGuard, kBlade);
   knifeGroup.visible = false;
+
+  const panGroup = new THREE.Group();
+  const panHandle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.026, 0.22), magMat);
+  panHandle.position.set(0, 0, 0.06);
+  const panDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.138, 0.034, 18), gunMetalMat);
+  panDisc.rotation.z = Math.PI / 2;
+  panDisc.position.set(0, 0.01, 0.3);
+  panGroup.add(panHandle, panDisc);
+  panGroup.visible = false;
+
+  const macheteGroup = new THREE.Group();
+  const macHandle = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.04, 0.15), woodMat);
+  macHandle.position.set(0, 0, 0.04);
+  const macBlade = new THREE.Mesh(
+    new THREE.BoxGeometry(0.01, 0.068, 0.42),
+    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.22, metalness: 0.88 })
+  );
+  macBlade.position.set(0, 0.01, 0.32);
+  macheteGroup.add(macHandle, macBlade);
+  macheteGroup.visible = false;
+
+  const crowbarGroup = new THREE.Group();
+  const crowShaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.016, 0.016, 0.46, 8),
+    new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.55 })
+  );
+  crowShaft.rotation.x = Math.PI / 2;
+  crowShaft.position.set(0, 0, 0.22);
+  const crowHook = new THREE.Mesh(
+    new THREE.TorusGeometry(0.05, 0.015, 6, 12, Math.PI),
+    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.3, metalness: 0.8 })
+  );
+  crowHook.rotation.y = Math.PI / 2;
+  crowHook.position.set(0, 0.045, 0.44);
+  crowbarGroup.add(crowShaft, crowHook);
+  crowbarGroup.visible = false;
+
+  const sickleGroup = new THREE.Group();
+  const sickHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.16, 8), woodMat);
+  sickHandle.rotation.x = Math.PI / 2;
+  sickHandle.position.set(0, 0, 0.04);
+  const sickBlade = new THREE.Mesh(
+    new THREE.TorusGeometry(0.11, 0.014, 6, 16, Math.PI * 1.15),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 })
+  );
+  sickBlade.rotation.y = Math.PI / 2;
+  sickBlade.position.set(0, 0.04, 0.22);
+  sickleGroup.add(sickHandle, sickBlade);
+  sickleGroup.visible = false;
+
+  // 3D Attachable Parts (Muzzle Suppressor/Comp, Holo/Red-Dot, Foregrip/Laser)
+  const attSuppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.21, 10), magMat);
+  attSuppressor.rotation.x = Math.PI / 2;
+  attSuppressor.position.set(0, 0.022, 0.78);
+  attSuppressor.visible = false;
+
+  const attForegrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.115, 0.04), magMat);
+  attForegrip.position.set(0, -0.075, 0.28);
+  attForegrip.visible = false;
+
+  const attLaserDot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.004, 0.004, 1.8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.55 })
+  );
+  attLaserDot.rotation.x = Math.PI / 2;
+  attLaserDot.position.set(0.025, -0.015, 1.25);
+  attLaserDot.visible = false;
+
+  const attHoloBox = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.044, 0.075), gunMetalMat);
+  attHoloBox.position.set(0, 0.095, 0.01);
+  attHoloBox.visible = false;
 
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0, 0.022, 0.75);
@@ -923,36 +1890,70 @@ export function createOperatorRig(
     boltHandle,
     scopeAttachment,
     sniperScope,
+    bullpupBody,
+    dp28Pan,
+    doubleBarrel,
+    crossbowGroup,
+    dualOffhandGroup,
     pistolGroup,
     knifeGroup,
+    panGroup,
+    macheteGroup,
+    crowbarGroup,
+    sickleGroup,
+    attSuppressor,
+    attForegrip,
+    attLaserDot,
+    attHoloBox,
     muzzlePoint
   );
 
   upperBody.add(
     torso,
-    vestPlate,
-    collar,
+    torsoMidriff,
+    collarRing,
+    innerCrew,
+    openJacketGroup,
+    furCollarGroup,
+    tieGroup,
+    goldChainMesh,
+    neonTopGroup,
+    valkyrieTopGroup,
+    hoodieCollarGroup,
+    scarfGroup,
+    harnessGroup,
+    vestGroup,
     shoulderL,
     shoulderR,
     backpack,
     neck,
     head,
     jaw,
-    facePatch,
+    chin,
+    eyesGroup,
+    noseGroup,
+    lipsGroup,
+    beardGroup,
+    halfMaskGroup,
     hairBack,
     hairTop,
+    hairFringe,
+    sideburnL,
+    sideburnR,
     hairPonytail,
+    longHairGroup,
+    wavyBobGroup,
+    flameHairGroup,
+    haloCrownGroup,
+    boonieGroup,
     shadesGroup,
     headband,
     earL,
     earR,
-    nose,
     facePlate,
     visorGroup,
     helmet,
     capGroup,
-    hornL,
-    hornR,
     leftArm,
     rightArm,
     gunGroup
@@ -976,7 +1977,6 @@ export function createOperatorRig(
     side: THREE.DoubleSide,
   });
 
-  // Sculpted 7-cell arched airfoil wing preserving UV mapping across wingspan (x) & chord (z)
   const wingGeo = new THREE.PlaneGeometry(4.5, 2.05, 21, 5);
   wingGeo.rotateX(-Math.PI / 2);
   const wPos = wingGeo.attributes.position;
@@ -989,14 +1989,12 @@ export function createOperatorRig(
     const cellPuff = Math.abs(Math.sin(((nx + 1) * 0.5) * 7 * Math.PI)) * 0.095;
     const chordCamber = (1 - nz * nz) * 0.16;
     wPos.setY(i, 2.05 + archY + cellPuff + chordCamber);
-    // Slight wingtip sweep-back for aerodynamic ram-air silhouette
     wPos.setZ(i, vz - nx * nx * 0.24);
   }
   wingGeo.computeVertexNormals();
   const canopy = new THREE.Mesh(wingGeo, canopyMat);
   canopy.castShadow = castShadow;
 
-  // Under-wing pressure intake vents & side stabilizer fins
   const intakeBar = new THREE.Mesh(new THREE.BoxGeometry(3.85, 0.14, 0.24), canopyRimMat);
   intakeBar.position.set(0, 2.45, 0.78);
   parachute.add(canopy, intakeBar);
@@ -1008,7 +2006,6 @@ export function createOperatorRig(
     parachute.add(fin);
   }
 
-  // 8 Tensioned suspension cords connecting outer & inner wing cells to shoulder harness risers
   const cordMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
   const riserPoints: Array<[number, number, number, number, number, number]> = [
     [-2.05, 2.2, 0.52, -0.22, 0.02, 0.05],
@@ -1035,7 +2032,6 @@ export function createOperatorRig(
   parachute.visible = false;
   root.add(parachute);
 
-  // Squad Teammate / Knocked Distress Diamond Beacon
   const markerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const teamMarker = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), markerMat);
   teamMarker.position.set(0, 2.28, 0);
@@ -1046,6 +2042,11 @@ export function createOperatorRig(
   let hasCustomFace = false;
   let isKnocked = false;
   let isUnarmed = false;
+  let isFreefalling = false;
+  let isParachuting = false;
+  let isSwimming = false;
+  let isSeated = false;
+  let lobbyStance = false;
   let currentPosture: PlayerPosture = 'stand';
   let activeGunTint: number | null = null;
   let currentVestLevel = 2;
@@ -1053,9 +2054,14 @@ export function createOperatorRig(
   let currentBagLevel = 1;
   let currentHasScope = false;
   let currentWeaponId: WeaponId = 'm416lite';
+  let currentAttachments: EquippedAttachments = { ...DEFAULT_EQUIPPED_ATTACHMENTS };
   let showCapProminently = false;
-
+  let showBoonieHat = false;
+  let showSpetsnazVisor = false;
   let currentPeekLean = 0;
+  let lastSkinId = skinId;
+  let lastCreatureId = creatureId;
+  let lastEquippedSkins: Partial<EquippedSkins> | undefined;
 
   const applyPose = () => {
     const leanAbs = Math.abs(currentPeekLean);
@@ -1066,55 +2072,134 @@ export function createOperatorRig(
       upperBody.position.set(0, 0.92, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
+      leftLeg.rotation.set(0, 0, 0);
+      rightLeg.rotation.set(0, 0, 0);
       gunGroup.visible = false;
       return;
     }
+
+    if (isSwimming) {
+      gunGroup.visible = false;
+      bodyPivot.rotation.set(1.28, 0, 0);
+      bodyPivot.position.set(0, 0.48, -0.18);
+      upperBody.rotation.set(-0.22, 0, 0);
+      upperBody.position.set(0, 0.91, 0);
+      leftLeg.scale.y = 1;
+      rightLeg.scale.y = 1;
+      return;
+    }
+
+    if (isSeated) {
+      bodyPivot.rotation.set(0, 0, 0);
+      bodyPivot.position.set(0, -0.32, 0);
+      upperBody.rotation.set(0.08, 0, 0);
+      upperBody.position.set(0, 0.9, 0);
+      leftLeg.scale.y = 0.85;
+      rightLeg.scale.y = 0.85;
+      leftLeg.rotation.set(-1.18, 0, -0.08);
+      rightLeg.rotation.set(-1.18, 0, 0.08);
+      gunGroup.visible = !isUnarmed;
+      gunGroup.position.set(0.145, 0.375, 0.315);
+      gunGroup.rotation.set(0, 0, 0);
+      return;
+    }
+
+    if (isFreefalling) {
+      gunGroup.visible = false;
+      bodyPivot.rotation.set(Math.PI * 0.46, 0, currentPeekLean * 0.14);
+      bodyPivot.position.set(0, 0.65, -0.32);
+      upperBody.rotation.set(-0.3, 0, 0);
+      upperBody.position.set(0, 0.92, 0);
+      leftArm.rotation.set(-0.42, 0, -0.82);
+      rightArm.rotation.set(-0.42, 0, 0.82);
+      leftLeg.scale.y = 1;
+      rightLeg.scale.y = 1;
+      leftLeg.rotation.set(0.24, 0, -0.2);
+      rightLeg.rotation.set(0.24, 0, 0.2);
+      return;
+    }
+
+    if (isParachuting) {
+      gunGroup.visible = false;
+      bodyPivot.rotation.set(0.08, 0, currentPeekLean * 0.12);
+      bodyPivot.position.set(0, 0.06, 0);
+      upperBody.rotation.set(0.06, 0, 0);
+      upperBody.position.set(0, 0.92, 0);
+      leftArm.rotation.set(-2.32, 0, -0.24);
+      rightArm.rotation.set(-2.32, 0, 0.24);
+      leftLeg.scale.y = 0.86;
+      rightLeg.scale.y = 0.86;
+      leftLeg.rotation.set(-0.34, 0, -0.07);
+      rightLeg.rotation.set(-0.28, 0, 0.07);
+      return;
+    }
+
     gunGroup.visible = !isUnarmed;
     if (isUnarmed) {
-      leftArm.rotation.set(0.42, 0, -0.12);
-      rightArm.rotation.set(0.42, 0, 0.12);
+      leftArm.rotation.set(0.32, 0, -0.1);
+      rightArm.rotation.set(0.32, 0, 0.1);
+      gunGroup.position.set(0.145, 0.375, 0.315);
+      gunGroup.rotation.set(0, 0, 0);
+      leftLeg.rotation.set(0, 0, 0);
+      rightLeg.rotation.set(0, 0, 0);
+    } else if (lobbyStance && currentPosture === 'stand') {
+      // Confident action-hero low-hip diagonal carry so face, tie, necklace, jacket & chest remain 100% visible!
+      leftArm.rotation.set(0.36, 0.18, 0.12);
+      rightArm.rotation.set(0.24, -0.1, -0.14);
+      gunGroup.position.set(0.15, 0.19, 0.23);
+      gunGroup.rotation.set(0.38, -0.82, 0.2);
+      leftLeg.rotation.set(0.07, 0, -0.035);
+      rightLeg.rotation.set(-0.06, 0, 0.035);
     } else {
       leftArm.rotation.set(0, 0, 0);
       rightArm.rotation.set(0, 0, 0);
+      gunGroup.position.set(0.145, 0.375, 0.315);
+      gunGroup.rotation.set(0, 0, 0);
+      leftLeg.rotation.set(0, 0, 0);
+      rightLeg.rotation.set(0, 0, 0);
     }
 
     if (currentPosture === 'prone') {
-      bodyPivot.rotation.set(Math.PI / 2 - 0.12, 0, -currentPeekLean * 0.08);
-      bodyPivot.position.set(0, 0.30, -0.34);
-      upperBody.rotation.set(-0.32, 0, -currentPeekLean * 0.18);
-      upperBody.position.set(currentPeekLean * 0.035, 0.92, 0);
+      bodyPivot.rotation.set(Math.PI / 2 - 0.12, 0, 0);
+      bodyPivot.position.set(0, 0.3, -0.34);
+      upperBody.rotation.set(-0.32, 0, -currentPeekLean * 0.24);
+      upperBody.position.set(currentPeekLean * 0.06, 0.92, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     } else if (currentPosture === 'crouch') {
-      bodyPivot.rotation.set(0, 0, -currentPeekLean * 0.07);
-      bodyPivot.position.set(0, -0.255 + leanAbs * 0.015, 0);
-      upperBody.rotation.set(0.14, 0, -currentPeekLean * 0.25);
-      upperBody.position.set(currentPeekLean * 0.045, 0.91 - leanAbs * 0.012, 0);
+      bodyPivot.rotation.set(0, 0, 0);
+      bodyPivot.position.set(0, -0.255, 0);
+      upperBody.rotation.set(0.14, 0, -currentPeekLean * 0.42);
+      upperBody.position.set(currentPeekLean * 0.13, 0.91 - leanAbs * 0.025, 0);
       leftLeg.scale.y = 0.68;
       rightLeg.scale.y = 0.68;
     } else {
-      bodyPivot.rotation.set(0, 0, -currentPeekLean * 0.08);
-      bodyPivot.position.set(0, 0.018 + leanAbs * 0.015, 0);
-      upperBody.rotation.set(0, 0, -currentPeekLean * 0.26);
-      upperBody.position.set(currentPeekLean * 0.048, 0.91 - leanAbs * 0.012, 0);
+      bodyPivot.rotation.set(0, 0, 0);
+      bodyPivot.position.set(0, 0.015, 0);
+      upperBody.rotation.set(0, lobbyStance ? -0.06 : 0, -currentPeekLean * 0.44);
+      upperBody.position.set(currentPeekLean * 0.14, 0.91 - leanAbs * 0.028, 0);
       leftLeg.scale.y = 1;
       rightLeg.scale.y = 1;
     }
   };
 
   const applyGearVisualsInternal = () => {
-    vestPlate.visible = currentVestLevel > 0;
+    vestGroup.visible = currentVestLevel > 0;
     if (currentVestLevel > 0) {
-      const vs = 0.94 + currentVestLevel * 0.04;
-      vestPlate.scale.set(vs * 1.12, 0.92 + currentVestLevel * 0.04, (0.88 + currentVestLevel * 0.06) * 0.76);
+      const vs = 0.95 + currentVestLevel * 0.032;
+      vestGroup.scale.set(vs, 0.96 + currentVestLevel * 0.025, 0.94 + currentVestLevel * 0.035);
     }
 
     helmet.visible = currentHelmetLevel > 0;
     if (currentHelmetLevel > 0) {
-      const hs = 0.96 + currentHelmetLevel * 0.035;
-      helmet.scale.set(hs * 0.92, hs * 1.02, hs * 1.02);
+      const hs = 0.96 + currentHelmetLevel * 0.032;
+      helmet.scale.set(hs * 0.96, hs * 1.02, hs * 1.04);
     }
-    capGroup.visible = currentHelmetLevel === 0 && showCapProminently;
+    spetsnazVisorGroup.visible =
+      currentHelmetLevel > 0 && (currentHelmetLevel >= 3 || showSpetsnazVisor);
+
+    capGroup.visible = currentHelmetLevel === 0 && showCapProminently && !showBoonieHat;
+    boonieGroup.visible = currentHelmetLevel === 0 && showBoonieHat;
 
     backpack.visible = currentBagLevel > 0;
     if (currentBagLevel > 0) {
@@ -1122,71 +2207,132 @@ export function createOperatorRig(
       backpack.scale.set(bs, bs, bs);
     }
 
-    const isSidearm = currentWeaponId === 'p92' || currentWeaponId === 'knife';
-    scopeAttachment.visible = currentHasScope && !sniperScope.visible && !isSidearm;
+    const spec = WEAPON_SPECS[currentWeaponId];
+    const isSidearmOnly = spec?.category === 'Pistol' || spec?.category === 'Melee' || currentWeaponId === 'flare_gun' || currentWeaponId === 'sawed_off';
+    const opt = currentAttachments.optic;
+    const isHighOptic =
+      opt === 'scope_2x' ||
+      opt === 'scope_3x' ||
+      opt === 'scope_4x' ||
+      opt === 'scope_6x' ||
+      opt === 'scope_8x' ||
+      opt === 'scope_15x';
+    const isRedHolo = opt === 'red_dot' || opt === 'holo_sight';
+
+    attHoloBox.visible = !isSidearmOnly && (isRedHolo || (currentHasScope && !isHighOptic)) && !sniperScope.visible;
+    scopeAttachment.visible = !isSidearmOnly && isHighOptic && !sniperScope.visible;
   };
 
-  const applyWeaponVisual = (weaponId: WeaponId) => {
+  const applyWeaponVisual = (weaponId: WeaponId, attachments?: Partial<EquippedAttachments>) => {
     currentWeaponId = weaponId;
-    const spec = WEAPON_SPECS[weaponId];
+    if (attachments) {
+      currentAttachments = { ...currentAttachments, ...attachments };
+    }
+    const spec = WEAPON_SPECS[weaponId] ?? WEAPON_SPECS.m416lite;
     if (activeGunTint !== null) {
       gunBodyMat.color.setHex(activeGunTint);
     } else {
-      gunBodyMat.color.set(
-        weaponId === 'akm47'
-          ? '#27272a'
-          : weaponId === 'kar98k'
-            ? '#6b3e1f'
-            : weaponId === 'awm'
-              ? '#166534'
-              : weaponId === 'scarl'
-                ? '#ca8a04'
-                : weaponId === 'm249'
-                  ? '#15803d'
-                  : weaponId === 's12k'
-                    ? '#1e293b'
-                    : spec.color
-      );
+      gunBodyMat.color.set(spec.color);
     }
 
-    const isPistol = weaponId === 'p92';
-    const isKnife = weaponId === 'knife';
-    const isLongGun = !isPistol && !isKnife;
+    const cat = spec.category;
+    const isMelee = cat === 'Melee';
+    const isPistol = cat === 'Pistol' || weaponId === 'flare_gun' || weaponId === 'sawed_off';
+    const isLongGun = !isPistol && !isMelee;
+    const isBullpup =
+      weaponId === 'groza' ||
+      weaponId === 'aug' ||
+      weaponId === 'qbz' ||
+      weaponId === 'famas' ||
+      weaponId === 'p90';
+    const isCrossbow = weaponId === 'crossbow' || weaponId === 'tactical_crossbow';
+    const isSniper = cat === 'SR';
+    const isDmr = cat === 'DMR';
+    const isSmg = cat === 'SMG';
+    const isLmg = cat === 'LMG';
+    const isSg = cat === 'SG';
+    const isWoodStyle =
+      weaponId === 'akm47' ||
+      weaponId === 'kar98k' ||
+      weaponId === 'win94' ||
+      weaponId === 'mosin_nagant' ||
+      weaponId === 'sks' ||
+      weaponId === 'dp28' ||
+      weaponId === 'thompson' ||
+      weaponId === 's686' ||
+      weaponId === 's1897';
 
-    receiver.visible = isLongGun;
-    upperRail.visible = isLongGun;
+    receiver.visible = isLongGun && !isBullpup;
+    bullpupBody.visible = isLongGun && isBullpup;
+    upperRail.visible = isLongGun && !isCrossbow;
     pistolGrip.visible = isLongGun;
-    barrel.visible = isLongGun;
-    pistolGroup.visible = isPistol;
-    knifeGroup.visible = isKnife;
+    barrel.visible = isLongGun && !isCrossbow;
+    doubleBarrel.visible = isLongGun && (weaponId === 's686' || weaponId === 'dbs' || weaponId === 'ns2000');
+    crossbowGroup.visible = isCrossbow;
+    dualOffhandGroup.visible = weaponId === 'dual_mp7';
 
-    const isAkm = weaponId === 'akm47';
-    const isKar = weaponId === 'kar98k';
-    const isAwm = weaponId === 'awm';
-    const isM249 = weaponId === 'm249';
-    const isUmp = weaponId === 'ump45';
-    const isSniper = isKar || isAwm;
+    pistolGroup.visible = isPistol;
+    knifeGroup.visible = weaponId === 'dagger' || weaponId === 'knife';
+    panGroup.visible = weaponId === 'pan';
+    macheteGroup.visible = weaponId === 'machete';
+    crowbarGroup.visible = weaponId === 'crowbar';
+    sickleGroup.visible = weaponId === 'sickle';
 
     stockTactical.visible =
-      isLongGun && (weaponId === 'm416lite' || weaponId === 'scarl' || isUmp || weaponId === 's12k');
-    stockWood.visible = isLongGun && (isAkm || isKar);
-    stockSniper.visible = isLongGun && (isAwm || isM249);
-    woodForearm.visible = isLongGun && (isAkm || isKar);
-    shroudVent.visible = isLongGun && isM249;
-    bipod.visible = isLongGun && (isM249 || isAwm);
-    muzzleBrake.visible = isLongGun && (isAwm || isAkm || weaponId === 'scarl' || weaponId === 's12k');
+      isLongGun && !isWoodStyle && !isBullpup && !isSniper && !isLmg;
+    stockWood.visible = isLongGun && isWoodStyle;
+    stockSniper.visible =
+      isLongGun && ((isSniper && !isWoodStyle) || isLmg || currentAttachments.stock === 'tactical_stock' || currentAttachments.stock === 'cheek_pad');
+    woodForearm.visible = isLongGun && isWoodStyle;
+    shroudVent.visible = isLongGun && isLmg;
+    bipod.visible = isLongGun && (isLmg || isSniper || weaponId === 'qbu' || weaponId === 'mk14');
 
-    magStandard.visible = isLongGun && (weaponId === 'm416lite' || weaponId === 'scarl' || weaponId === 's12k');
-    magCurved.visible = isLongGun && isAkm;
-    magStick.visible = isLongGun && isUmp;
-    magDrum.visible = isLongGun && isM249;
-    boltHandle.visible = isLongGun && isSniper;
+    const hasSuppressor =
+      currentAttachments.muzzle === 'suppressor' || Boolean(spec.suppressedByDefault);
+    attSuppressor.visible = isLongGun && !isCrossbow && hasSuppressor;
+    muzzleBrake.visible =
+      isLongGun &&
+      !isCrossbow &&
+      !hasSuppressor &&
+      (currentAttachments.muzzle === 'compensator' ||
+        currentAttachments.muzzle === 'flash_hider' ||
+        isSniper ||
+        isSg ||
+        weaponId === 'akm47' ||
+        weaponId === 'scarl');
+
+    dp28Pan.visible = weaponId === 'dp28';
+    const isExtMag =
+      currentAttachments.magazine === 'ext_mag' ||
+      currentAttachments.magazine === 'ext_quickdraw_mag';
+    magCurved.visible =
+      isLongGun && (weaponId === 'akm47' || weaponId === 'beryl_m762' || weaponId === 'ace32' || weaponId === 'groza');
+    magStick.visible =
+      isLongGun && !isCrossbow && (isSmg || weaponId === 'skorpion');
+    magDrum.visible =
+      isLongGun && (weaponId === 'm249' || weaponId === 'mg3' || weaponId === 'thompson');
+    magStandard.visible =
+      isLongGun && !isCrossbow && !magCurved.visible && !magStick.visible && !magDrum.visible && !dp28Pan.visible;
+    magStandard.scale.y = isExtMag ? 1.32 : 1.0;
+
+    attForegrip.visible =
+      isLongGun &&
+      !isCrossbow &&
+      Boolean(currentAttachments.grip && currentAttachments.grip !== 'laser_sight');
+    attLaserDot.visible = isLongGun && currentAttachments.grip === 'laser_sight';
+
+    boltHandle.visible = isLongGun && (isSniper || isDmr);
     sniperScope.visible = isLongGun && isSniper;
 
-    barrel.scale.set(1, isSniper ? 1.55 : isUmp ? 0.56 : isM249 ? 1.25 : 1.0, 1);
-    barrel.position.z = isSniper ? 0.56 : isUmp ? 0.32 : 0.44;
-    muzzleBrake.position.z = isSniper ? 0.87 : 0.69;
-    muzzlePoint.position.z = isKnife ? 0.34 : isPistol ? 0.24 : isSniper ? 0.92 : isUmp ? 0.5 : 0.74;
+    barrel.scale.set(
+      1,
+      isSniper || isDmr ? 1.52 : isSmg ? 0.56 : isLmg ? 1.25 : 1.0,
+      1
+    );
+    barrel.position.z = isSniper || isDmr ? 0.56 : isSmg ? 0.32 : 0.44;
+    muzzleBrake.position.z = isSniper || isDmr ? 0.87 : isSmg ? 0.52 : 0.69;
+    attSuppressor.position.z = isSniper || isDmr ? 0.94 : isSmg ? 0.58 : 0.78;
+    muzzlePoint.position.z = isMelee ? 0.34 : isPistol ? 0.24 : isSniper || isDmr ? 0.92 : isSmg ? 0.5 : 0.74;
     applyGearVisualsInternal();
   };
 
@@ -1195,6 +2341,9 @@ export function createOperatorRig(
     nextCreature: CreatureId,
     equippedSkins?: Partial<EquippedSkins>
   ) => {
+    lastSkinId = nextSkin;
+    lastCreatureId = nextCreature;
+    lastEquippedSkins = equippedSkins;
     const creatureSpec = CREATURE_CATALOG.find((c) => c.id === nextCreature) ?? CREATURE_CATALOG[0];
     const p = SKIN_PALETTES[nextSkin] ?? SKIN_PALETTES.default;
     const eq = normalizeEquippedSkins(equippedSkins);
@@ -1207,48 +2356,91 @@ export function createOperatorRig(
     const gunSkin = findSlotSkin(eq.gun);
     const chuteSkin = findSlotSkin(eq.parachute);
 
-    if (eq.outfit !== DEFAULT_EQUIPPED_SKINS.outfit && outfitSkin) {
-      torsoMat.color.setHex(outfitSkin.primaryHex);
-      armorMat.color.setHex(outfitSkin.secondaryHex);
-    } else if (nextSkin === 'default') {
-      torsoMat.color.setHex(creatureSpec.primaryHex);
-      armorMat.color.setHex(creatureSpec.secondaryHex);
-    } else {
-      torsoMat.color.setHex(p.torso);
-      armorMat.color.setHex(0x1e293b);
-    }
+    const style = creatureSpec.outfitStyle ?? 'tactical_jacket';
+    const hasCustomOutfit = eq.outfit !== DEFAULT_EQUIPPED_SKINS.outfit && Boolean(outfitSkin);
+    const baseTorsoHex = hasCustomOutfit
+      ? outfitSkin!.primaryHex
+      : nextSkin === 'default'
+      ? creatureSpec.primaryHex
+      : p.torso;
+    const baseSecondaryHex = hasCustomOutfit
+      ? outfitSkin!.secondaryHex
+      : nextSkin === 'default'
+      ? creatureSpec.secondaryHex
+      : p.legs;
+    const baseAccentHex = hasCustomOutfit ? outfitSkin!.accentHex : creatureSpec.accentHex;
 
-    if (eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && pantsSkin) {
-      legMat.color.setHex(pantsSkin.primaryHex);
-      beltMat.color.setHex(pantsSkin.secondaryHex);
-      beltBuckleMat.color.setHex(pantsSkin.accentHex);
-    } else {
-      legMat.color.setHex(nextSkin === 'default' ? creatureSpec.secondaryHex : p.legs);
-      beltMat.color.setHex(0x3f1d0b);
-      beltBuckleMat.color.setHex(0xd97706);
-    }
+    // Apply rich per-style chest texture cleanly (map multiplies by white!)
+    torsoMat.color.setHex(0xffffff);
+    torsoMat.map = getOutfitChestTexture(
+      style,
+      baseTorsoHex,
+      baseSecondaryHex,
+      baseAccentHex,
+      creatureSpec.innerTeeHex
+    );
+    torsoMat.needsUpdate = true;
+    armorMat.color.setHex(hasCustomOutfit ? outfitSkin!.secondaryHex : creatureSpec.secondaryHex);
+
+    const hasCustomPants = eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && Boolean(pantsSkin);
+    const basePantsHex = hasCustomPants
+      ? pantsSkin!.primaryHex
+      : nextSkin === 'default'
+      ? creatureSpec.secondaryHex
+      : p.legs;
+    const basePantsAccentHex = hasCustomPants
+      ? pantsSkin!.accentHex
+      : creatureSpec.pantsAccentHex ?? creatureSpec.accentHex;
+
+    legMat.color.setHex(0xffffff);
+    legMat.map = getPantsLegsTexture(
+      style,
+      basePantsHex,
+      basePantsAccentHex,
+      creatureSpec.skinToneHex
+    );
+    legMat.needsUpdate = true;
+
+    beltMat.color.setHex(
+      hasCustomPants
+        ? pantsSkin!.secondaryHex
+        : style === 'classic_tie' || style === 'ranger_harness' || style === 'crop_harness'
+        ? 0x452212
+        : 0x18181b
+    );
+    beltBuckleMat.color.setHex(
+      hasCustomPants ? pantsSkin!.accentHex : style === 'valkyrie' ? 0xfbbf24 : 0x94a3b8
+    );
 
     if (bagSkin) {
       bagMat.color.setHex(bagSkin.primaryHex);
       bagAccentMat.color.setHex(bagSkin.accentHex);
     }
 
+    showSpetsnazVisor =
+      creatureSpec.hatStyle === 'spetsnaz' || helmSkin?.id === 'helm_lv3_spetsnaz';
     if (eq.helmet !== DEFAULT_EQUIPPED_SKINS.helmet && helmSkin) {
       helmetMat.color.setHex(helmSkin.primaryHex);
-      helmetMat.metalness = helmSkin.rarity === 'Conqueror' || helmSkin.rarity === 'Mythic' ? 0.72 : 0.4;
+      helmetMat.metalness =
+        helmSkin.rarity === 'Conqueror' || helmSkin.rarity === 'Mythic' ? 0.58 : 0.24;
+    } else if (creatureSpec.hatStyle === 'spetsnaz') {
+      helmetMat.color.setHex(0x334155);
+      helmetMat.metalness = 0.42;
     } else {
       helmetMat.color.setHex(nextSkin === 'default' ? creatureSpec.accentHex : p.helmet);
-      helmetMat.metalness = p.metalness;
+      helmetMat.metalness = p.metalness * 0.55;
     }
     helmetMat.map = nextSkin === 'kullu_topi' || nextCreature === 'kullu_shera' ? textures.kulluWeave : null;
     helmetMat.needsUpdate = true;
 
+    showBoonieHat =
+      eq.cap === DEFAULT_EQUIPPED_SKINS.cap && creatureSpec.hatStyle === 'boonie';
     showCapProminently =
       eq.cap !== DEFAULT_EQUIPPED_SKINS.cap ||
       nextSkin === 'kullu_topi' ||
       nextCreature === 'kullu_shera' ||
       Boolean(creatureSpec.hasCap);
-    capGroup.position.y = showCapProminently ? 0.035 : 0;
+    capGroup.position.y = 0;
     if (eq.cap !== DEFAULT_EQUIPPED_SKINS.cap && capSkin) {
       capMat.color.setHex(capSkin.primaryHex);
       capBandMat.color.setHex(capSkin.accentHex);
@@ -1257,21 +2449,53 @@ export function createOperatorRig(
     } else if (capSkin) {
       capMat.color.setHex(creatureSpec.hasCap ? creatureSpec.primaryHex : capSkin.primaryHex);
       capBandMat.color.setHex(creatureSpec.hasCap ? creatureSpec.accentHex : capSkin.accentHex);
-      capMat.map = nextCreature === 'kullu_shera' || nextCreature === 'girl_pahadi_traditional' || nextSkin === 'kullu_topi' ? textures.kulluWeave : null;
+      capMat.map =
+        nextCreature === 'kullu_shera' ||
+        nextCreature === 'woman_pahadi_royal' ||
+        nextSkin === 'kullu_topi'
+          ? textures.kulluWeave
+          : null;
       capMat.needsUpdate = true;
     }
 
+    // Gun Skin Material (including Glacier Translucent Ice & Arcane Gold!)
     if (eq.gun !== DEFAULT_EQUIPPED_SKINS.gun && gunSkin) {
       activeGunTint = gunSkin.primaryHex;
       gunBodyMat.color.setHex(gunSkin.primaryHex);
-      gunBodyMat.metalness = gunSkin.rarity === 'Conqueror' || gunSkin.rarity === 'Mythic' ? 0.85 : 0.58;
-      gunBodyMat.emissive.setHex(gunSkin.accentHex);
-      gunBodyMat.emissiveIntensity =
-        gunSkin.rarity === 'Conqueror' ? 0.28 : gunSkin.rarity === 'Mythic' ? 0.22 : gunSkin.rarity === 'Epic' ? 0.14 : 0.05;
+      const isGlacier = gunSkin.id === 'gun_m416_glacier' || gunSkin.id === 'gun_glacier_frost';
+      const isArcane = gunSkin.id === 'gun_arcane_gold';
+      gunBodyMat.transparent = isGlacier;
+      gunBodyMat.opacity = isGlacier ? 0.84 : 1.0;
+      gunBodyMat.roughness = isGlacier ? 0.14 : isArcane ? 0.22 : 0.36;
+      gunBodyMat.metalness = isGlacier ? 0.28 : isArcane || gunSkin.rarity === 'Conqueror' ? 0.86 : 0.58;
+      gunBodyMat.emissive.setHex(isArcane ? 0xa855f7 : gunSkin.accentHex);
+      gunBodyMat.emissiveIntensity = isGlacier
+        ? 0.34
+        : isArcane
+        ? 0.26
+        : gunSkin.rarity === 'Conqueror'
+        ? 0.28
+        : gunSkin.rarity === 'Mythic'
+        ? 0.22
+        : gunSkin.rarity === 'Epic'
+        ? 0.14
+        : 0.05;
+      gunBodyMat.needsUpdate = true;
+      gunMetalMat.color.setHex(isGlacier ? 0xe0f2fe : isArcane ? 0x22d3ee : 0x1e293b);
+      gunMetalMat.emissive.setHex(isGlacier ? 0x38bdf8 : isArcane ? 0xf59e0b : 0x000000);
+      gunMetalMat.emissiveIntensity = isGlacier ? 0.22 : isArcane ? 0.18 : 0;
     } else {
       activeGunTint = null;
+      gunBodyMat.transparent = false;
+      gunBodyMat.opacity = 1.0;
+      gunBodyMat.roughness = 0.38;
+      gunBodyMat.metalness = 0.58;
       gunBodyMat.emissive.setHex(0x000000);
       gunBodyMat.emissiveIntensity = 0;
+      gunBodyMat.needsUpdate = true;
+      gunMetalMat.color.setHex(0x1e293b);
+      gunMetalMat.emissive.setHex(0x000000);
+      gunMetalMat.emissiveIntensity = 0;
     }
 
     if (chuteSkin) {
@@ -1287,35 +2511,139 @@ export function createOperatorRig(
     }
 
     const isFemale = Boolean(creatureSpec.isFemale);
-    const isDress = Boolean(creatureSpec.isDress);
     const isCyberMasked = !hasCustomFace && nextSkin === 'kangra_obsidian';
 
     skinMat.color.setHex(creatureSpec.skinToneHex);
+    skinMat.map = getRealisticSkinShadeTexture(isFemale);
+    skinMat.needsUpdate = true;
+    lipMat.color.setHex(isFemale ? 0xc05262 : 0xa6655a);
+    irisMat.color.setHex(creatureSpec.eyeHex ?? 0x3b2314);
     hairMat.color.setHex(creatureSpec.hairHex);
-    defaultFaceMat.map = getRealisticFaceTexture(isFemale);
-    defaultFaceMat.needsUpdate = true;
+    beardMat.color.setHex(creatureSpec.hairHex);
+    hairTipMat.color.setHex(creatureSpec.secondaryHairHex ?? creatureSpec.hairHex);
+    hairTipMat.emissive.setHex(style === 'valkyrie' ? 0xd97706 : 0x000000);
+    hairTipMat.emissiveIntensity = style === 'valkyrie' ? 0.2 : 0;
 
-    torso.scale.set(isFemale ? 0.92 : 1.08, isFemale ? 0.96 : 1.0, isFemale ? 0.62 : 0.68);
-    dressSkirt.visible = isDress;
-    if (isDress) {
-      dressSkirtMat.color.setHex(creatureSpec.primaryHex);
+    // Female hourglass vs Male athletic V-taper silhouette
+    const sx = isFemale ? 0.88 : 1.08;
+    const sy = isFemale ? 0.96 : 1.0;
+    const sz = isFemale ? 0.61 : 0.68;
+    torso.scale.set(sx, sy, sz);
+    torsoMidriff.scale.set(sx, sy, sz);
+    torsoMidriff.material = creatureSpec.midriffExposed ? skinMat : torsoMat;
+    shoulderL.position.set(isFemale ? -0.172 : -0.194, 0.532, 0);
+    shoulderR.position.set(isFemale ? 0.172 : 0.194, 0.532, 0);
+    leftArm.position.set(isFemale ? -0.184 : -0.208, 0.528, 0.008);
+    rightArm.position.set(isFemale ? 0.184 : 0.208, 0.528, 0.008);
+
+    // Sleeves / Bare Arms / Gloves per Character Style
+    const isSleeveless = Boolean(creatureSpec.sleeveless);
+    const isShortSleeve = Boolean(creatureSpec.shortSleeves);
+    const armClothMat = isSleeveless ? skinMat : torsoMat;
+    shoulderL.material = armClothMat;
+    shoulderR.material = armClothMat;
+    lUpper.material = armClothMat;
+    rUpper.material = armClothMat;
+    lSleeveCuff.material = armClothMat;
+    rSleeveCuff.material = armClothMat;
+    lSleeveCuff.visible = !isSleeveless;
+    rSleeveCuff.visible = !isSleeveless;
+    const forearmCloth = !isSleeveless && !isShortSleeve;
+    lFore.material = forearmCloth ? torsoMat : skinMat;
+    rFore.material = forearmCloth ? torsoMat : skinMat;
+    gloveMat.color.setHex(creatureSpec.gloveHex ?? 0x18181b);
+    lCuff.material = style === 'valkyrie' ? goldTrimMat : armorMat;
+    rCuff.material = style === 'valkyrie' ? goldTrimMat : armorMat;
+
+    // Boots / Sneakers / Dress Shoes & Leg Accessories
+    bootMat.color.setHex(
+      style === 'suit_tie'
+        ? 0x09090b
+        : style === 'valkyrie'
+        ? 0x141418
+        : creatureSpec.shoeHex ?? 0x111827
+    );
+    soleMat.color.setHex(style === 'suit_tie' ? 0x09090b : 0xf1f5f9);
+    const showCargo =
+      style !== 'suit_tie' &&
+      style !== 'pahadi_gown' &&
+      style !== 'valkyrie' &&
+      style !== 'neon_idol' &&
+      style !== 'cyber_suit';
+    leftKnee.visible = showCargo;
+    rightKnee.visible = showCargo;
+    leftPocket.visible = showCargo;
+    rightPocket.visible = showCargo;
+    const hasLegStraps = Boolean(creatureSpec.pantsAccentHex) && showCargo;
+    leftThighStrap.visible = hasLegStraps;
+    rightThighStrap.visible = hasLegStraps;
+    if (hasLegStraps) {
+      thighStrapMat.color.setHex(creatureSpec.pantsAccentHex!);
     }
 
-    hairPonytail.visible = isFemale && !isCyberMasked;
+    // Skirts & Iconic Character Outfit Add-ons
+    dressSkirt.visible = style === 'pahadi_gown';
+    if (style === 'pahadi_gown') {
+      dressSkirtMat.color.setHex(0xffffff);
+      dressSkirtMat.map = getPahadiSkirtTexture(baseTorsoHex, baseSecondaryHex, baseAccentHex);
+      dressSkirtMat.needsUpdate = true;
+    }
+    valkyrieSkirtGroup.visible = style === 'valkyrie';
+    valkyrieTopGroup.visible = style === 'valkyrie';
+    thighCrownGroup.visible = style === 'valkyrie';
+    neonIdolSkirtGroup.visible = style === 'neon_idol';
+    neonTopGroup.visible = style === 'neon_idol';
+
+    openJacketGroup.visible =
+      style === 'biker_fur' ||
+      style === 'biker_open' ||
+      style === 'biker_crop' ||
+      style === 'denim_crop' ||
+      style === 'suit_tie';
+    lapelMat.color.setHex(baseTorsoHex);
+    furCollarGroup.visible = Boolean(creatureSpec.hasFurCollar);
+    tieGroup.visible = Boolean(creatureSpec.hasTie);
+    goldChainMesh.visible = Boolean(creatureSpec.hasGoldChain);
+    hoodieCollarGroup.visible = style === 'hoodie' || style === 'crop_hoodie' || nextCreature === 'yeti';
+    scarfGroup.visible = Boolean(creatureSpec.hasScarf);
+    harnessGroup.visible =
+      style === 'classic_tie' || style === 'ranger_harness' || style === 'crop_harness';
+    belt2Group.visible = style === 'classic_tie';
+    holsterGroup.visible = style === 'classic_tie' || style === 'crop_harness';
+    collarRing.visible = !creatureSpec.sleeveless && !creatureSpec.midriffExposed && style !== 'valkyrie';
+    innerCrew.visible = !creatureSpec.sleeveless;
+
+    // Hairstyles
+    const hairStyle = creatureSpec.hairStyle ?? (isFemale ? 'ponytail' : 'short_quiff');
+    hairBack.visible = !isCyberMasked;
+    hairTop.visible = !isCyberMasked;
+    hairFringe.visible = !isCyberMasked;
+    sideburnL.visible = !isCyberMasked && hairStyle === 'short_quiff';
+    sideburnR.visible = !isCyberMasked && hairStyle === 'short_quiff';
+    hairPonytail.visible = !isCyberMasked && hairStyle === 'ponytail';
+    longHairGroup.visible = !isCyberMasked && hairStyle === 'long_straight';
+    wavyBobGroup.visible = !isCyberMasked && hairStyle === 'wavy_bob';
+    flameHairGroup.visible = !isCyberMasked && hairStyle === 'flame_long';
+    haloCrownGroup.visible = creatureSpec.hatStyle === 'halo_crown';
+
     shadesGroup.visible = !hasCustomFace && !isCyberMasked && Boolean(creatureSpec.hasShades);
     headband.visible = !isCyberMasked && Boolean(creatureSpec.headbandHex);
     if (creatureSpec.headbandHex) {
       headbandMat.color.setHex(creatureSpec.headbandHex);
     }
 
-    hornL.visible = isCyberMasked;
-    hornR.visible = hornL.visible;
     visorGroup.visible = isCyberMasked;
-    facePatch.visible = !hasCustomFace && !isCyberMasked;
-    nose.visible = !hasCustomFace && !isCyberMasked;
-    hairBack.visible = !isCyberMasked;
-    hairTop.visible = !isCyberMasked;
+    const showFaceFeatures = !hasCustomFace && !isCyberMasked;
+    eyesGroup.visible = showFaceFeatures;
+    noseGroup.visible = showFaceFeatures;
+    lipsGroup.visible = showFaceFeatures && !creatureSpec.hasHalfMask;
+    beardGroup.visible = showFaceFeatures && Boolean(creatureSpec.hasBeard) && !creatureSpec.hasHalfMask;
+    halfMaskGroup.visible = showFaceFeatures && Boolean(creatureSpec.hasHalfMask);
+    if (creatureSpec.hasHalfMask) {
+      halfMaskMat.color.setHex(style === 'cyber_suit' ? 0x0284c7 : 0x18181b);
+    }
     applyGearVisualsInternal();
+    applyPose();
   };
 
   applyAppearance(skinId, creatureId);
@@ -1336,15 +2664,20 @@ export function createOperatorRig(
         applyPose();
       }
     },
+    setLobbyPose: (active: boolean) => {
+      if (lobbyStance !== active) {
+        lobbyStance = active;
+        applyPose();
+      }
+    },
     setFacePhoto: (dataUrl?: string) => {
       if (!dataUrl) {
         hasCustomFace = false;
         facePlate.visible = false;
-        facePatch.visible = !visorGroup.visible;
-        nose.visible = !visorGroup.visible;
         facePlateMat.map = null;
         facePlateMat.color.setHex(0xffffff);
         facePlateMat.needsUpdate = true;
+        applyAppearance(lastSkinId, lastCreatureId, lastEquippedSkins);
         return;
       }
       loadFaceCanvasTexture(dataUrl)
@@ -1353,8 +2686,12 @@ export function createOperatorRig(
           currentFaceTex = tex;
           hasCustomFace = true;
           visorGroup.visible = false;
-          facePatch.visible = false;
-          nose.visible = false;
+          eyesGroup.visible = false;
+          noseGroup.visible = false;
+          lipsGroup.visible = false;
+          beardGroup.visible = false;
+          shadesGroup.visible = false;
+          halfMaskGroup.visible = false;
           facePlate.visible = true;
           facePlateMat.color.setHex(0xffffff);
           facePlateMat.map = tex;
@@ -1364,6 +2701,25 @@ export function createOperatorRig(
     },
     setParachuteOpen: (open: boolean) => {
       parachute.visible = open;
+    },
+    setSkydivingState: (freefalling: boolean, parachuting: boolean) => {
+      if (isFreefalling !== freefalling || isParachuting !== parachuting) {
+        isFreefalling = freefalling;
+        isParachuting = parachuting;
+        applyPose();
+      }
+    },
+    setSwimming: (swimming: boolean) => {
+      if (isSwimming !== swimming) {
+        isSwimming = swimming;
+        applyPose();
+      }
+    },
+    setSeated: (seated: boolean) => {
+      if (isSeated !== seated) {
+        isSeated = seated;
+        applyPose();
+      }
     },
     setPeekLean: (lean: number) => {
       if (Math.abs(currentPeekLean - lean) > 0.002) {
@@ -1404,12 +2760,46 @@ export function createOperatorRig(
       markerMat.color.setHex(knockedState ? 0xef4444 : 0x38bdf8);
     },
     animateStride: (speedNorm: number, timeSec: number) => {
-      const rate = isKnocked || currentPosture === 'prone' ? 5.2 : 10;
-      const amp = isKnocked || currentPosture === 'prone' ? 0.16 : currentPosture === 'crouch' ? 0.34 : 0.52;
-      const swing = Math.sin(timeSec * rate) * amp * Math.min(1, speedNorm);
-      leftLeg.rotation.x = swing;
-      rightLeg.rotation.x = -swing;
-      gunGroup.position.y = 0.375 + Math.abs(Math.sin(timeSec * 10)) * 0.02 * Math.min(1, speedNorm);
+      if (isSwimming) {
+        const stroke = Math.sin(timeSec * 6.5);
+        leftLeg.rotation.x = stroke * 0.45;
+        rightLeg.rotation.x = -stroke * 0.45;
+        leftArm.rotation.x = -1.6 + stroke * 0.7;
+        rightArm.rotation.x = -1.6 - stroke * 0.7;
+      } else if (isSeated) {
+        leftLeg.rotation.x = -1.18;
+        rightLeg.rotation.x = -1.18;
+      } else if (isFreefalling) {
+        const flutter = Math.sin(timeSec * 15) * 0.09;
+        leftLeg.rotation.x = 0.24 + flutter;
+        rightLeg.rotation.x = 0.24 - flutter;
+        leftArm.rotation.x = -0.42 - flutter * 0.8;
+        rightArm.rotation.x = -0.42 + flutter * 0.8;
+      } else if (isParachuting) {
+        const sway = Math.sin(timeSec * 3.4) * 0.07;
+        leftLeg.rotation.x = -0.34 + sway;
+        rightLeg.rotation.x = -0.28 - sway;
+      } else if (lobbyStance && speedNorm <= 0.05) {
+        const breath = Math.sin(timeSec * 1.9);
+        upperBody.position.y = 0.91 + breath * 0.005;
+        leftLeg.rotation.x = 0.07;
+        rightLeg.rotation.x = -0.06;
+        gunGroup.position.y = 0.19 + breath * 0.004;
+      } else {
+        const rate = isKnocked || currentPosture === 'prone' ? 5.2 : 10;
+        const amp = isKnocked || currentPosture === 'prone' ? 0.16 : currentPosture === 'crouch' ? 0.34 : 0.52;
+        const swing = Math.sin(timeSec * rate) * amp * Math.min(1, speedNorm);
+        leftLeg.rotation.x = swing;
+        rightLeg.rotation.x = -swing;
+        if (isUnarmed && !isKnocked) {
+          leftArm.rotation.x = 0.32 - swing * 0.72;
+          rightArm.rotation.x = 0.32 + swing * 0.72;
+        }
+      }
+      if (!isSwimming && !isSeated && (!lobbyStance || speedNorm > 0.05)) {
+        gunGroup.position.y =
+          (lobbyStance ? 0.19 : 0.375) + Math.abs(Math.sin(timeSec * 10)) * 0.02 * Math.min(1, speedNorm);
+      }
       if (teamMarker.visible) {
         teamMarker.rotation.y = timeSec * 2.5;
       }
@@ -1740,74 +3130,14 @@ export function createCargoPlaneGroup(
 }
 
 // =========================================================================
-// COMPOSITE 3D VEHICLES (Mahindra Thar 4x4, UAZ Military, Mountain Buggy)
+// COMPOSITE 3D VEHICLES (Delegated to full 30-Vehicle Fleet Builder)
 // =========================================================================
 export function createVehicleGroup(
-  kind: 'thar' | 'uaz' | 'buggy',
-  castShadow: boolean
-): THREE.Group {
-  const group = new THREE.Group();
-  const bodyHex = kind === 'thar' ? 0x991b1b : kind === 'uaz' ? 0x3f6212 : 0xd97706;
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: bodyHex,
-    roughness: 0.35,
-    metalness: 0.45,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.1 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85 });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x93c5fd,
-    roughness: 0.1,
-    metalness: 0.3,
-    transparent: true,
-    opacity: 0.55,
-  });
-  const lightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 4.1), bodyMat);
-  chassis.position.set(0, 0.82, 0);
-  chassis.castShadow = castShadow;
-
-  const cabin = new THREE.Mesh(
-    new THREE.BoxGeometry(1.9, kind === 'buggy' ? 0.55 : 0.9, kind === 'buggy' ? 1.8 : 2.3),
-    kind === 'buggy' ? darkMat : bodyMat
-  );
-  cabin.position.set(0, 1.56, -0.35);
-  cabin.castShadow = castShadow;
-
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.65, 0.12), glassMat);
-  windshield.position.set(0, 1.52, 0.85);
-  windshield.rotation.x = -0.22;
-
-  const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.28, 12), darkMat);
-  spareTire.rotation.x = Math.PI / 2;
-  spareTire.position.set(0, 1.15, -2.12);
-
-  for (const hx of [-0.72, 0.72]) {
-    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 10), lightMat);
-    hl.rotation.x = Math.PI / 2;
-    hl.position.set(hx, 0.92, 2.06);
-    group.add(hl);
-  }
-
-  const wheelCoords = [
-    [-1.08, 0.48, 1.35],
-    [1.08, 0.48, 1.35],
-    [-1.08, 0.48, -1.35],
-    [1.08, 0.48, -1.35],
-  ];
-  for (const [wx, wy, wz] of wheelCoords) {
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.34, 14), darkMat);
-    tire.rotation.z = Math.PI / 2;
-    tire.position.set(wx, wy, wz);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.36, 10), rimMat);
-    rim.rotation.z = Math.PI / 2;
-    rim.position.set(wx, wy, wz);
-    group.add(tire, rim);
-  }
-
-  group.add(chassis, cabin, windshield, spareTire);
-  return group;
+  kind: VehicleKind,
+  castShadow: boolean,
+  skinId?: string
+): VehicleRig {
+  return createDetailedVehicleRig(kind, castShadow, skinId);
 }
 
 // =========================================================================

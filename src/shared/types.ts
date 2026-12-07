@@ -76,7 +76,16 @@ export const GAME_MODE_VARIANTS: GameModeVariantSpec[] = [
   },
 ];
 
-export type ScopeMagnification = 'iron' | 'red_dot' | '2x' | '3x' | '4x' | '6x' | '8x';
+export type ScopeMagnification =
+  | 'iron'
+  | 'red_dot'
+  | 'holo'
+  | '2x'
+  | '3x'
+  | '4x'
+  | '6x'
+  | '8x'
+  | '15x';
 
 export interface ScopeMagnificationSpec {
   id: ScopeMagnification;
@@ -87,11 +96,13 @@ export interface ScopeMagnificationSpec {
 export const SCOPE_MAGNIFICATIONS: ScopeMagnificationSpec[] = [
   { id: 'iron', label: 'Iron', fov: 46 },
   { id: 'red_dot', label: 'Red Dot', fov: 40 },
+  { id: 'holo', label: 'Holo', fov: 38 },
   { id: '2x', label: '2x', fov: 30 },
   { id: '3x', label: '3x', fov: 22 },
   { id: '4x', label: '4x', fov: 17 },
   { id: '6x', label: '6x', fov: 12 },
   { id: '8x', label: '8x', fov: 9 },
+  { id: '15x', label: '15x', fov: 5.5 },
 ];
 
 export interface TacticalMarker {
@@ -896,16 +907,88 @@ export const MATCH_MODES: MatchModeSpec[] = [
   },
 ];
 
+export type WeaponCategory =
+  | 'AR'
+  | 'SMG'
+  | 'SR'
+  | 'DMR'
+  | 'SG'
+  | 'LMG'
+  | 'Pistol'
+  | 'Special'
+  | 'Melee';
+
 export type WeaponId =
-  | 'akm47'
+  // 1. Assault Rifles (13)
   | 'm416lite'
+  | 'm16a4'
   | 'scarl'
+  | 'akm47'
+  | 'groza'
+  | 'aug'
+  | 'qbz'
+  | 'beryl_m762'
+  | 'mk47'
+  | 'g36c'
+  | 'famas'
+  | 'ace32'
+  | 'honey_badger'
+  // 2. Submachine Guns (8)
+  | 'uzi'
   | 'ump45'
-  | 'm249'
-  | 's12k'
+  | 'vector'
+  | 'thompson'
+  | 'pp19_bizon'
+  | 'mp5k'
+  | 'p90'
+  | 'js9'
+  // 3. Sniper Rifles (7)
   | 'kar98k'
+  | 'm24'
   | 'awm'
+  | 'win94'
+  | 'mosin_nagant'
+  | 'amr'
+  | 'dsr'
+  // 4. Designated Marksman Rifles (7)
+  | 'sks'
+  | 'mini14'
+  | 'slr'
+  | 'vss'
+  | 'mk14'
+  | 'qbu'
+  | 'mk12'
+  // 5. Shotguns (6)
+  | 's686'
+  | 's1897'
+  | 's12k'
+  | 'dbs'
+  | 'm1014'
+  | 'ns2000'
+  // 6. Light Machine Guns (3)
+  | 'm249'
+  | 'dp28'
+  | 'mg3'
+  // 7. Pistols / Handguns (7)
   | 'p92'
+  | 'p1911'
+  | 'p18c'
+  | 'r1895'
+  | 'r45'
+  | 'deagle'
+  | 'skorpion'
+  // 8. Special Weapons (5)
+  | 'flare_gun'
+  | 'crossbow'
+  | 'tactical_crossbow'
+  | 'sawed_off'
+  | 'dual_mp7'
+  // 9. Melee Weapons (5 + legacy knife alias)
+  | 'pan'
+  | 'machete'
+  | 'crowbar'
+  | 'sickle'
+  | 'dagger'
   | 'knife';
 
 export type WeaponSlotKind = 'primary' | 'sidearm';
@@ -971,17 +1054,53 @@ export const PET_CATALOG: PetSpec[] = [
 
 export type CharacterGenderCategory = 'boy' | 'girl' | 'man' | 'woman';
 
+export type OutfitStyle =
+  | 'valkyrie'
+  | 'neon_idol'
+  | 'classic_tie'
+  | 'biker_fur'
+  | 'biker_open'
+  | 'biker_crop'
+  | 'suit_tie'
+  | 'crop_top'
+  | 'crop_hoodie'
+  | 'crop_harness'
+  | 'denim_crop'
+  | 'pahadi_gown'
+  | 'hoodie'
+  | 'jersey'
+  | 'sleeveless_vest'
+  | 'ranger_harness'
+  | 'tactical_jacket'
+  | 'cyber_suit';
+
+export type HairStyle =
+  | 'short_quiff'
+  | 'ponytail'
+  | 'long_straight'
+  | 'wavy_bob'
+  | 'flame_long';
+
+export type HatStyle = 'none' | 'cap' | 'boonie' | 'pahadi_crown' | 'halo_crown' | 'spetsnaz';
+
 export type CreatureId =
+  | 'woman_solar_valkyrie'
+  | 'woman_neon_idol'
+  | 'survivor_classic'
   | 'commando'
   | 'yeti'
   | 'kullu_shera'
   | 'cyber_pahadi'
   | 'alpine_wolf'
+  | 'man_white_tactical'
+  | 'woman_yellow_moto'
+  | 'woman_pahadi_royal'
   | 'boy_blue_hoodie'
   | 'boy_white_cap'
   | 'boy_gold_biker'
   | 'boy_jersey_pro'
   | 'boy_bandana'
+  | 'girl_sporty_blue'
   | 'girl_purple_tactical'
   | 'girl_pink_hoodie'
   | 'girl_cap_neon'
@@ -1003,8 +1122,27 @@ export interface CreatureSpec {
   accentHex: number;
   skinToneHex: number;
   hairHex: number;
+  secondaryHairHex?: number;
+  innerTeeHex?: number;
+  pantsAccentHex?: number;
+  shoeHex?: number;
+  eyeHex?: number;
+  gloveHex?: number;
+  outfitStyle?: OutfitStyle;
+  hairStyle?: HairStyle;
+  hatStyle?: HatStyle;
   hasShades?: boolean;
   hasCap?: boolean;
+  hasBeard?: boolean;
+  hasHalfMask?: boolean;
+  hasScarf?: boolean;
+  hasFurCollar?: boolean;
+  hasTie?: boolean;
+  midriffExposed?: boolean;
+  shortSleeves?: boolean;
+  sleeveless?: boolean;
+  fingerlessGloves?: boolean;
+  hasGoldChain?: boolean;
   headbandHex?: number;
   isFemale?: boolean;
   isDress?: boolean;
@@ -1012,33 +1150,115 @@ export interface CreatureSpec {
 }
 
 export const CREATURE_CATALOG: CreatureSpec[] = [
-  // MEN & WOMEN (ALL STYLES)
+  // ICONIC MYTHIC & CLASSIC BATTLEGROUND LEGENDS (Images 1–3)
+  {
+    id: 'woman_solar_valkyrie',
+    name: 'Solar Valkyrie',
+    gender: 'woman',
+    styleTag: 'Mythic Sun Goddess',
+    tagline: 'Golden sun halo crown, fiery gradient locks, black-gold winged split gown & Glacier aura.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x0f172a,
+    accentHex: 0xd97706,
+    skinToneHex: 0xf4d5c6,
+    hairHex: 0xef4444,
+    secondaryHairHex: 0xfacc15,
+    pantsAccentHex: 0x2563eb,
+    eyeHex: 0x38bdf8,
+    gloveHex: 0xd4af37,
+    outfitStyle: 'valkyrie',
+    hairStyle: 'flame_long',
+    hatStyle: 'halo_crown',
+    isFemale: true,
+    isDress: true,
+    cssAccent: '#f59e0b',
+  },
+  {
+    id: 'woman_neon_idol',
+    name: 'Arcane Neon Idol',
+    gender: 'woman',
+    styleTag: 'Cyber Pop Ruffle',
+    tagline: 'Lavender-cyan wavy bob, neon pink-blue frilled capelet jacket, leather shorts & ruffled high-low skirt.',
+    primaryHex: 0xdb2777,
+    secondaryHex: 0x111827,
+    accentHex: 0x22d3ee,
+    skinToneHex: 0xf0cbb8,
+    hairHex: 0xa855f7,
+    secondaryHairHex: 0x22d3ee,
+    eyeHex: 0x0284c7,
+    gloveHex: 0x2563eb,
+    outfitStyle: 'neon_idol',
+    hairStyle: 'wavy_bob',
+    hatStyle: 'none',
+    isFemale: true,
+    isDress: true,
+    cssAccent: '#ec4899',
+  },
+  {
+    id: 'survivor_classic',
+    name: 'Classic Lone Survivor',
+    gender: 'man',
+    styleTag: 'Lv.3 Spetsnaz Classic',
+    tagline: 'Weathered Lv.3 Spetsnaz slit-visor helmet, rolled white shirt, loose black tie, denim & dual gun belts.',
+    primaryHex: 0xe5e7eb,
+    secondaryHex: 0x1e293b,
+    accentHex: 0x78350f,
+    skinToneHex: 0xd29770,
+    hairHex: 0x171717,
+    pantsAccentHex: 0x451a03,
+    gloveHex: 0x27272a,
+    outfitStyle: 'classic_tie',
+    hairStyle: 'short_quiff',
+    hatStyle: 'spetsnaz',
+    hasTie: true,
+    shortSleeves: true,
+    fingerlessGloves: true,
+    cssAccent: '#94a3b8',
+  },
+
+  // HIMACHAL ROYALE HERO LINEUP & MEN & WOMEN (Image 4)
   {
     id: 'man_red_fury',
     name: 'Shimla Red Fury',
     gender: 'man',
-    styleTag: 'Street Rider',
-    tagline: 'Fur-collar red & black tactical jacket with dark shades and cargo pants.',
+    styleTag: 'Fur-Collar Biker',
+    tagline: 'Fur-collar red & black racing jacket over crisp white tee, shades, gold chain & red cargo pockets.',
     primaryHex: 0x18181b,
-    secondaryHex: 0x27272a,
+    secondaryHex: 0x1e293b,
     accentHex: 0xdc2626,
-    skinToneHex: 0xd9a17b,
+    skinToneHex: 0xdeaa86,
     hairHex: 0x111827,
+    innerTeeHex: 0xf8fafc,
+    pantsAccentHex: 0xdc2626,
+    shoeHex: 0xdc2626,
+    outfitStyle: 'biker_fur',
+    hairStyle: 'short_quiff',
     hasShades: true,
+    hasBeard: true,
+    hasFurCollar: true,
+    hasGoldChain: true,
+    fingerlessGloves: true,
     cssAccent: '#ef4444',
   },
   {
     id: 'woman_crimson_tactical',
     name: 'Kullu Crimson Striker',
     gender: 'woman',
-    styleTag: 'Tactical Elite',
-    tagline: 'Crimson & obsidian stealth rig with dark sunglasses and high ponytail.',
-    primaryHex: 0x18181b,
-    secondaryHex: 0x991b1b,
-    accentHex: 0xf43f5e,
-    skinToneHex: 0xe8b998,
+    styleTag: 'Red Crop Striker',
+    tagline: 'Crimson-black sleeveless crop top, sunglasses, red cargo straps & red-white combat kicks.',
+    primaryHex: 0x991b1b,
+    secondaryHex: 0x18181b,
+    accentHex: 0xef4444,
+    skinToneHex: 0xecbfa0,
     hairHex: 0x171717,
+    pantsAccentHex: 0xef4444,
+    shoeHex: 0xdc2626,
+    outfitStyle: 'crop_top',
+    hairStyle: 'ponytail',
     hasShades: true,
+    midriffExposed: true,
+    sleeveless: true,
+    fingerlessGloves: true,
     isFemale: true,
     cssAccent: '#f43f5e',
   },
@@ -1046,104 +1266,196 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'man_charcoal_suit',
     name: 'Mall Road Agent',
     gender: 'man',
-    styleTag: 'Executive Suit',
-    tagline: 'Tailored charcoal three-piece suit, silk tie, tactical gloves & shades.',
+    styleTag: '3-Piece Suit',
+    tagline: 'Tailored charcoal three-piece suit, white dress shirt, silk necktie, leather gloves & shades.',
     primaryHex: 0x27272a,
     secondaryHex: 0x18181b,
-    accentHex: 0xe2e8f0,
-    skinToneHex: 0xd8a07a,
+    accentHex: 0xf8fafc,
+    skinToneHex: 0xdca580,
     hairHex: 0x111827,
+    innerTeeHex: 0xf8fafc,
+    shoeHex: 0x09090b,
+    outfitStyle: 'suit_tie',
+    hairStyle: 'short_quiff',
     hasShades: true,
+    hasBeard: true,
+    hasTie: true,
     cssAccent: '#94a3b8',
+  },
+  {
+    id: 'woman_pahadi_royal',
+    name: 'Mandi Royal Pahadi',
+    gender: 'woman',
+    styleTag: 'Maroon Pahadi Gown',
+    tagline: 'Maroon-gold traditional Himachali pleated gown, ornate silver necklace, kamarbandh belt & crown topi.',
+    primaryHex: 0x881337,
+    secondaryHex: 0x4c0519,
+    accentHex: 0xf59e0b,
+    skinToneHex: 0xedc4a6,
+    hairHex: 0x18181b,
+    gloveHex: 0xedc4a6,
+    outfitStyle: 'pahadi_gown',
+    hairStyle: 'long_straight',
+    hatStyle: 'pahadi_crown',
+    hasCap: true,
+    isFemale: true,
+    isDress: true,
+    cssAccent: '#be123c',
   },
   {
     id: 'commando',
     name: 'Himachal Commando',
     gender: 'man',
-    styleTag: 'Army Recon',
-    tagline: 'Mountain infantry specialist with olive combat vest & tactical boonie.',
-    primaryHex: 0x3f6212,
-    secondaryHex: 0x1e293b,
-    accentHex: 0x65a30d,
-    skinToneHex: 0xd39872,
+    styleTag: 'Ranger Boonie',
+    tagline: 'Olive wide-brim boonie hat, keffiyeh neck scarf, rolled olive shirt & tactical chest harness.',
+    primaryHex: 0x4d7c0f,
+    secondaryHex: 0x365314,
+    accentHex: 0x78350f,
+    skinToneHex: 0xd69b74,
     hairHex: 0x1c1917,
+    pantsAccentHex: 0x3f6212,
+    outfitStyle: 'ranger_harness',
+    hairStyle: 'short_quiff',
+    hatStyle: 'boonie',
     hasCap: true,
+    hasBeard: true,
+    hasScarf: true,
+    shortSleeves: true,
     cssAccent: '#65a30d',
   },
   {
     id: 'woman_ranger',
     name: 'Solan Alpine Ranger',
     gender: 'woman',
-    styleTag: 'Field Scout',
-    tagline: 'Olive ranger crop rig with cap, shades & reinforced knee armor.',
+    styleTag: 'Field Scout Crop',
+    tagline: 'Olive tactical cap, dark sunglasses, olive crop top with cross-chest harness & thigh holster.',
     primaryHex: 0x4d7c0f,
     secondaryHex: 0x365314,
-    accentHex: 0xa3e635,
-    skinToneHex: 0xe6b491,
+    accentHex: 0x78350f,
+    skinToneHex: 0xeab896,
     hairHex: 0x292524,
+    outfitStyle: 'crop_harness',
+    hairStyle: 'ponytail',
+    hatStyle: 'cap',
     hasShades: true,
     hasCap: true,
+    midriffExposed: true,
+    sleeveless: true,
     isFemale: true,
     cssAccent: '#84cc16',
+  },
+  {
+    id: 'yeti',
+    name: 'Spiti Cyber Hoodie',
+    gender: 'man',
+    styleTag: 'Electric Blue Trim',
+    tagline: 'Black cyber hoodie jacket with neon cobalt-blue trim, blue cargo straps & blue-white sneakers.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x0f172a,
+    accentHex: 0x2563eb,
+    skinToneHex: 0xdba481,
+    hairHex: 0x111827,
+    pantsAccentHex: 0x38bdf8,
+    shoeHex: 0x2563eb,
+    outfitStyle: 'tactical_jacket',
+    hairStyle: 'short_quiff',
+    hasBeard: true,
+    cssAccent: '#2563eb',
+  },
+  {
+    id: 'man_white_tactical',
+    name: 'Rohtang Recon Mask',
+    gender: 'man',
+    styleTag: 'Half-Mask White',
+    tagline: 'Silver hair, tactical sunglasses, black respirator half-mask & white-cyan cyber jacket.',
+    primaryHex: 0xe2e8f0,
+    secondaryHex: 0x1e293b,
+    accentHex: 0x0284c7,
+    skinToneHex: 0xdfb08e,
+    hairHex: 0xcbd5e1,
+    innerTeeHex: 0x0f172a,
+    outfitStyle: 'tactical_jacket',
+    hairStyle: 'short_quiff',
+    hasShades: true,
+    hasHalfMask: true,
+    cssAccent: '#38bdf8',
+  },
+  {
+    id: 'alpine_wolf',
+    name: 'Kangra Yellow Biker',
+    gender: 'man',
+    styleTag: 'Saffron Moto Jacket',
+    tagline: 'Bright saffron-yellow moto jacket open over black tee, sunglasses & tactical cargos.',
+    primaryHex: 0xeab308,
+    secondaryHex: 0x27272a,
+    accentHex: 0xfacc15,
+    skinToneHex: 0xd9a17d,
+    hairHex: 0x18181b,
+    innerTeeHex: 0x18181b,
+    outfitStyle: 'biker_open',
+    hairStyle: 'short_quiff',
+    hasShades: true,
+    hasBeard: true,
+    cssAccent: '#eab308',
+  },
+  {
+    id: 'woman_yellow_moto',
+    name: 'Bilaspur Yellow Moto',
+    gender: 'woman',
+    styleTag: 'Cropped Yellow Moto',
+    tagline: 'Cropped yellow racing jacket over black crop top, sunglasses & olive tactical pants.',
+    primaryHex: 0xeab308,
+    secondaryHex: 0x365314,
+    accentHex: 0xfde047,
+    skinToneHex: 0xebc1a3,
+    hairHex: 0x1c1917,
+    innerTeeHex: 0x111827,
+    outfitStyle: 'biker_crop',
+    hairStyle: 'long_straight',
+    hasShades: true,
+    midriffExposed: true,
+    isFemale: true,
+    cssAccent: '#facc15',
+  },
+  {
+    id: 'cyber_pahadi',
+    name: 'Cyber Nova Suit',
+    gender: 'woman',
+    styleTag: 'Cyan Bob & Mask',
+    tagline: 'Sleek silver-white & royal-blue sci-fi bodysuit with electric-cyan bob hair & cyber half-mask.',
+    primaryHex: 0xe2e8f0,
+    secondaryHex: 0x1d4ed8,
+    accentHex: 0x38bdf8,
+    skinToneHex: 0xf0c9ae,
+    hairHex: 0x2563eb,
+    secondaryHairHex: 0x38bdf8,
+    eyeHex: 0x38bdf8,
+    outfitStyle: 'cyber_suit',
+    hairStyle: 'wavy_bob',
+    hasHalfMask: true,
+    isFemale: true,
+    cssAccent: '#38bdf8',
   },
   {
     id: 'kullu_shera',
     name: 'Kullu Shera',
     gender: 'man',
     styleTag: 'Royal Heritage',
-    tagline: 'Warrior wearing traditional Kullu patti weave & crimson mountain cloak.',
+    tagline: 'Warrior wearing traditional Kullu patti weave topi & crimson mountain coat.',
     primaryHex: 0x991b1b,
     secondaryHex: 0x1e293b,
     accentHex: 0xdc2626,
     skinToneHex: 0xd69b75,
     hairHex: 0x18181b,
+    outfitStyle: 'tactical_jacket',
+    hairStyle: 'short_quiff',
+    hatStyle: 'pahadi_crown',
     hasCap: true,
+    hasBeard: true,
     cssAccent: '#dc2626',
   },
-  {
-    id: 'cyber_pahadi',
-    name: 'Cyber Nova',
-    gender: 'woman',
-    styleTag: 'Futuristic',
-    tagline: 'Neon-visored high-altitude operative with sapphire hair & white armor.',
-    primaryHex: 0xe2e8f0,
-    secondaryHex: 0x1e293b,
-    accentHex: 0x38bdf8,
-    skinToneHex: 0xecc4a8,
-    hairHex: 0x2563eb,
-    isFemale: true,
-    cssAccent: '#38bdf8',
-  },
-  {
-    id: 'yeti',
-    name: 'Manali Snow Jacket',
-    gender: 'man',
-    styleTag: 'Winter Ops',
-    tagline: 'White & glacier-blue snow tactical jacket built for Lahaul-Spiti peaks.',
-    primaryHex: 0xe2e8f0,
-    secondaryHex: 0x1e293b,
-    accentHex: 0x2563eb,
-    skinToneHex: 0xd7a07d,
-    hairHex: 0x111827,
-    hasShades: true,
-    cssAccent: '#2563eb',
-  },
-  {
-    id: 'alpine_wolf',
-    name: 'Kangra Gold Bomber',
-    gender: 'man',
-    styleTag: 'Puffer Style',
-    tagline: 'Bright saffron-gold alpine puffer jacket with black combat pants & shades.',
-    primaryHex: 0xf59e0b,
-    secondaryHex: 0x18181b,
-    accentHex: 0xfbbf24,
-    skinToneHex: 0xd79f7b,
-    hairHex: 0x18181b,
-    hasShades: true,
-    cssAccent: '#f59e0b',
-  },
 
-  // BOYS
+  // BOYS (Showcase Row — all 5)
   {
     id: 'boy_blue_hoodie',
     name: 'Blue Street Boy',
@@ -1151,23 +1463,28 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     styleTag: 'Cobalt Hoodie',
     tagline: 'Cobalt-blue athletic hoodie, dark tech cargos & white-blue sneakers.',
     primaryHex: 0x1d4ed8,
-    secondaryHex: 0x0f172a,
+    secondaryHex: 0x1e293b,
     accentHex: 0x38bdf8,
-    skinToneHex: 0xe0ac88,
+    skinToneHex: 0xe2ae8b,
     hairHex: 0x1e1b18,
+    outfitStyle: 'hoodie',
+    hairStyle: 'short_quiff',
     cssAccent: '#3b82f6',
   },
   {
     id: 'boy_white_cap',
     name: 'Solan Cap Boy',
     gender: 'boy',
-    styleTag: 'Snow Hoodie',
-    tagline: 'Crisp white hoodie, gold-badge cap & rugged mountain denim.',
+    styleTag: 'White Hoodie & Cap',
+    tagline: 'Baseball cap, crisp white pullover hoodie with front pocket & charcoal pants.',
     primaryHex: 0xf1f5f9,
     secondaryHex: 0x334155,
     accentHex: 0xf59e0b,
     skinToneHex: 0xdeb08c,
     hairHex: 0x292524,
+    outfitStyle: 'hoodie',
+    hairStyle: 'short_quiff',
+    hatStyle: 'cap',
     hasCap: true,
     cssAccent: '#e2e8f0',
   },
@@ -1175,13 +1492,16 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'boy_gold_biker',
     name: 'Manali Gold Biker',
     gender: 'boy',
-    styleTag: 'Biker Jacket',
-    tagline: 'Black leather biker jacket with gold racing stripes and shades.',
+    styleTag: 'Gold-Trim Biker',
+    tagline: 'Open black leather biker jacket with yellow-gold collar & trim over dark tee + shades.',
     primaryHex: 0x18181b,
     secondaryHex: 0x27272a,
     accentHex: 0xfacc15,
     skinToneHex: 0xdca47e,
     hairHex: 0x111827,
+    innerTeeHex: 0x1f2937,
+    outfitStyle: 'biker_open',
+    hairStyle: 'short_quiff',
     hasShades: true,
     cssAccent: '#eab308',
   },
@@ -1190,41 +1510,74 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     name: 'Dharamshala Pro',
     gender: 'boy',
     styleTag: 'Esports Jersey',
-    tagline: 'Pro tournament jersey in glacier white & royal blue trim.',
+    tagline: 'Clean white & royal-blue short-sleeve tournament jersey with athletic crest.',
     primaryHex: 0xf8fafc,
     secondaryHex: 0x1e3a8a,
     accentHex: 0x2563eb,
     skinToneHex: 0xdca682,
     hairHex: 0x171717,
+    outfitStyle: 'jersey',
+    hairStyle: 'short_quiff',
+    shortSleeves: true,
     cssAccent: '#60a5fa',
   },
   {
     id: 'boy_bandana',
     name: 'Kangra Bandana Boy',
     gender: 'boy',
-    styleTag: 'Red Headband',
-    tagline: 'Tactical vest over sleeveless tee with crimson warrior headband.',
+    styleTag: 'Sleeveless & Headband',
+    tagline: 'Crimson forehead headband, sleeveless dark grey tactical vest & bare muscular arms.',
     primaryHex: 0x3f3f46,
     secondaryHex: 0x27272a,
     accentHex: 0xdc2626,
     skinToneHex: 0xd3956e,
     hairHex: 0x111827,
+    outfitStyle: 'sleeveless_vest',
+    hairStyle: 'short_quiff',
+    sleeveless: true,
+    hasBeard: true,
     headbandHex: 0xdc2626,
     cssAccent: '#dc2626',
   },
 
-  // GIRLS
+  // GIRLS (Showcase Row — all 5 + Purple Striker)
+  {
+    id: 'girl_sporty_blue',
+    name: 'Spiti Sporty Girl',
+    gender: 'girl',
+    styleTag: 'Blue Sporty Crop',
+    tagline: 'Cobalt-blue & white athletic halter crop top with purple-trim dark cargo pants.',
+    primaryHex: 0x1d4ed8,
+    secondaryHex: 0x18181b,
+    accentHex: 0xa855f7,
+    skinToneHex: 0xebc0a2,
+    hairHex: 0x1c1917,
+    pantsAccentHex: 0x7c3aed,
+    outfitStyle: 'crop_top',
+    hairStyle: 'ponytail',
+    midriffExposed: true,
+    sleeveless: true,
+    isFemale: true,
+    cssAccent: '#3b82f6',
+  },
   {
     id: 'girl_purple_tactical',
     name: 'Spiti Violet Girl',
     gender: 'girl',
-    styleTag: 'Purple Striker',
-    tagline: 'Violet-strap black crop rig with matching purple combat sneakers.',
-    primaryHex: 0x1e1b2e,
-    secondaryHex: 0x6d28d9,
-    accentHex: 0xa855f7,
+    styleTag: 'Violet Crop Striker',
+    tagline: 'Black sleeveless halter crop top with violet crest, purple thigh straps & purple sneakers.',
+    primaryHex: 0x18181b,
+    secondaryHex: 0x1e1b2e,
+    accentHex: 0x9333ea,
     skinToneHex: 0xebc0a2,
     hairHex: 0x1c1917,
+    pantsAccentHex: 0xa855f7,
+    shoeHex: 0x7c3aed,
+    outfitStyle: 'crop_top',
+    hairStyle: 'ponytail',
+    midriffExposed: true,
+    sleeveless: true,
+    fingerlessGloves: true,
     isFemale: true,
     cssAccent: '#a855f7',
   },
@@ -1232,13 +1585,16 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'girl_pink_hoodie',
     name: 'Chamba Pink Girl',
     gender: 'girl',
-    styleTag: 'Magenta Hoodie',
-    tagline: 'Vibrant magenta cropped hoodie with black cargo straps.',
+    styleTag: 'Cropped Pink Hoodie',
+    tagline: 'Vibrant magenta cropped zip hoodie showing midriff with black belt & tactical pants.',
     primaryHex: 0xdb2777,
     secondaryHex: 0x18181b,
     accentHex: 0xf472b6,
     skinToneHex: 0xedc3a5,
     hairHex: 0x1c1917,
+    outfitStyle: 'crop_hoodie',
+    hairStyle: 'long_straight',
+    midriffExposed: true,
     isFemale: true,
     cssAccent: '#ec4899',
   },
@@ -1246,14 +1602,19 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'girl_cap_neon',
     name: 'Kullu Neon Cap Girl',
     gender: 'girl',
-    styleTag: 'Violet Cap',
-    tagline: 'Street tactical cap, obsidian crop jacket & neon purple highlights.',
+    styleTag: 'Violet Cap Crop',
+    tagline: 'Violet-trim cap, black & neon-purple crop jacket with midriff & purple utility straps.',
     primaryHex: 0x18181b,
-    secondaryHex: 0x581c87,
+    secondaryHex: 0x3b0764,
     accentHex: 0xc084fc,
     skinToneHex: 0xe7b795,
     hairHex: 0x18181b,
+    pantsAccentHex: 0xa855f7,
+    outfitStyle: 'crop_top',
+    hairStyle: 'long_straight',
+    hatStyle: 'cap',
     hasCap: true,
+    midriffExposed: true,
     isFemale: true,
     cssAccent: '#c084fc',
   },
@@ -1261,40 +1622,62 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'girl_pahadi_traditional',
     name: 'Kinnaur Pahadi Queen',
     gender: 'girl',
-    styleTag: 'Himachali Dress',
-    tagline: 'Traditional Kullu-Kinnaur crimson & gold bordered pleated dress with topi.',
-    primaryHex: 0x881337,
-    secondaryHex: 0x18181b,
+    styleTag: 'White-Red Pahadi',
+    tagline: 'Crisp white & crimson-red embroidered Himachali gown with gold cuffs and red sash.',
+    primaryHex: 0xf8fafc,
+    secondaryHex: 0xdc2626,
     accentHex: 0xf59e0b,
     skinToneHex: 0xeac0a1,
     hairHex: 0x18181b,
-    hasCap: true,
+    gloveHex: 0xeac0a1,
+    outfitStyle: 'pahadi_gown',
+    hairStyle: 'long_straight',
+    hatStyle: 'none',
     isFemale: true,
     isDress: true,
-    cssAccent: '#be123c',
+    cssAccent: '#f43f5e',
   },
   {
     id: 'girl_denim',
     name: 'Una Denim Girl',
     gender: 'girl',
-    styleTag: 'Denim Crop',
-    tagline: 'Blue cropped denim jacket over pink tee and black tactical pants.',
+    styleTag: 'Denim Jacket Crop',
+    tagline: 'Open blue cropped denim jacket over vibrant pink crop top, rolled cuffs & dark pants.',
     primaryHex: 0x2563eb,
     secondaryHex: 0x1e293b,
     accentHex: 0xf472b6,
     skinToneHex: 0xebc1a3,
     hairHex: 0x292524,
+    innerTeeHex: 0xec4899,
+    outfitStyle: 'denim_crop',
+    hairStyle: 'long_straight',
+    midriffExposed: true,
+    shortSleeves: true,
     isFemale: true,
     cssAccent: '#38bdf8',
   },
 ];
 
-export type AmmoCaliber = '7.62mm' | '5.56mm' | '.45 ACP' | '12 Gauge' | '.300 Mag' | '9mm' | 'Melee';
+export type AmmoCaliber =
+  | '7.62mm'
+  | '5.56mm'
+  | '.45 ACP'
+  | '12 Gauge'
+  | '.300 Mag'
+  | '.50 BMG'
+  | '.50 AE'
+  | '5.7mm'
+  | '9mm'
+  | 'Bolt/Arrow'
+  | 'Flare'
+  | 'Melee';
+
+export type WeaponFireMode = 'auto' | 'burst' | 'single' | 'bolt' | 'pump';
 
 export interface WeaponSpec {
   id: WeaponId;
   name: string;
-  category: 'AR' | 'SMG' | 'LMG' | 'Shotgun' | 'Sniper' | 'Pistol' | 'Melee';
+  category: WeaponCategory;
   slotKind: WeaponSlotKind;
   caliber: AmmoCaliber;
   slot: number;
@@ -1307,188 +1690,382 @@ export interface WeaponSpec {
   spread: number;
   scopeZoom: number;
   color: string;
+  fireMode?: WeaponFireMode;
+  airdropOnly?: boolean;
+  suppressedByDefault?: boolean;
+  specialTag?: string;
 }
 
+export const WEAPON_CATEGORY_TABS: Array<{ id: WeaponCategory; label: string; shortLabel: string }> = [
+  { id: 'AR', label: 'Assault Rifles', shortLabel: 'AR' },
+  { id: 'SMG', label: 'Submachine Guns', shortLabel: 'SMG' },
+  { id: 'SR', label: 'Sniper Rifles', shortLabel: 'SR' },
+  { id: 'DMR', label: 'Marksman Rifles', shortLabel: 'DMR' },
+  { id: 'SG', label: 'Shotguns', shortLabel: 'SG' },
+  { id: 'LMG', label: 'Light Machine Guns', shortLabel: 'LMG' },
+  { id: 'Pistol', label: 'Pistols', shortLabel: 'Pistol' },
+  { id: 'Special', label: 'Special Weapons', shortLabel: 'Special' },
+  { id: 'Melee', label: 'Melee Weapons', shortLabel: 'Melee' },
+];
+
 export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
-  akm47: {
-    id: 'akm47',
-    name: 'AKM-47',
-    category: 'AR',
-    slotKind: 'primary',
-    caliber: '7.62mm',
-    slot: 1,
-    damage: 25,
-    fireRateMs: 118,
-    magSize: 30,
-    reloadMs: 1600,
-    range: 155,
-    spread: 0.02,
-    scopeZoom: 36,
-    color: '#b45309',
-  },
-  m416lite: {
-    id: 'm416lite',
-    name: 'M416 Tactical',
-    category: 'AR',
-    slotKind: 'primary',
-    caliber: '5.56mm',
-    slot: 2,
-    damage: 20,
-    fireRateMs: 90,
-    magSize: 36,
-    reloadMs: 1350,
-    range: 165,
-    spread: 0.012,
-    scopeZoom: 34,
-    color: '#334155',
-  },
-  scarl: {
-    id: 'scarl',
-    name: 'SCAR-L Desert',
-    category: 'AR',
-    slotKind: 'primary',
-    caliber: '5.56mm',
-    slot: 3,
-    damage: 21,
-    fireRateMs: 98,
-    magSize: 30,
-    reloadMs: 1400,
-    range: 165,
-    spread: 0.011,
-    scopeZoom: 34,
-    color: '#ca8a04',
-  },
-  ump45: {
-    id: 'ump45',
-    name: 'UMP45 SMG',
-    category: 'SMG',
-    slotKind: 'primary',
-    caliber: '.45 ACP',
-    slot: 4,
-    damage: 17,
-    fireRateMs: 74,
-    magSize: 35,
-    reloadMs: 1200,
-    range: 110,
-    spread: 0.024,
-    scopeZoom: 42,
-    color: '#475569',
-  },
-  m249: {
-    id: 'm249',
-    name: 'M249 LMG',
-    category: 'LMG',
-    slotKind: 'primary',
-    caliber: '5.56mm',
-    slot: 5,
-    damage: 22,
-    fireRateMs: 82,
-    magSize: 100,
-    reloadMs: 2400,
-    range: 175,
-    spread: 0.025,
-    scopeZoom: 38,
-    color: '#15803d',
-  },
-  s12k: {
-    id: 's12k',
-    name: 'S12K Shotgun',
-    category: 'Shotgun',
-    slotKind: 'primary',
-    caliber: '12 Gauge',
-    slot: 6,
-    damage: 16,
-    pellets: 5,
-    fireRateMs: 380,
-    magSize: 8,
-    reloadMs: 1700,
-    range: 48,
-    spread: 0.065,
-    scopeZoom: 48,
-    color: '#7f1d1d',
-  },
-  kar98k: {
-    id: 'kar98k',
-    name: 'Kar98k',
-    category: 'Sniper',
-    slotKind: 'primary',
-    caliber: '7.62mm',
-    slot: 7,
-    damage: 76,
-    fireRateMs: 920,
-    magSize: 5,
-    reloadMs: 2000,
-    range: 270,
-    spread: 0.002,
-    scopeZoom: 18,
-    color: '#78350f',
-  },
-  awm: {
-    id: 'awm',
-    name: 'AWM Alpine',
-    category: 'Sniper',
-    slotKind: 'primary',
-    caliber: '.300 Mag',
-    slot: 8,
-    damage: 105,
-    fireRateMs: 1150,
-    magSize: 5,
-    reloadMs: 2200,
-    range: 310,
-    spread: 0.001,
-    scopeZoom: 14,
-    color: '#166534',
-  },
-  p92: {
-    id: 'p92',
-    name: 'P92 9mm Pistol',
-    category: 'Pistol',
-    slotKind: 'sidearm',
-    caliber: '9mm',
-    slot: 9,
-    damage: 24,
-    fireRateMs: 210,
-    magSize: 15,
-    reloadMs: 1150,
-    range: 85,
-    spread: 0.018,
-    scopeZoom: 50,
-    color: '#334155',
-  },
-  knife: {
-    id: 'knife',
-    name: 'Pahadi Knife',
-    category: 'Melee',
-    slotKind: 'sidearm',
-    caliber: 'Melee',
-    slot: 10,
-    damage: 65,
-    fireRateMs: 390,
-    magSize: 0,
-    reloadMs: 0,
-    range: 3.1,
-    spread: 0.05,
-    scopeZoom: 60,
-    color: '#94a3b8',
-  },
+  // 1. ASSAULT RIFLES (13)
+  m416lite: { id: 'm416lite', name: 'M416', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 1, damage: 21, fireRateMs: 88, magSize: 30, reloadMs: 1350, range: 170, spread: 0.011, scopeZoom: 34, color: '#334155', fireMode: 'auto' },
+  m16a4: { id: 'm16a4', name: 'M16A4', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 2, damage: 22, fireRateMs: 95, magSize: 30, reloadMs: 1400, range: 185, spread: 0.010, scopeZoom: 32, color: '#1e293b', fireMode: 'burst' },
+  scarl: { id: 'scarl', name: 'SCAR-L', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 3, damage: 21, fireRateMs: 96, magSize: 30, reloadMs: 1380, range: 170, spread: 0.011, scopeZoom: 34, color: '#ca8a04', fireMode: 'auto' },
+  akm47: { id: 'akm47', name: 'AKM', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 4, damage: 26, fireRateMs: 112, magSize: 30, reloadMs: 1600, range: 160, spread: 0.019, scopeZoom: 36, color: '#b45309', fireMode: 'auto' },
+  groza: { id: 'groza', name: 'Groza', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 5, damage: 27, fireRateMs: 82, magSize: 30, reloadMs: 1550, range: 155, spread: 0.017, scopeZoom: 36, color: '#3f3f46', fireMode: 'auto', airdropOnly: true },
+  aug: { id: 'aug', name: 'AUG', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 6, damage: 22, fireRateMs: 84, magSize: 30, reloadMs: 1450, range: 175, spread: 0.010, scopeZoom: 33, color: '#365314', fireMode: 'auto' },
+  qbz: { id: 'qbz', name: 'QBZ', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 7, damage: 21, fireRateMs: 92, magSize: 30, reloadMs: 1480, range: 170, spread: 0.012, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
+  beryl_m762: { id: 'beryl_m762', name: 'Beryl M762', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 8, damage: 25, fireRateMs: 88, magSize: 30, reloadMs: 1620, range: 160, spread: 0.021, scopeZoom: 35, color: '#27272a', fireMode: 'auto' },
+  mk47: { id: 'mk47', name: 'Mk47 Mutant', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 9, damage: 28, fireRateMs: 118, magSize: 20, reloadMs: 1550, range: 180, spread: 0.013, scopeZoom: 32, color: '#713f12', fireMode: 'burst' },
+  g36c: { id: 'g36c', name: 'G36C', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 10, damage: 21, fireRateMs: 90, magSize: 30, reloadMs: 1380, range: 168, spread: 0.011, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
+  famas: { id: 'famas', name: 'FAMAS', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 11, damage: 20, fireRateMs: 74, magSize: 25, reloadMs: 1500, range: 160, spread: 0.015, scopeZoom: 36, color: '#1e293b', fireMode: 'auto', airdropOnly: true },
+  ace32: { id: 'ace32', name: 'ACE32', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 12, damage: 24, fireRateMs: 94, magSize: 30, reloadMs: 1500, range: 165, spread: 0.016, scopeZoom: 35, color: '#52525b', fireMode: 'auto' },
+  honey_badger: { id: 'honey_badger', name: 'Honey Badger', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 13, damage: 24, fireRateMs: 86, magSize: 30, reloadMs: 1420, range: 150, spread: 0.014, scopeZoom: 36, color: '#a16207', fireMode: 'auto', suppressedByDefault: true },
+
+  // 2. SUBMACHINE GUNS (8)
+  uzi: { id: 'uzi', name: 'UZI (Micro UZI)', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 14, damage: 14, fireRateMs: 50, magSize: 25, reloadMs: 1050, range: 90, spread: 0.026, scopeZoom: 44, color: '#334155', fireMode: 'auto' },
+  ump45: { id: 'ump45', name: 'UMP45', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 15, damage: 18, fireRateMs: 76, magSize: 35, reloadMs: 1200, range: 118, spread: 0.020, scopeZoom: 42, color: '#475569', fireMode: 'auto' },
+  vector: { id: 'vector', name: 'Vector', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 16, damage: 15, fireRateMs: 54, magSize: 19, reloadMs: 1120, range: 102, spread: 0.018, scopeZoom: 42, color: '#1e293b', fireMode: 'auto' },
+  thompson: { id: 'thompson', name: 'Thompson / Tommy Gun', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 17, damage: 18, fireRateMs: 84, magSize: 30, reloadMs: 1400, range: 110, spread: 0.024, scopeZoom: 43, color: '#78350f', fireMode: 'auto' },
+  pp19_bizon: { id: 'pp19_bizon', name: 'PP-19 Bizon', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 18, damage: 16, fireRateMs: 82, magSize: 53, reloadMs: 1350, range: 112, spread: 0.021, scopeZoom: 42, color: '#3f3f46', fireMode: 'auto' },
+  mp5k: { id: 'mp5k', name: 'MP5K', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 19, damage: 16, fireRateMs: 68, magSize: 30, reloadMs: 1180, range: 110, spread: 0.019, scopeZoom: 42, color: '#18181b', fireMode: 'auto' },
+  p90: { id: 'p90', name: 'P90', category: 'SMG', slotKind: 'primary', caliber: '5.7mm', slot: 20, damage: 17, fireRateMs: 58, magSize: 50, reloadMs: 1450, range: 130, spread: 0.015, scopeZoom: 38, color: '#0f172a', fireMode: 'auto', airdropOnly: true, suppressedByDefault: true },
+  js9: { id: 'js9', name: 'JS9', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 21, damage: 17, fireRateMs: 64, magSize: 30, reloadMs: 1200, range: 115, spread: 0.017, scopeZoom: 40, color: '#0e7490', fireMode: 'auto' },
+
+  // 3. SNIPER RIFLES (7)
+  kar98k: { id: 'kar98k', name: 'Kar98K', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 22, damage: 78, fireRateMs: 920, magSize: 5, reloadMs: 2000, range: 280, spread: 0.002, scopeZoom: 18, color: '#78350f', fireMode: 'bolt' },
+  m24: { id: 'm24', name: 'M24', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 23, damage: 82, fireRateMs: 880, magSize: 5, reloadMs: 1850, range: 295, spread: 0.0015, scopeZoom: 16, color: '#334155', fireMode: 'bolt' },
+  awm: { id: 'awm', name: 'AWM', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 24, damage: 108, fireRateMs: 1120, magSize: 5, reloadMs: 2150, range: 330, spread: 0.001, scopeZoom: 14, color: '#166534', fireMode: 'bolt', airdropOnly: true },
+  win94: { id: 'win94', name: 'Win94', category: 'SR', slotKind: 'primary', caliber: '.45 ACP', slot: 25, damage: 64, fireRateMs: 640, magSize: 8, reloadMs: 1800, range: 230, spread: 0.003, scopeZoom: 22, color: '#92400e', fireMode: 'bolt' },
+  mosin_nagant: { id: 'mosin_nagant', name: 'Mosin Nagant', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 26, damage: 78, fireRateMs: 910, magSize: 5, reloadMs: 1950, range: 285, spread: 0.002, scopeZoom: 18, color: '#713f12', fireMode: 'bolt' },
+  amr: { id: 'amr', name: 'AMR', category: 'SR', slotKind: 'primary', caliber: '.50 BMG', slot: 27, damage: 125, fireRateMs: 1250, magSize: 5, reloadMs: 2500, range: 360, spread: 0.001, scopeZoom: 12, color: '#475569', fireMode: 'bolt', airdropOnly: true, specialTag: 'Anti-Vehicle' },
+  dsr: { id: 'dsr', name: 'DSR', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 28, damage: 96, fireRateMs: 980, magSize: 5, reloadMs: 2050, range: 315, spread: 0.0012, scopeZoom: 15, color: '#1e293b', fireMode: 'bolt' },
+
+  // 4. DESIGNATED MARKSMAN RIFLES (7)
+  sks: { id: 'sks', name: 'SKS', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 29, damage: 46, fireRateMs: 230, magSize: 10, reloadMs: 1750, range: 240, spread: 0.005, scopeZoom: 22, color: '#78350f', fireMode: 'single' },
+  mini14: { id: 'mini14', name: 'Mini14', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 30, damage: 40, fireRateMs: 185, magSize: 20, reloadMs: 1650, range: 245, spread: 0.004, scopeZoom: 22, color: '#475569', fireMode: 'single' },
+  slr: { id: 'slr', name: 'SLR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 31, damage: 50, fireRateMs: 240, magSize: 10, reloadMs: 1800, range: 250, spread: 0.005, scopeZoom: 20, color: '#334155', fireMode: 'single' },
+  vss: { id: 'vss', name: 'VSS', category: 'DMR', slotKind: 'primary', caliber: '9mm', slot: 32, damage: 34, fireRateMs: 110, magSize: 10, reloadMs: 1600, range: 195, spread: 0.006, scopeZoom: 17, color: '#27272a', fireMode: 'auto', suppressedByDefault: true },
+  mk14: { id: 'mk14', name: 'Mk14 EBR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 33, damage: 54, fireRateMs: 145, magSize: 10, reloadMs: 1850, range: 260, spread: 0.005, scopeZoom: 20, color: '#713f12', fireMode: 'auto', airdropOnly: true },
+  qbu: { id: 'qbu', name: 'QBU', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 34, damage: 42, fireRateMs: 190, magSize: 10, reloadMs: 1680, range: 245, spread: 0.004, scopeZoom: 22, color: '#3f6212', fireMode: 'single' },
+  mk12: { id: 'mk12', name: 'Mk12', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 35, damage: 43, fireRateMs: 180, magSize: 20, reloadMs: 1650, range: 250, spread: 0.004, scopeZoom: 20, color: '#1e293b', fireMode: 'single' },
+
+  // 5. SHOTGUNS (6)
+  s686: { id: 's686', name: 'S686', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 36, damage: 20, pellets: 8, fireRateMs: 220, magSize: 2, reloadMs: 1550, range: 52, spread: 0.055, scopeZoom: 48, color: '#78350f', fireMode: 'pump' },
+  s1897: { id: 's1897', name: 'S1897', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 37, damage: 19, pellets: 7, fireRateMs: 560, magSize: 5, reloadMs: 1750, range: 48, spread: 0.06, scopeZoom: 48, color: '#92400e', fireMode: 'pump' },
+  s12k: { id: 's12k', name: 'S12K', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 38, damage: 16, pellets: 6, fireRateMs: 360, magSize: 8, reloadMs: 1700, range: 48, spread: 0.065, scopeZoom: 48, color: '#7f1d1d', fireMode: 'single' },
+  dbs: { id: 'dbs', name: 'DBS', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 39, damage: 21, pellets: 8, fireRateMs: 290, magSize: 14, reloadMs: 1900, range: 56, spread: 0.052, scopeZoom: 46, color: '#1e293b', fireMode: 'pump' },
+  m1014: { id: 'm1014', name: 'M1014', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 40, damage: 17, pellets: 6, fireRateMs: 310, magSize: 7, reloadMs: 1700, range: 50, spread: 0.06, scopeZoom: 48, color: '#334155', fireMode: 'single' },
+  ns2000: { id: 'ns2000', name: 'NS2000', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 41, damage: 20, pellets: 7, fireRateMs: 420, magSize: 12, reloadMs: 1850, range: 55, spread: 0.054, scopeZoom: 46, color: '#0f172a', fireMode: 'pump' },
+
+  // 6. LIGHT MACHINE GUNS (3)
+  m249: { id: 'm249', name: 'M249', category: 'LMG', slotKind: 'primary', caliber: '5.56mm', slot: 42, damage: 22, fireRateMs: 82, magSize: 100, reloadMs: 2400, range: 180, spread: 0.023, scopeZoom: 38, color: '#15803d', fireMode: 'auto' },
+  dp28: { id: 'dp28', name: 'DP-28', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 43, damage: 26, fireRateMs: 112, magSize: 47, reloadMs: 2200, range: 185, spread: 0.018, scopeZoom: 36, color: '#78350f', fireMode: 'auto' },
+  mg3: { id: 'mg3', name: 'MG3', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 44, damage: 25, fireRateMs: 65, magSize: 75, reloadMs: 2500, range: 185, spread: 0.021, scopeZoom: 36, color: '#334155', fireMode: 'auto', airdropOnly: true },
+
+  // 7. PISTOLS / HANDGUNS (7)
+  p92: { id: 'p92', name: 'P92', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 45, damage: 24, fireRateMs: 200, magSize: 15, reloadMs: 1150, range: 85, spread: 0.018, scopeZoom: 50, color: '#334155', fireMode: 'single' },
+  p1911: { id: 'p1911', name: 'P1911', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 46, damage: 28, fireRateMs: 220, magSize: 7, reloadMs: 1100, range: 85, spread: 0.017, scopeZoom: 50, color: '#475569', fireMode: 'single' },
+  p18c: { id: 'p18c', name: 'P18C', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 47, damage: 17, fireRateMs: 70, magSize: 17, reloadMs: 1150, range: 80, spread: 0.025, scopeZoom: 50, color: '#1e293b', fireMode: 'auto' },
+  r1895: { id: 'r1895', name: 'R1895', category: 'Pistol', slotKind: 'sidearm', caliber: '7.62mm', slot: 48, damage: 38, fireRateMs: 360, magSize: 7, reloadMs: 1500, range: 100, spread: 0.012, scopeZoom: 48, color: '#78350f', fireMode: 'single' },
+  r45: { id: 'r45', name: 'R45', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 49, damage: 36, fireRateMs: 290, magSize: 6, reloadMs: 1350, range: 100, spread: 0.013, scopeZoom: 48, color: '#64748b', fireMode: 'single' },
+  deagle: { id: 'deagle', name: 'Desert Eagle (Deagle)', category: 'Pistol', slotKind: 'sidearm', caliber: '.50 AE', slot: 50, damage: 48, fireRateMs: 310, magSize: 7, reloadMs: 1300, range: 115, spread: 0.014, scopeZoom: 48, color: '#94a3b8', fireMode: 'single' },
+  skorpion: { id: 'skorpion', name: 'Skorpion', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 51, damage: 16, fireRateMs: 68, magSize: 20, reloadMs: 1200, range: 90, spread: 0.024, scopeZoom: 46, color: '#27272a', fireMode: 'auto' },
+
+  // 8. SPECIAL WEAPONS (5)
+  flare_gun: { id: 'flare_gun', name: 'Flare Gun', category: 'Special', slotKind: 'sidearm', caliber: 'Flare', slot: 52, damage: 12, fireRateMs: 900, magSize: 1, reloadMs: 1800, range: 140, spread: 0.01, scopeZoom: 52, color: '#dc2626', fireMode: 'single', specialTag: 'Calls Airdrop' },
+  crossbow: { id: 'crossbow', name: 'Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 53, damage: 95, fireRateMs: 950, magSize: 1, reloadMs: 1700, range: 150, spread: 0.003, scopeZoom: 32, color: '#78350f', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Bolt' },
+  tactical_crossbow: { id: 'tactical_crossbow', name: 'Tactical Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 54, damage: 102, fireRateMs: 840, magSize: 1, reloadMs: 1450, range: 175, spread: 0.002, scopeZoom: 26, color: '#0f172a', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Rail' },
+  sawed_off: { id: 'sawed_off', name: 'Sawed-off', category: 'Special', slotKind: 'sidearm', caliber: '12 Gauge', slot: 55, damage: 17, pellets: 6, fireRateMs: 260, magSize: 2, reloadMs: 1450, range: 36, spread: 0.075, scopeZoom: 50, color: '#713f12', fireMode: 'pump' },
+  dual_mp7: { id: 'dual_mp7', name: 'Dual MP7', category: 'Special', slotKind: 'primary', caliber: '9mm', slot: 56, damage: 14, pellets: 2, fireRateMs: 75, magSize: 40, reloadMs: 1450, range: 95, spread: 0.032, scopeZoom: 46, color: '#1e293b', fireMode: 'auto', specialTag: 'Dual Akimbo' },
+
+  // 9. MELEE WEAPONS (5 + legacy knife alias)
+  pan: { id: 'pan', name: 'Pan', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 57, damage: 75, fireRateMs: 420, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#1e293b', specialTag: 'Blocks Rear Bullets' },
+  machete: { id: 'machete', name: 'Machete', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 58, damage: 68, fireRateMs: 390, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#64748b' },
+  crowbar: { id: 'crowbar', name: 'Crowbar', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 59, damage: 64, fireRateMs: 400, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#b91c1c' },
+  sickle: { id: 'sickle', name: 'Sickle', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 60, damage: 66, fireRateMs: 380, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#94a3b8' },
+  dagger: { id: 'dagger', name: 'Dagger', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 61, damage: 65, fireRateMs: 340, magSize: 0, reloadMs: 0, range: 3.0, spread: 0.04, scopeZoom: 60, color: '#cbd5e1' },
+  knife: { id: 'knife', name: 'Dagger (Classic)', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 62, damage: 65, fireRateMs: 350, magSize: 0, reloadMs: 0, range: 3.0, spread: 0.04, scopeZoom: 60, color: '#94a3b8' },
 };
 
-export const PRIMARY_WEAPON_IDS: WeaponId[] = [
-  'akm47',
-  'm416lite',
-  'scarl',
-  'ump45',
-  'm249',
-  's12k',
-  'kar98k',
-  'awm',
+export const PRIMARY_WEAPON_IDS: WeaponId[] = (Object.keys(WEAPON_SPECS) as WeaponId[]).filter(
+  (id) => WEAPON_SPECS[id].slotKind === 'primary'
+);
+
+export const SIDEARM_WEAPON_IDS: WeaponId[] = (Object.keys(WEAPON_SPECS) as WeaponId[]).filter(
+  (id) => WEAPON_SPECS[id].slotKind === 'sidearm'
+);
+
+export const ALL_WEAPON_IDS: WeaponId[] = Object.keys(WEAPON_SPECS) as WeaponId[];
+
+export function isSniperCategory(category: WeaponCategory): boolean {
+  return category === 'SR' || category === 'DMR';
+}
+
+export function isShotgunCategory(category: WeaponCategory): boolean {
+  return category === 'SG';
+}
+
+// =========================================================================
+// 10. GUN ATTACHMENTS (SEPARATE CATEGORY — 23 ATTACHMENTS)
+// =========================================================================
+export type AttachmentSlot = 'optic' | 'muzzle' | 'grip' | 'magazine' | 'stock';
+
+export type AttachmentId =
+  | 'red_dot'
+  | 'holo_sight'
+  | 'scope_2x'
+  | 'scope_3x'
+  | 'scope_4x'
+  | 'scope_6x'
+  | 'scope_8x'
+  | 'scope_15x'
+  | 'compensator'
+  | 'flash_hider'
+  | 'suppressor'
+  | 'angled_foregrip'
+  | 'vertical_foregrip'
+  | 'half_grip'
+  | 'light_grip'
+  | 'thumb_grip'
+  | 'laser_sight'
+  | 'ext_mag'
+  | 'quickdraw_mag'
+  | 'ext_quickdraw_mag'
+  | 'tactical_stock'
+  | 'cheek_pad'
+  | 'bullet_loop';
+
+export interface AttachmentSpec {
+  id: AttachmentId;
+  name: string;
+  slot: AttachmentSlot;
+  shortLabel: string;
+  description: string;
+  scopeMag?: ScopeMagnification;
+  spreadMult?: number;
+  recoilMult?: number;
+  magBonusRatio?: number;
+  reloadMult?: number;
+  suppressed?: boolean;
+  adsFovBonus?: number;
+  accentHex: string;
+}
+
+export const ATTACHMENT_SLOT_LABELS: Record<AttachmentSlot, string> = {
+  optic: 'Optics & Scopes',
+  muzzle: 'Muzzles',
+  grip: 'Grips & Rail',
+  magazine: 'Magazines',
+  stock: 'Stocks & Loops',
+};
+
+export const ATTACHMENT_CATALOG: AttachmentSpec[] = [
+  // Optics (8)
+  { id: 'red_dot', name: 'Red Dot Sight', slot: 'optic', shortLabel: 'Red Dot', description: 'Crisp reflex dot for fast close-range target lock.', scopeMag: 'red_dot', accentHex: '#ef4444' },
+  { id: 'holo_sight', name: 'Holographic Sight', slot: 'optic', shortLabel: 'Holo', description: 'Wide holographic window for steady CQC tracking.', scopeMag: 'holo', accentHex: '#f97316' },
+  { id: 'scope_2x', name: '2x Scope', slot: 'optic', shortLabel: '2x', description: '2x optical zoom ring for mid-close valley fights.', scopeMag: '2x', accentHex: '#10b981' },
+  { id: 'scope_3x', name: '3x Scope', slot: 'optic', shortLabel: '3x', description: '3x clear reticle tuned for AR spray & ridge control.', scopeMag: '3x', accentHex: '#22c55e' },
+  { id: 'scope_4x', name: '4x Scope', slot: 'optic', shortLabel: '4x', description: '4x ACOG precision crosshair for AR & DMR.', scopeMag: '4x', accentHex: '#38bdf8' },
+  { id: 'scope_6x', name: '6x Scope', slot: 'optic', shortLabel: '6x', description: 'Variable long-range 6x optic for mountain ridges.', scopeMag: '6x', accentHex: '#3b82f6' },
+  { id: 'scope_8x', name: '8x Scope', slot: 'optic', shortLabel: '8x', description: 'Long-range 8x sniper glass for high-altitude shots.', scopeMag: '8x', accentHex: '#a855f7' },
+  { id: 'scope_15x', name: '15x Scope', slot: 'optic', shortLabel: '15x', description: 'Extreme-range Airdrop 15x ballistic scope.', scopeMag: '15x', accentHex: '#f59e0b' },
+
+  // Muzzles (3)
+  { id: 'compensator', name: 'Compensator', slot: 'muzzle', shortLabel: 'Comp', description: '-25% recoil & -20% bullet spread.', spreadMult: 0.8, recoilMult: 0.75, accentHex: '#94a3b8' },
+  { id: 'flash_hider', name: 'Flash Hider', slot: 'muzzle', shortLabel: 'Flash', description: 'Hides muzzle flash & trims -12% spread.', spreadMult: 0.88, recoilMult: 0.88, accentHex: '#64748b' },
+  { id: 'suppressor', name: 'Suppressor', slot: 'muzzle', shortLabel: 'Supp', description: 'Silences gunshots & conceals radar firing pings.', spreadMult: 0.92, recoilMult: 0.92, suppressed: true, accentHex: '#38bdf8' },
+
+  // Grips / Rail (6)
+  { id: 'angled_foregrip', name: 'Angled Foregrip', slot: 'grip', shortLabel: 'Angled', description: 'Faster ADS speed & tighter horizontal spray.', spreadMult: 0.86, recoilMult: 0.84, accentHex: '#cbd5e1' },
+  { id: 'vertical_foregrip', name: 'Vertical Foregrip', slot: 'grip', shortLabel: 'Vert Grip', description: '-22% vertical kick during full-auto bursts.', spreadMult: 0.85, recoilMult: 0.78, accentHex: '#475569' },
+  { id: 'half_grip', name: 'Half Grip', slot: 'grip', shortLabel: 'Half Grip', description: 'Balanced recoil recovery & spray stability.', spreadMult: 0.88, recoilMult: 0.82, accentHex: '#f59e0b' },
+  { id: 'light_grip', name: 'Light Grip', slot: 'grip', shortLabel: 'Light Grip', description: 'Stabilizes single-tap DMR & SKS follow-ups.', spreadMult: 0.82, recoilMult: 0.88, accentHex: '#22c55e' },
+  { id: 'thumb_grip', name: 'Thumb Grip', slot: 'grip', shortLabel: 'Thumb', description: 'Quick scope-in & crisp recoil control.', spreadMult: 0.89, recoilMult: 0.86, accentHex: '#0ea5e9' },
+  { id: 'laser_sight', name: 'Laser Sight', slot: 'grip', shortLabel: 'Laser', description: 'Tightens hip-fire spread by 30% with red laser beam.', spreadMult: 0.7, recoilMult: 0.95, accentHex: '#ef4444' },
+
+  // Magazines (3)
+  { id: 'ext_mag', name: 'Extended Magazine', slot: 'magazine', shortLabel: 'Ext Mag', description: '+35% magazine capacity.', magBonusRatio: 0.35, accentHex: '#fbbf24' },
+  { id: 'quickdraw_mag', name: 'Quickdraw Magazine', slot: 'magazine', shortLabel: 'Quick Mag', description: '-30% reload time.', reloadMult: 0.7, accentHex: '#38bdf8' },
+  { id: 'ext_quickdraw_mag', name: 'Extended Quickdraw Magazine', slot: 'magazine', shortLabel: 'Ext Quick', description: '+35% mag capacity & -30% reload time.', magBonusRatio: 0.35, reloadMult: 0.7, accentHex: '#a855f7' },
+
+  // Stocks / Cheek / Loops (3)
+  { id: 'tactical_stock', name: 'Tactical Stock', slot: 'stock', shortLabel: 'Tac Stock', description: 'Stabilizes M416/Vector/MP5K sway & recoil.', spreadMult: 0.88, recoilMult: 0.84, accentHex: '#64748b' },
+  { id: 'cheek_pad', name: 'Cheek Pad', slot: 'stock', shortLabel: 'Cheek Pad', description: 'Reduces SR/DMR scope sway & kick.', spreadMult: 0.8, recoilMult: 0.82, accentHex: '#92400e' },
+  { id: 'bullet_loop', name: 'Bullet Loop', slot: 'stock', shortLabel: 'Bullet Loop', description: '-28% reload time on bolt/pump rifles & shotguns.', reloadMult: 0.72, accentHex: '#d97706' },
 ];
 
-export const ALL_WEAPON_IDS: WeaponId[] = [
-  ...PRIMARY_WEAPON_IDS,
-  'p92',
-  'knife',
+export interface EquippedAttachments {
+  optic: AttachmentId | null;
+  muzzle: AttachmentId | null;
+  grip: AttachmentId | null;
+  magazine: AttachmentId | null;
+  stock: AttachmentId | null;
+}
+
+export const DEFAULT_EQUIPPED_ATTACHMENTS: EquippedAttachments = {
+  optic: 'red_dot',
+  muzzle: null,
+  grip: null,
+  magazine: null,
+  stock: null,
+};
+
+export function getAttachmentSpec(id: AttachmentId | null | undefined): AttachmentSpec | undefined {
+  return id ? ATTACHMENT_CATALOG.find((a) => a.id === id) : undefined;
+}
+
+// =========================================================================
+// COMPLETE VEHICLE ARSENAL (SEDANS, JEEPS, SPORTS, HEAVY, BIKES, WATER, AIR, MOUNT)
+// =========================================================================
+export type VehicleCategory =
+  | 'Sedans'
+  | 'Jeeps & SUVs'
+  | 'Sports Cars'
+  | 'Pickup & Heavy'
+  | 'Motorcycles'
+  | 'Water Vehicles'
+  | 'Flying Vehicles'
+  | 'Special Mount';
+
+export type VehicleKind =
+  | 'dacia'
+  | 'uaz_closed'
+  | 'uaz_open'
+  | 'uaz_soft'
+  | 'uaz'
+  | 'thar'
+  | 'zima'
+  | 'buggy'
+  | 'utv'
+  | 'monster_truck'
+  | 'brdm2'
+  | 'mirado'
+  | 'mirado_open'
+  | 'coupe_rb'
+  | 'pickup_closed'
+  | 'pickup_open'
+  | 'rony'
+  | 'mini_bus'
+  | 'tukshai'
+  | 'motorcycle'
+  | 'moto_sidecar'
+  | 'scooter'
+  | 'quad_atv'
+  | 'snowbike'
+  | 'snowmobile'
+  | 'mountain_bike'
+  | 'bicycle_2seat'
+  | 'pg117'
+  | 'aquarail'
+  | 'airboat'
+  | 'motor_glider'
+  | 'horse';
+
+export interface VehicleSpec {
+  id: VehicleKind;
+  name: string;
+  category: VehicleCategory;
+  seats: number;
+  maxHp: number;
+  topSpeed: number;
+  accel: number;
+  offroadGrip: number;
+  snowGrip: number;
+  waterCapable?: boolean;
+  flyingCapable?: boolean;
+  armored?: boolean;
+  hasTyres: boolean;
+  tyreCount: number;
+  fuelCapacity: number;
+  fuelBurnPerSec: number;
+  primaryHex: number;
+  accentHex: number;
+  description: string;
+}
+
+export const VEHICLE_CATALOG: VehicleSpec[] = [
+  // Sedans
+  { id: 'dacia', name: 'Dacia 1300', category: 'Sedans', seats: 4, maxHp: 1200, topSpeed: 31, accel: 20, offroadGrip: 0.78, snowGrip: 0.65, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.75, primaryHex: 0x3b6070, accentHex: 0xd1d5db, description: 'Classic 4-door slate-teal sedan with fast highway speed & chrome trim.' },
+
+  // Jeeps / Off-Road / SUVs
+  { id: 'uaz_closed', name: 'UAZ (Closed Top)', category: 'Jeeps & SUVs', seats: 4, maxHp: 1650, topSpeed: 28, accel: 17, offroadGrip: 0.96, snowGrip: 0.88, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.9, primaryHex: 0x4b5336, accentHex: 0x9ca3af, description: 'Closed steel-roof 4x4 with roof rack, bull bar & fog lights.' },
+  { id: 'uaz_open', name: 'UAZ (Open Top)', category: 'Jeeps & SUVs', seats: 4, maxHp: 1550, topSpeed: 29, accel: 18, offroadGrip: 0.96, snowGrip: 0.86, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.88, primaryHex: 0x525b3a, accentHex: 0xf59e0b, description: 'Open-top patrol UAZ with exposed roll cage & quick squad exit.' },
+  { id: 'uaz_soft', name: 'UAZ (Soft Top)', category: 'Jeeps & SUVs', seats: 4, maxHp: 1600, topSpeed: 28, accel: 17.5, offroadGrip: 0.96, snowGrip: 0.87, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.88, primaryHex: 0x454f34, accentHex: 0x78716c, description: 'Canvas-top off-road UAZ built for rugged mountain passes.' },
+  { id: 'zima', name: 'Zima UAZ', category: 'Jeeps & SUVs', seats: 4, maxHp: 1700, topSpeed: 29, accel: 18, offroadGrip: 0.95, snowGrip: 0.98, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.85, primaryHex: 0xe2e8f0, accentHex: 0x1e293b, description: 'Snow-spec 4x4 SUV with spiked winter tyres for Shimla & Spiti.' },
+  { id: 'thar', name: 'Himalayan Thar 4x4', category: 'Jeeps & SUVs', seats: 4, maxHp: 1600, topSpeed: 29, accel: 19, offroadGrip: 0.97, snowGrip: 0.9, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.85, primaryHex: 0x991b1b, accentHex: 0x111827, description: 'Himachal trail-rated 4x4 jeep with snorkel & high clearance.' },
+  { id: 'buggy', name: 'Buggy', category: 'Jeeps & SUVs', seats: 2, maxHp: 950, topSpeed: 32, accel: 23, offroadGrip: 0.98, snowGrip: 0.85, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.72, primaryHex: 0xd97706, accentHex: 0x1e293b, description: 'Lightweight tubular dune/trail buggy with agile hill climb.' },
+  { id: 'utv', name: 'UTV', category: 'Jeeps & SUVs', seats: 4, maxHp: 1100, topSpeed: 30, accel: 22, offroadGrip: 0.98, snowGrip: 0.9, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.68, primaryHex: 0x365314, accentHex: 0x84cc16, description: '4-seat quiet tactical utility off-roader for valley flanks.' },
+  { id: 'monster_truck', name: 'Monster Truck', category: 'Jeeps & SUVs', seats: 4, maxHp: 2200, topSpeed: 30, accel: 20, offroadGrip: 1.0, snowGrip: 0.96, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 1.1, primaryHex: 0x1d4ed8, accentHex: 0xd1d5db, description: 'Cobalt lifted truck with oversized chevron mud tyres & tubular suspension.' },
+  { id: 'brdm2', name: 'BRDM-2 Armoured Vehicle', category: 'Jeeps & SUVs', seats: 4, maxHp: 3200, topSpeed: 25, accel: 14, offroadGrip: 0.98, snowGrip: 0.94, waterCapable: true, armored: true, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 1.15, primaryHex: 0x3f4f38, accentHex: 0x1f2937, description: 'Bullet-resistant amphibious armoured scout vehicle (Flare Drop).' },
+
+  // Sports Cars
+  { id: 'mirado', name: 'Mirado', category: 'Sports Cars', seats: 4, maxHp: 1150, topSpeed: 38, accel: 26, offroadGrip: 0.72, snowGrip: 0.58, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 1.0, primaryHex: 0xc2410c, accentHex: 0xe5e7eb, description: 'Burnt-orange classic fastback muscle car with blazing top speed.' },
+  { id: 'mirado_open', name: 'Mirado (Open Top)', category: 'Sports Cars', seats: 4, maxHp: 1100, topSpeed: 38, accel: 26.5, offroadGrip: 0.72, snowGrip: 0.58, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 1.0, primaryHex: 0xb91c1c, accentHex: 0xfef08a, description: 'Convertible muscle fastback with unobstructed squad visibility.' },
+  { id: 'coupe_rb', name: 'Coupe RB', category: 'Sports Cars', seats: 2, maxHp: 1100, topSpeed: 40, accel: 28, offroadGrip: 0.74, snowGrip: 0.6, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 1.05, primaryHex: 0xfacc15, accentHex: 0x0f172a, description: '2-seat super-coupe boasting the fastest road speed on the map.' },
+
+  // Pickup Trucks & Heavy
+  { id: 'pickup_closed', name: 'Pickup (Closed Top)', category: 'Pickup & Heavy', seats: 4, maxHp: 1500, topSpeed: 28, accel: 18, offroadGrip: 0.94, snowGrip: 0.85, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.88, primaryHex: 0x7f1d1d, accentHex: 0xd6d3d1, description: 'Hard-cab 4x4 pickup truck with rugged rear bed.' },
+  { id: 'pickup_open', name: 'Pickup (Open Top)', category: 'Pickup & Heavy', seats: 4, maxHp: 1450, topSpeed: 29, accel: 18.5, offroadGrip: 0.94, snowGrip: 0.85, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.88, primaryHex: 0x9a3412, accentHex: 0xfef3c7, description: 'Open-bed off-road pickup allowing squad bed riders.' },
+  { id: 'rony', name: 'Rony 4x4', category: 'Pickup & Heavy', seats: 4, maxHp: 1550, topSpeed: 28, accel: 18, offroadGrip: 0.95, snowGrip: 0.86, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.85, primaryHex: 0x15803d, accentHex: 0xfde047, description: 'Compact mountain pickup truck engineered for steep switchbacks.' },
+  { id: 'mini_bus', name: 'Mini Bus', category: 'Pickup & Heavy', seats: 4, maxHp: 2000, topSpeed: 24, accel: 13, offroadGrip: 0.76, snowGrip: 0.65, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.95, primaryHex: 0x0284c7, accentHex: 0xf8fafc, description: 'High-HP camper van providing rolling cover for an entire squad.' },
+  { id: 'tukshai', name: 'Tukshai', category: 'Pickup & Heavy', seats: 3, maxHp: 850, topSpeed: 25, accel: 17, offroadGrip: 0.78, snowGrip: 0.68, hasTyres: true, tyreCount: 3, fuelCapacity: 100, fuelBurnPerSec: 0.55, primaryHex: 0xf59e0b, accentHex: 0x166534, description: 'Three-wheeled rickshaw cruiser nimble through narrow alleys.' },
+
+  // Motorcycles / Bikes
+  { id: 'motorcycle', name: 'Motorcycle', category: 'Motorcycles', seats: 2, maxHp: 750, topSpeed: 37, accel: 27, offroadGrip: 0.9, snowGrip: 0.72, hasTyres: true, tyreCount: 2, fuelCapacity: 100, fuelBurnPerSec: 0.5, primaryHex: 0x18181b, accentHex: 0xdc2626, description: 'High-speed 2-wheel sport bike ideal for jumps & rapid flanks.' },
+  { id: 'moto_sidecar', name: 'Motorcycle with Sidecar', category: 'Motorcycles', seats: 3, maxHp: 880, topSpeed: 33, accel: 23, offroadGrip: 0.88, snowGrip: 0.75, hasTyres: true, tyreCount: 3, fuelCapacity: 100, fuelBurnPerSec: 0.6, primaryHex: 0x1f2937, accentHex: 0xf59e0b, description: 'Matte-black adventure bike with X-beam headlight & 3rd-wheel sidecar.' },
+  { id: 'scooter', name: 'Scooter', category: 'Motorcycles', seats: 2, maxHp: 680, topSpeed: 27, accel: 19, offroadGrip: 0.75, snowGrip: 0.65, hasTyres: true, tyreCount: 2, fuelCapacity: 100, fuelBurnPerSec: 0.45, primaryHex: 0x0ea5e9, accentHex: 0xf8fafc, description: 'Light city scooter for quiet compound-to-compound rotations.' },
+  { id: 'quad_atv', name: 'Quad Bike (ATV)', category: 'Motorcycles', seats: 2, maxHp: 900, topSpeed: 31, accel: 24, offroadGrip: 0.98, snowGrip: 0.9, hasTyres: true, tyreCount: 4, fuelCapacity: 100, fuelBurnPerSec: 0.58, primaryHex: 0xef4444, accentHex: 0x18181b, description: '4-wheel all-terrain quad built for steep ridges & boulders.' },
+  { id: 'snowbike', name: 'Snowbike', category: 'Motorcycles', seats: 2, maxHp: 750, topSpeed: 33, accel: 25, offroadGrip: 0.86, snowGrip: 1.0, hasTyres: true, tyreCount: 2, fuelCapacity: 100, fuelBurnPerSec: 0.55, primaryHex: 0xf8fafc, accentHex: 0x2563eb, description: 'Front-ski + rear-tread motorcycle dominating Shimla & Manali snow.' },
+  { id: 'snowmobile', name: 'Snowmobile', category: 'Motorcycles', seats: 2, maxHp: 850, topSpeed: 34, accel: 26, offroadGrip: 0.84, snowGrip: 1.0, hasTyres: false, tyreCount: 0, fuelCapacity: 100, fuelBurnPerSec: 0.6, primaryHex: 0xe2e8f0, accentHex: 0x0284c7, description: 'Dual-ski tracked snow cruiser immune to tyre punctures.' },
+  { id: 'mountain_bike', name: 'Mountain Bike', category: 'Motorcycles', seats: 1, maxHp: 450, topSpeed: 22, accel: 18, offroadGrip: 0.95, snowGrip: 0.85, hasTyres: false, tyreCount: 2, fuelCapacity: 100, fuelBurnPerSec: 0, primaryHex: 0x16a34a, accentHex: 0x18181b, description: 'Silent fuel-free pedal MTB with stealth rotation & high jump.' },
+  { id: 'bicycle_2seat', name: '2-Seat Bicycle', category: 'Motorcycles', seats: 2, maxHp: 480, topSpeed: 21, accel: 17, offroadGrip: 0.92, snowGrip: 0.82, hasTyres: false, tyreCount: 2, fuelCapacity: 100, fuelBurnPerSec: 0, primaryHex: 0xf59e0b, accentHex: 0x1e293b, description: 'Tandem silent bicycle for duo stealth flanks with zero fuel use.' },
+
+  // Water Vehicles
+  { id: 'pg117', name: 'PG-117 Speedboat', category: 'Water Vehicles', seats: 4, maxHp: 1500, topSpeed: 33, accel: 20, offroadGrip: 0.4, snowGrip: 0.4, waterCapable: true, hasTyres: false, tyreCount: 0, fuelCapacity: 100, fuelBurnPerSec: 0.85, primaryHex: 0x4b635a, accentHex: 0x854d0e, description: 'Armoured V-hull speedboat with searchlight windshield & stern prop.' },
+  { id: 'aquarail', name: 'Aquarail / Jet Ski', category: 'Water Vehicles', seats: 2, maxHp: 900, topSpeed: 36, accel: 26, offroadGrip: 0.4, snowGrip: 0.4, waterCapable: true, hasTyres: false, tyreCount: 0, fuelCapacity: 100, fuelBurnPerSec: 0.72, primaryHex: 0xfacc15, accentHex: 0x0f172a, description: 'High-agility water jet ski skimming fast along Beas River & Bilaspur Lake.' },
+  { id: 'airboat', name: 'Airboat', category: 'Water Vehicles', seats: 4, maxHp: 1250, topSpeed: 31, accel: 21, offroadGrip: 0.72, snowGrip: 0.7, waterCapable: true, hasTyres: false, tyreCount: 0, fuelCapacity: 100, fuelBurnPerSec: 0.85, primaryHex: 0x64748b, accentHex: 0xf97316, description: 'Cage-propeller amphibious swamp boat crossing both riverbanks & water.' },
+
+  // Flying Vehicles
+  { id: 'motor_glider', name: 'Motor Glider', category: 'Flying Vehicles', seats: 2, maxHp: 1100, topSpeed: 38, accel: 16, offroadGrip: 0.8, snowGrip: 0.8, flyingCapable: true, hasTyres: true, tyreCount: 3, fuelCapacity: 100, fuelBurnPerSec: 0.95, primaryHex: 0x1d4ed8, accentHex: 0xfef08a, description: 'Twin-seat powered ultralight glider that lifts off into the Himachal sky!' },
+
+  // Special Mount
+  { id: 'horse', name: 'Horse Mount', category: 'Special Mount', seats: 1, maxHp: 750, topSpeed: 24, accel: 22, offroadGrip: 1.0, snowGrip: 0.96, hasTyres: false, tyreCount: 0, fuelCapacity: 100, fuelBurnPerSec: 0, primaryHex: 0x78350f, accentHex: 0x27272a, description: 'Loyal Himalayan mountain steed with zero fuel use & shoot-from-saddle.' },
 ];
+
+export const VEHICLE_SPEC_MAP: Record<VehicleKind, VehicleSpec> = VEHICLE_CATALOG.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<VehicleKind, VehicleSpec>
+);
+// Keep legacy 'uaz' alias pointed to uaz_closed cleanly
+VEHICLE_SPEC_MAP.uaz = { ...VEHICLE_SPEC_MAP.uaz_closed, id: 'uaz', name: 'UAZ Field Cruiser' };
+
+export interface VehicleSkinItem {
+  id: string;
+  name: string;
+  rarity: SkinRarity;
+  primaryHex: number;
+  accentHex: number;
+  cssColor: string;
+  metalness: number;
+  roughness: number;
+}
+
+export const VEHICLE_SKIN_CATALOG: VehicleSkinItem[] = [
+  { id: 'veh_factory', name: 'Factory Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45 },
+  { id: 'veh_glacier_blue', name: 'Spiti Glacier Metallic', rarity: 'Mythic', primaryHex: 0x0284c7, accentHex: 0xe0f2fe, cssColor: '#38bdf8', metalness: 0.72, roughness: 0.2 },
+  { id: 'veh_pharaoh_gold', name: 'Kangra Pharaoh Gold', rarity: 'Conqueror', primaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#f59e0b', metalness: 0.85, roughness: 0.18 },
+  { id: 'veh_crimson_carbon', name: 'Shimla Crimson Carbon', rarity: 'Epic', primaryHex: 0x991b1b, accentHex: 0x18181b, cssColor: '#dc2626', metalness: 0.55, roughness: 0.25 },
+  { id: 'veh_cyber_violet', name: 'Chamba Cyber Neon', rarity: 'Mythic', primaryHex: 0x4c1d95, accentHex: 0x22d3ee, cssColor: '#8b5cf6', metalness: 0.65, roughness: 0.22 },
+  { id: 'veh_alpine_olive', name: 'Pahadi Spec-Ops Olive', rarity: 'Rare', primaryHex: 0x365314, accentHex: 0x84cc16, cssColor: '#4d7c0f', metalness: 0.25, roughness: 0.65 },
+];
+
+export const DEFAULT_VEHICLE_SKIN = 'veh_factory';
 
 export interface DropZoneInfo {
   id: HimachalDistrict;
@@ -1708,6 +2285,7 @@ export interface EquippedSkins {
   outfit: string;
   pants: string;
   parachute: string;
+  vehicle?: string;
 }
 
 export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
@@ -1718,6 +2296,7 @@ export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
   outfit: 'outfit_ranger',
   pants: 'pants_cargo',
   parachute: 'chute_snow_peak',
+  vehicle: 'veh_factory',
 };
 
 export const SKIN_CATEGORY_LABELS: Record<SkinCategory, string> = {
@@ -1741,6 +2320,8 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
 
   // 2. GUN SKINS
   { id: 'gun_factory', name: 'Standard Matte Steel', category: 'gun', rarity: 'Common', primaryHex: 0x27272a, secondaryHex: 0x18181b, accentHex: 0x64748b, cssColor: '#475569', unlockSource: 'starter' },
+  { id: 'gun_m416_glacier', name: 'Glacier Crystal M416', category: 'gun', rarity: 'Mythic', primaryHex: 0xbae6fd, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'starter' },
+  { id: 'gun_arcane_gold', name: 'Arcane Sovereign Gold', category: 'gun', rarity: 'Mythic', primaryHex: 0xfbbf24, secondaryHex: 0xa855f7, accentHex: 0x22d3ee, cssColor: '#f59e0b', unlockSource: 'starter' },
   { id: 'gun_beas_cobalt', name: 'Beas River Cobalt', category: 'gun', rarity: 'Rare', primaryHex: 0x1d4ed8, secondaryHex: 0x0f172a, accentHex: 0x38bdf8, cssColor: '#2563eb', unlockSource: 'level', unlockLevel: 10 },
   { id: 'gun_glacier_frost', name: 'Rohtang Glacier M4', category: 'gun', rarity: 'Epic', primaryHex: 0xe0f2fe, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'crate' },
   { id: 'gun_kangra_gold', name: 'Kangra Pharaoh Gold', category: 'gun', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'level', unlockLevel: 50 },
@@ -1756,6 +2337,7 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
 
   // 4. HELMET SKINS
   { id: 'helm_ranger', name: 'Standard Kevlar Helm', category: 'helmet', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x64748b, cssColor: '#4d7c0f', unlockSource: 'starter' },
+  { id: 'helm_lv3_spetsnaz', name: 'Lv.3 Spetsnaz Visor Helm', category: 'helmet', rarity: 'Epic', primaryHex: 0x334155, secondaryHex: 0x0f172a, accentHex: 0x94a3b8, cssColor: '#475569', unlockSource: 'starter' },
   { id: 'helm_snow_visor', name: 'Kinnaur Frost Visor', category: 'helmet', rarity: 'Rare', primaryHex: 0xf1f5f9, secondaryHex: 0x334155, accentHex: 0x38bdf8, cssColor: '#e2e8f0', unlockSource: 'level', unlockLevel: 20 },
   { id: 'helm_flame_skull', name: 'Dharamshala Inferno', category: 'helmet', rarity: 'Epic', primaryHex: 0x18181b, secondaryHex: 0x991b1b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'level', unlockLevel: 60 },
   { id: 'helm_royal_spiti', name: 'Royal Golden Crown', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x27272a, accentHex: 0xfef08a, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 70 },
@@ -1881,6 +2463,7 @@ export function normalizeEquippedSkins(
     outfit: partial?.outfit ?? DEFAULT_EQUIPPED_SKINS.outfit,
     pants: partial?.pants ?? DEFAULT_EQUIPPED_SKINS.pants,
     parachute: partial?.parachute ?? DEFAULT_EQUIPPED_SKINS.parachute,
+    vehicle: partial?.vehicle ?? DEFAULT_EQUIPPED_SKINS.vehicle,
   };
 }
 
@@ -1958,6 +2541,8 @@ export interface PlayerProfile {
   equippedSkin: string;
   creatureId: CreatureId;
   preferredWeapon: WeaponId;
+  equippedAttachments?: EquippedAttachments;
+  equippedVehicleSkins?: Record<string, string>;
   equippedPet: PetId;
   equippedPetVariant: PetVariantId;
   faceDataUrl?: string;
@@ -2005,6 +2590,7 @@ export interface RemoteActorState {
   inPlane: boolean;
   posture: PlayerPosture;
   inVehicleId: string | null;
+  seatIndex?: number;
   weapon: WeaponId;
   peekLean: number;
   kills: number;
@@ -2047,16 +2633,26 @@ export interface MatchEndResult {
 
 export interface VehicleState {
   id: string;
-  kind: 'thar' | 'uaz' | 'buggy';
+  kind: VehicleKind;
   x: number;
   y: number;
   z: number;
   yaw: number;
   driverId: string | null;
+  hp: number;
+  maxHp: number;
+  fuel: number;
+  engineOn: boolean;
+  headlightsOn: boolean;
+  braking: boolean;
+  tyres: boolean[];
+  passengers: Array<string | null>;
+  skinId?: string;
 }
 
 export type LootKind =
   | WeaponId
+  | AttachmentId
   | 'medkit'
   | 'firstaid'
   | 'bandage'
@@ -2076,6 +2672,8 @@ export type LootKind =
   | 'bag1'
   | 'bag2'
   | 'bag3'
+  | 'jerrycan'
+  | 'repairkit'
   | 'scope4x'
   | 'comp'
   | 'extmag'

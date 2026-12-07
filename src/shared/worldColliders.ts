@@ -10,6 +10,7 @@ export interface ColliderBox {
   topY: number;
   kind?: 'wall' | 'door' | 'tree' | 'rock' | 'building';
   doorId?: string;
+  isWindowSill?: boolean;
   // Exact Oriented Bounding Box (OBB) for rotated house walls, covers & doors
   cx?: number;
   cz?: number;
@@ -144,7 +145,8 @@ function pushRotatedWallCollider(
   topY: number,
   kind: ColliderBox['kind'] = 'wall',
   doorId?: string,
-  minY?: number
+  minY?: number,
+  isWindowSill?: boolean
 ): { wx: number; wz: number; colliderIndex: number } {
   const cos = Math.cos(rotY);
   const sin = Math.sin(rotY);
@@ -163,6 +165,7 @@ function pushRotatedWallCollider(
     topY,
     kind,
     doorId,
+    isWindowSill,
     cx: wx,
     cz: wz,
     cos,
@@ -266,7 +269,7 @@ function pushWindowedWallX(
       minWallY
     );
   }
-  // Sill (blocks walking & protects crouch/prone)
+  // Sill (blocks walking & protects crouch/prone; vaultable window opening above)
   pushRotatedWallCollider(
     colliders,
     hx,
@@ -279,7 +282,8 @@ function pushWindowedWallX(
     baseY + 1.05,
     'wall',
     undefined,
-    minWallY
+    minWallY,
+    true
   );
   // Header above window
   pushRotatedWallCollider(
@@ -357,7 +361,8 @@ function pushWindowedWallZ(
     baseY + 1.05,
     'wall',
     undefined,
-    minWallY
+    minWallY,
+    true
   );
   pushRotatedWallCollider(
     colliders,
@@ -1526,4 +1531,66 @@ export function hasLineOfSight(
     terrainHeightFn
   );
   return hitDist >= dist - 0.45;
+}
+
+export function findVaultableWindowAhead(
+  colliders: ColliderBox[],
+  x: number,
+  y: number,
+  z: number,
+  dirX: number,
+  dirZ: number
+): { crossX: number; crossY: number; crossZ: number } | null {
+  const probes = [0.65, 1.05, 1.38];
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    if (!b.isWindowSill) continue;
+    if (b.cx === undefined || b.cz === undefined || b.cos === undefined || b.sin === undefined || b.halfW === undefined || b.halfD === undefined) {
+      continue;
+    }
+    const sillRel = b.topY - y;
+    if (sillRel < 0.35 || sillRel > 1.35) continue;
+
+    // Player's local coordinates relative to sill OBB
+    const pRelX = x - b.cx;
+    const pRelZ = z - b.cz;
+    const plx = pRelX * b.cos - pRelZ * b.sin;
+    const plz = pRelX * b.sin + pRelZ * b.cos;
+
+    // Verify player is aligned with window opening along wall axis & near wall face
+    let hit = false;
+    for (const d of probes) {
+      const tx = x + dirX * d;
+      const tz = z + dirZ * d;
+      const rX = tx - b.cx;
+      const rZ = tz - b.cz;
+      const lx = rX * b.cos - rZ * b.sin;
+      const lz = rX * b.sin + rZ * b.cos;
+      if (Math.abs(lx) <= b.halfW + 0.28 && Math.abs(lz) <= b.halfD + 0.38) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) continue;
+
+    let targetLx = plx;
+    let targetLz = plz;
+    if (b.halfD < b.halfW) {
+      // Wall spans local X, thin along local Z
+      const margin = Math.max(0.25, b.halfW - 0.48);
+      targetLx = Math.max(-margin, Math.min(margin, plx));
+      targetLz = (plz >= 0 ? -1 : 1) * (b.halfD + 0.78);
+    } else {
+      // Wall spans local Z, thin along local X
+      const margin = Math.max(0.25, b.halfD - 0.48);
+      targetLz = Math.max(-margin, Math.min(margin, plz));
+      targetLx = (plx >= 0 ? -1 : 1) * (b.halfW + 0.78);
+    }
+    return {
+      crossX: b.cx + targetLx * b.cos + targetLz * b.sin,
+      crossY: b.topY + 0.25,
+      crossZ: b.cz - targetLx * b.sin + targetLz * b.cos,
+    };
+  }
+  return null;
 }

@@ -55,6 +55,7 @@ interface GameHudProps {
   voiceMessages: VoiceChatMessage[];
   muted: boolean;
   isTouchDevice: boolean;
+  isRotatedPortrait?: boolean;
   onToggleMute: () => void;
   onPause: () => void;
   onOpenSettings: () => void;
@@ -154,6 +155,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   voiceMessages,
   muted,
   isTouchDevice,
+  isRotatedPortrait = false,
   onToggleMute,
   onPause,
   onOpenSettings,
@@ -205,14 +207,14 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   useEffect(() => {
     const compute = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const w = isRotatedPortrait ? window.innerHeight : window.innerWidth;
+      const h = isRotatedPortrait ? window.innerWidth : window.innerHeight;
       setMobileScale(Math.min(1, Math.max(0.66, Math.min(w / 760, h / 410))));
     };
     compute();
     window.addEventListener('resize', compute);
     return () => window.removeEventListener('resize', compute);
-  }, []);
+  }, [isRotatedPortrait]);
 
   const useMobileControls =
     settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
@@ -228,8 +230,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerIdRef.current !== e.pointerId || !joyOrigin.current) return;
     e.stopPropagation();
-    const dx = e.clientX - joyOrigin.current.x;
-    const dy = e.clientY - joyOrigin.current.y;
+    const rawDx = e.clientX - joyOrigin.current.x;
+    const rawDy = e.clientY - joyOrigin.current.y;
+    const dx = isRotatedPortrait ? rawDy : rawDx;
+    const dy = isRotatedPortrait ? -rawDx : rawDy;
     const maxR = 38;
     const dist = Math.hypot(dx, dy);
     const clamped = dist > maxR ? maxR / dist : 1;
@@ -259,9 +263,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const handleViewportTouchMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (aimPointerIdRef.current !== e.pointerId || !aimLast.current) return;
-    const dx = e.clientX - aimLast.current.x;
-    const dy = e.clientY - aimLast.current.y;
+    const rawDx = e.clientX - aimLast.current.x;
+    const rawDy = e.clientY - aimLast.current.y;
     aimLast.current = { x: e.clientX, y: e.clientY };
+    const dx = isRotatedPortrait ? rawDy : rawDx;
+    const dy = isRotatedPortrait ? -rawDx : rawDy;
     onMobileAim(dx * 1.45, dy * 1.45);
   };
 
@@ -421,7 +427,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* TOP-LEFT: Reference Himachal Minimap + Vertical Quick-Icon Stack + Slim Stats + Squadmates */}
+      {/* TOP-LEFT: Match Alive/Kills/Time Strip + Squadmates (1-4 Numbered Badges & HP Bars) */}
       <div className="hr-hud-topbar fixed left-2.5 top-2.5 z-10 flex flex-col items-start gap-1.5 sm:left-3 sm:top-3">
         {isAirborne ? (
           <div className="flex items-center gap-2 rounded-lg border border-amber-400/50 bg-slate-950/88 px-2.5 py-1.5 shadow-xl">
@@ -436,317 +442,103 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex items-start gap-1.5">
-            {/* Minimap Card */}
-            <div className="flex flex-col gap-1">
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onOpenMap}
-                className="pointer-events-auto overflow-hidden rounded border border-slate-500/70 bg-slate-950/90 p-0.5 shadow-lg transition hover:border-amber-400"
-                title="Open Full 3D Himachal Map [M]"
-              >
-                <svg
-                  width="116"
-                  height="116"
-                  viewBox="0 0 116 116"
-                  className="block h-[84px] w-[84px] rounded-sm bg-[#111916] sm:h-[116px] sm:w-[116px]"
-                >
-                  <defs>
-                    <linearGradient id="miniRelief" x1="0" y1="1" x2="1" y2="0">
-                      <stop offset="0%" stopColor="#1e562b" />
-                      <stop offset="48%" stopColor="#466c36" />
-                      <stop offset="72%" stopColor="#755c3c" />
-                      <stop offset="92%" stopColor="#d8e1ec" />
-                      <stop offset="100%" stopColor="#f8fafc" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M 17 24 L 35 11 L 60 8 L 88 17 L 105 37 L 110 65 L 94 80 L 89 103 L 64 110 L 43 96 L 24 90 L 11 63 L 8 39 Z"
-                    fill="url(#miniRelief)"
-                    stroke="#64748b"
-                    strokeWidth="0.7"
-                  />
-                  <path
-                    d="M 33 9 Q 38 45 34 65 T 60 101 L 84 110"
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="1.6"
-                    strokeOpacity="0.65"
-                  />
-                  {hud.redZone.active && (
-                    <circle
-                      cx={redZoneMini.x}
-                      cy={redZoneMini.y}
-                      r={Math.max(4, redZoneMiniR)}
-                      fill="rgba(239, 68, 68, 0.34)"
-                      stroke="#ef4444"
-                      strokeWidth="1.2"
-                    />
-                  )}
-                  <circle
-                    cx={zoneMini.x}
-                    cy={zoneMini.y}
-                    r={Math.max(2, zoneMiniR)}
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="1.2"
-                    strokeDasharray="3 2"
-                  />
-                  <circle
-                    cx={nextZoneMini.x}
-                    cy={nextZoneMini.y}
-                    r={Math.max(2, nextZoneMiniR)}
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeWidth="0.95"
-                  />
-                  {hud.airdrops
-                    .filter((d) => !d.looted)
-                    .map((d) => {
-                      const dp = mapWorldToMini(d.x, d.z);
-                      return (
-                        <rect
-                          key={d.id}
-                          x={dp.x - 2.1}
-                          y={dp.y - 2.1}
-                          width="4.2"
-                          height="4.2"
-                          fill="#ef4444"
-                          stroke="#38bdf8"
-                          strokeWidth="0.75"
-                        />
-                      );
-                    })}
-                  {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
-                    <>
-                      <line
-                        x1={planeStartMini.x}
-                        y1={planeStartMini.y}
-                        x2={planeEndMini.x}
-                        y2={planeEndMini.y}
-                        stroke="#f59e0b"
-                        strokeWidth="1.1"
-                        strokeDasharray="3 2"
-                      />
-                      <circle
-                        cx={planeMini.x}
-                        cy={planeMini.y}
-                        r="3"
-                        fill="#f59e0b"
-                        stroke="#0f172a"
-                        strokeWidth="0.8"
-                      />
-                    </>
-                  )}
-                  {HIMACHAL_DROP_ZONES.map((dz) => {
-                    const p = mapWorldToMini(dz.x, dz.z);
-                    return (
-                      <g key={dz.id}>
-                        <circle cx={p.x} cy={p.y} r="1" fill="#fde68a" />
-                        <text
-                          x={p.x + 1.6}
-                          y={p.y + 1.1}
-                          fontSize="3.8"
-                          fill="#f8fafc"
-                          fontWeight="700"
-                          stroke="#020617"
-                          strokeWidth="0.35"
-                          paintOrder="stroke"
-                        >
-                          {dz.id === 'LahaulSpiti' ? 'Spiti' : dz.id}
-                        </text>
-                      </g>
-                    );
-                  })}
-                  {hud.nearbyFootprints.map((fp, idx) => {
-                    const fpPos = mapWorldToMini(fp.x, fp.z);
-                    return (
-                      <g key={`fp_${idx}`}>
-                        <circle cx={fpPos.x} cy={fpPos.y} r="2.1" fill="#f97316" fillOpacity="0.85" />
-                        <circle
-                          cx={fpPos.x}
-                          cy={fpPos.y}
-                          r="3.3"
-                          fill="none"
-                          stroke="#fb923c"
-                          strokeWidth="0.55"
-                        />
-                      </g>
-                    );
-                  })}
-                  {hud.actorsForMinimap
-                    .filter((a) => a.alive)
-                    .map((a, idx) => {
-                      const dist = Math.hypot(a.x - hud.playerX, a.z - hud.playerZ);
-                      if (!a.isTeammate && dist > 110) return null;
-                      const p = mapWorldToMini(a.x, a.z);
-                      if (a.isTeammate) {
-                        const num = a.squadNumber ?? idx + 2;
-                        return (
-                          <g key={`mm_mate_${idx}`}>
-                            <circle
-                              cx={p.x}
-                              cy={p.y}
-                              r={3}
-                              fill={a.knocked ? '#f43f5e' : '#38bdf8'}
-                              stroke="#ffffff"
-                              strokeWidth="0.5"
-                            />
-                            <text
-                              x={p.x}
-                              y={p.y + 1.1}
-                              textAnchor="middle"
-                              fontSize="3.6"
-                              fontWeight="900"
-                              fill="#020617"
-                            >
-                              {num}
-                            </text>
-                          </g>
-                        );
-                      }
-                      return <circle key={idx} cx={p.x} cy={p.y} r={1.5} fill="#ef4444" />;
-                    })}
-                  <g
-                    transform={`translate(${playerMini.x}, ${playerMini.y}) rotate(${
-                      (-hud.playerYaw * 180) / Math.PI
-                    })`}
-                  >
-                    <polygon
-                      points="0,-3.8 2.8,2.8 0,1.4 -2.8,2.8"
-                      fill="#facc15"
-                      stroke="#020617"
-                      strokeWidth="0.6"
-                    />
-                  </g>
-                </svg>
-              </button>
+          <div className="flex items-center gap-1.5 rounded border border-slate-700/85 bg-slate-950/90 px-2 py-1 shadow-lg">
+            <div className="flex items-baseline gap-1">
+              <span className="text-[9px] font-bold uppercase text-slate-400">Alive</span>
+              <span className="font-mono text-xs font-black tabular-nums text-amber-300">
+                {hud.aliveCount}
+              </span>
+            </div>
+            <div className="h-3 w-px bg-slate-700" />
+            <div className="flex items-baseline gap-1">
+              <span className="text-[9px] font-bold uppercase text-slate-400">Killed</span>
+              <span className="font-mono text-xs font-black tabular-nums text-emerald-400">
+                {hud.kills}
+              </span>
+            </div>
+            <div className="h-3 w-px bg-slate-700" />
+            <span className="font-mono text-[10px] font-bold tabular-nums text-sky-300">
+              {mins}:{secs}
+            </span>
+          </div>
+        )}
 
-              {/* Slim Cyan/Dark Progress Bar & Live Alive/Kills/Zone Strip Under Minimap */}
-              <div className="flex w-[88px] flex-col gap-0.5 sm:w-[118px]">
-                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full bg-cyan-400"
-                    style={{ width: `${Math.max(8, Math.min(100, (hud.remainingSec / 600) * 100))}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between rounded border border-slate-700/80 bg-slate-950/90 px-1 py-0.5 font-mono text-[8px] font-bold sm:px-1.5 sm:text-[9px]">
-                  <span className="text-amber-300" title="Alive">
-                    A:{hud.aliveCount}
-                  </span>
-                  <span className="text-emerald-400" title="Kills">
-                    K:{hud.kills}
-                  </span>
-                  <span className="text-sky-300">
-                    {mins}:{secs}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between px-0.5 text-[7.5px] font-bold uppercase tracking-wider text-slate-300 sm:text-[8px]">
-                  <span className="truncate text-amber-300">
-                    Z{hud.zoneStage} {zMins}:{zSecs} · 4×4km
-                  </span>
-                  {settings.graphics.showFps && (
-                    <span className="font-mono text-emerald-300">{hud.fps}F</span>
-                  )}
-                </div>
+        {/* Squadmates 1-4 Cards (Self #1 + Squadmates #2..4) */}
+        <div className="flex flex-col gap-1">
+          <div className="flex w-32 items-center justify-between gap-1 rounded border border-amber-400/55 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-amber-400 text-[8px] font-black text-slate-950">
+                1
+              </span>
+              <span className={`truncate font-bold ${hud.knocked ? 'text-rose-400' : 'text-amber-200'}`}>
+                You
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              {hud.knocked && <span className="font-mono text-[8px] font-black text-rose-400">KNOCK</span>}
+              <div className="h-1.5 w-10 overflow-hidden rounded-sm bg-slate-800">
+                <div
+                  className={`h-full ${hud.knocked ? 'bg-rose-500' : 'bg-emerald-400'}`}
+                  style={{ width: `${hud.knocked ? hud.bleedHp : hud.hp}%` }}
+                />
               </div>
             </div>
-
-            {/* Vertical Quick Icon Rail Right of Minimap (Backpack, Full 3D Map, Settings) */}
-            <div
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-col gap-1.5"
-            >
-              <button
-                type="button"
-                onClick={() => setBagOpen((v) => !v)}
-                className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-500/70 bg-slate-950/85 text-slate-200 shadow hover:border-amber-400 hover:text-amber-300"
-                title="Backpack & Scope Optics"
-                aria-label="Open Backpack"
-              >
-                <Backpack className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenMap}
-                className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-500/70 bg-slate-950/85 text-sky-300 shadow hover:border-amber-400"
-                title="Open 3D Himachal Map"
-                aria-label="Open 3D Map"
-              >
-                <MapIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-500/70 bg-slate-950/85 text-slate-200 shadow hover:border-amber-400 hover:text-amber-300"
-                title="Settings & Controls"
-                aria-label="Settings"
-              >
-                <Settings className="h-3.5 w-3.5" />
-              </button>
-            </div>
           </div>
-        )}
 
-        {/* Squadmate HP Status (Numbered 1-4 Badges Below Minimap) */}
-        {hud.squadmates.length > 0 && (
-          <div className="flex flex-col gap-1">
-            {hud.squadmates.map((mate, idx) => {
-              const num = mate.squadNumber ?? idx + 2;
-              const badgeCls =
-                num === 2
-                  ? 'bg-sky-400 text-slate-950'
-                  : num === 3
-                  ? 'bg-emerald-400 text-slate-950'
-                  : 'bg-purple-400 text-slate-950';
-              return (
-                <div
-                  key={mate.id}
-                  className="flex w-32 items-center justify-between gap-1 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]"
-                >
-                  <div className="flex min-w-0 items-center gap-1">
-                    <span
-                      className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm text-[8px] font-black ${badgeCls}`}
-                    >
-                      {num}
-                    </span>
-                    <span
-                      className={`truncate font-bold ${
+          {hud.squadmates.map((mate, idx) => {
+            const num = mate.squadNumber ?? idx + 2;
+            const badgeCls =
+              num === 2
+                ? 'bg-sky-400 text-slate-950'
+                : num === 3
+                ? 'bg-emerald-400 text-slate-950'
+                : 'bg-purple-400 text-slate-950';
+            return (
+              <div
+                key={mate.id}
+                className="flex w-32 items-center justify-between gap-1 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]"
+              >
+                <div className="flex min-w-0 items-center gap-1">
+                  <span
+                    className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm text-[8px] font-black ${badgeCls}`}
+                  >
+                    {num}
+                  </span>
+                  <span
+                    className={`truncate font-bold ${
+                      !mate.alive
+                        ? 'text-slate-500 line-through'
+                        : mate.knocked
+                        ? 'text-rose-400'
+                        : 'text-sky-200'
+                    }`}
+                  >
+                    {mate.name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {mate.knocked && mate.alive && (
+                    <span className="font-mono text-[8px] font-black text-rose-400">KNOCK</span>
+                  )}
+                  <div className="h-1.5 w-10 overflow-hidden rounded-sm bg-slate-800">
+                    <div
+                      className={`h-full ${
                         !mate.alive
-                          ? 'text-slate-500 line-through'
+                          ? 'bg-slate-600'
                           : mate.knocked
-                          ? 'text-rose-400'
-                          : 'text-sky-200'
+                          ? 'bg-rose-500'
+                          : 'bg-emerald-400'
                       }`}
-                    >
-                      {mate.name}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {mate.knocked && mate.alive && (
-                      <span className="font-mono text-[8px] font-black text-rose-400">KNOCK</span>
-                    )}
-                    <div className="h-1.5 w-10 overflow-hidden rounded-sm bg-slate-800">
-                      <div
-                        className={`h-full ${
-                          !mate.alive
-                            ? 'bg-slate-600'
-                            : mate.knocked
-                            ? 'bg-rose-500'
-                            : 'bg-emerald-400'
-                        }`}
-                        style={{
-                          width: `${!mate.alive ? 0 : mate.knocked ? mate.bleedHp : mate.hp}%`,
-                        }}
-                      />
-                    </div>
+                      style={{
+                        width: `${!mate.alive ? 0 : mate.knocked ? mate.bleedHp : mate.hp}%`,
+                      }}
+                    />
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* TOP-CENTER: Sleek Illuminated Tick-Marked Tactical Compass */}
@@ -964,55 +756,337 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* TOP-RIGHT: Utility Buttons (Mute, Settings, Pause/Close) + Kill Feed + Voice Radio */}
+      {/* TOP-RIGHT: BGMI Quick Utility Rail + Himachal Minimap + Kill Feed + Voice Radio */}
       <div className="fixed right-2.5 top-2.5 z-10 flex flex-col items-end gap-1.5 sm:right-3 sm:top-3">
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex items-center gap-1"
-        >
-          {(useMobileControls || !isFullscreen) && (
+        <div className="flex items-start gap-1.5">
+          {/* Quick Utility Icons + Voice Channel Left of Minimap */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-col items-end gap-1"
+          >
+            <div className="flex items-center gap-1">
+              {(useMobileControls || !isFullscreen) && (
+                <button
+                  type="button"
+                  onClick={() => toggleFullscreen(isTouchDevice)}
+                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-sky-300 hover:border-amber-400"
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode'}
+                >
+                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
+                aria-label="Toggle Audio"
+                title="Speaker"
+              >
+                {muted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-amber-400" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBagOpen((v) => !v)}
+                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400 hover:text-amber-300"
+                title="Backpack & Scope Optics"
+                aria-label="Open Backpack"
+              >
+                <Backpack className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
+                aria-label="Settings"
+                title="Settings"
+              >
+                <Settings className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onPause}
+                className="flex h-7 w-7 items-center justify-center rounded border border-slate-500/80 bg-slate-950/90 text-white hover:border-amber-400"
+                aria-label="Pause or Leave Match"
+                title="Pause / Exit Menu [Esc]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Voice Channel Switcher (TEAM | ALL), Mic Toggle & Quick Voice Pack */}
+            <div className="flex items-center gap-1 rounded border border-slate-700/85 bg-slate-950/88 p-0.5 text-[9px] font-extrabold">
+              <button
+                type="button"
+                onClick={() => onChangeVoiceChannel('team')}
+                className={`rounded px-1.5 py-0.5 uppercase transition ${
+                  settings.voiceChannel === 'team'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                TEAM
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeVoiceChannel('all')}
+                className={`rounded px-1.5 py-0.5 uppercase transition ${
+                  settings.voiceChannel === 'all'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                ALL
+              </button>
+              <div className="h-3.5 w-px bg-slate-700" />
+              <button
+                type="button"
+                onClick={onToggleMic}
+                className={`flex items-center rounded px-1.5 py-0.5 ${
+                  settings.micEnabled
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300 hover:text-white'
+                }`}
+                title="Toggle Live Voice Mic"
+              >
+                {settings.micEnabled ? (
+                  <Mic className="h-3 w-3" />
+                ) : (
+                  <MicOff className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoicePackOpen((v) => !v)}
+                className={`flex items-center rounded px-1.5 py-0.5 ${
+                  voicePackOpen ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-amber-300'
+                }`}
+                title="Quick Voice Pack"
+              >
+                <MessageSquare className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenMap}
+                className="flex items-center rounded bg-slate-800 px-1.5 py-0.5 text-sky-300 hover:text-amber-300"
+                title="Open 3D Himachal Map"
+                aria-label="Open 3D Map"
+              >
+                <MapIcon className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* BGMI Top-Right Minimap Card */}
+          <div className="flex flex-col items-end gap-0.5">
             <button
               type="button"
-              onClick={() => toggleFullscreen(isTouchDevice)}
-              className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-sky-300 hover:border-amber-400"
-              aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-              title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onOpenMap}
+              className="pointer-events-auto overflow-hidden rounded border border-slate-500/75 bg-slate-950/92 p-0.5 shadow-xl transition hover:border-amber-400"
+              title="Open Full 3D Himachal Map [M]"
             >
-              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              <svg
+                width="116"
+                height="116"
+                viewBox="0 0 116 116"
+                className="block h-[82px] w-[82px] rounded-sm bg-[#111916] sm:h-[112px] sm:w-[112px]"
+              >
+                <defs>
+                  <linearGradient id="miniRelief" x1="0" y1="1" x2="1" y2="0">
+                    <stop offset="0%" stopColor="#1e562b" />
+                    <stop offset="48%" stopColor="#466c36" />
+                    <stop offset="72%" stopColor="#755c3c" />
+                    <stop offset="92%" stopColor="#d8e1ec" />
+                    <stop offset="100%" stopColor="#f8fafc" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d="M 17 24 L 35 11 L 60 8 L 88 17 L 105 37 L 110 65 L 94 80 L 89 103 L 64 110 L 43 96 L 24 90 L 11 63 L 8 39 Z"
+                  fill="url(#miniRelief)"
+                  stroke="#64748b"
+                  strokeWidth="0.7"
+                />
+                <path
+                  d="M 33 9 Q 38 45 34 65 T 60 101 L 84 110"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="1.6"
+                  strokeOpacity="0.65"
+                />
+                {hud.redZone.active && (
+                  <circle
+                    cx={redZoneMini.x}
+                    cy={redZoneMini.y}
+                    r={Math.max(4, redZoneMiniR)}
+                    fill="rgba(239, 68, 68, 0.34)"
+                    stroke="#ef4444"
+                    strokeWidth="1.2"
+                  />
+                )}
+                <circle
+                  cx={zoneMini.x}
+                  cy={zoneMini.y}
+                  r={Math.max(2, zoneMiniR)}
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="1.2"
+                  strokeDasharray="3 2"
+                />
+                <circle
+                  cx={nextZoneMini.x}
+                  cy={nextZoneMini.y}
+                  r={Math.max(2, nextZoneMiniR)}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="0.95"
+                />
+                {hud.airdrops
+                  .filter((d) => !d.looted)
+                  .map((d) => {
+                    const dp = mapWorldToMini(d.x, d.z);
+                    return (
+                      <rect
+                        key={d.id}
+                        x={dp.x - 2.1}
+                        y={dp.y - 2.1}
+                        width="4.2"
+                        height="4.2"
+                        fill="#ef4444"
+                        stroke="#38bdf8"
+                        strokeWidth="0.75"
+                      />
+                    );
+                  })}
+                {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
+                  <>
+                    <line
+                      x1={planeStartMini.x}
+                      y1={planeStartMini.y}
+                      x2={planeEndMini.x}
+                      y2={planeEndMini.y}
+                      stroke="#f59e0b"
+                      strokeWidth="1.1"
+                      strokeDasharray="3 2"
+                    />
+                    <circle
+                      cx={planeMini.x}
+                      cy={planeMini.y}
+                      r="3"
+                      fill="#f59e0b"
+                      stroke="#0f172a"
+                      strokeWidth="0.8"
+                    />
+                  </>
+                )}
+                {HIMACHAL_DROP_ZONES.map((dz) => {
+                  const p = mapWorldToMini(dz.x, dz.z);
+                  return (
+                    <g key={dz.id}>
+                      <circle cx={p.x} cy={p.y} r="1" fill="#fde68a" />
+                      <text
+                        x={p.x + 1.6}
+                        y={p.y + 1.1}
+                        fontSize="3.8"
+                        fill="#f8fafc"
+                        fontWeight="700"
+                        stroke="#020617"
+                        strokeWidth="0.35"
+                        paintOrder="stroke"
+                      >
+                        {dz.id === 'LahaulSpiti' ? 'Spiti' : dz.id}
+                      </text>
+                    </g>
+                  );
+                })}
+                {hud.nearbyFootprints.map((fp, idx) => {
+                  const fpPos = mapWorldToMini(fp.x, fp.z);
+                  return (
+                    <g key={`fp_${idx}`}>
+                      <circle cx={fpPos.x} cy={fpPos.y} r="2.1" fill="#f97316" fillOpacity="0.85" />
+                      <circle
+                        cx={fpPos.x}
+                        cy={fpPos.y}
+                        r="3.3"
+                        fill="none"
+                        stroke="#fb923c"
+                        strokeWidth="0.55"
+                      />
+                    </g>
+                  );
+                })}
+                {hud.actorsForMinimap
+                  .filter((a) => a.alive)
+                  .map((a, idx) => {
+                    const dist = Math.hypot(a.x - hud.playerX, a.z - hud.playerZ);
+                    if (!a.isTeammate && dist > 110) return null;
+                    const p = mapWorldToMini(a.x, a.z);
+                    if (a.isTeammate) {
+                      const num = a.squadNumber ?? idx + 2;
+                      return (
+                        <g key={`mm_mate_${idx}`}>
+                          <circle
+                            cx={p.x}
+                            cy={p.y}
+                            r={3}
+                            fill={a.knocked ? '#f43f5e' : '#38bdf8'}
+                            stroke="#ffffff"
+                            strokeWidth="0.5"
+                          />
+                          <text
+                            x={p.x}
+                            y={p.y + 1.1}
+                            textAnchor="middle"
+                            fontSize="3.6"
+                            fontWeight="900"
+                            fill="#020617"
+                          >
+                            {num}
+                          </text>
+                        </g>
+                      );
+                    }
+                    return <circle key={idx} cx={p.x} cy={p.y} r={1.5} fill="#ef4444" />;
+                  })}
+                <g
+                  transform={`translate(${playerMini.x}, ${playerMini.y}) rotate(${
+                    (-hud.playerYaw * 180) / Math.PI
+                  })`}
+                >
+                  <polygon
+                    points="0,-3.8 2.8,2.8 0,1.4 -2.8,2.8"
+                    fill="#facc15"
+                    stroke="#020617"
+                    strokeWidth="0.6"
+                  />
+                </g>
+              </svg>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
-            aria-label="Toggle Audio"
-          >
-            {muted ? (
-              <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5 text-amber-400" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
-            aria-label="Settings"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onPause}
-            className="flex h-7 w-7 items-center justify-center rounded border border-slate-500/80 bg-slate-950/90 text-white hover:border-amber-400"
-            aria-label="Pause or Leave Match"
-            title="Pause / Exit Menu [Esc]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+            <div className="flex w-[86px] flex-col gap-0.5 sm:w-[116px]">
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-cyan-400"
+                  style={{ width: `${Math.max(8, Math.min(100, (hud.remainingSec / 600) * 100))}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between px-0.5 text-[7.5px] font-bold uppercase tracking-wider text-slate-300 sm:text-[8px]">
+                <span className="truncate text-amber-300">
+                  Z{hud.zoneStage} {zMins}:{zSecs} · 4×4km
+                </span>
+                {settings.graphics.showFps && (
+                  <span className="font-mono text-emerald-300">{hud.fps}F</span>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Kill Feed Stacked Top-Right (matching Reference Image 1) */}
+        {/* Kill Feed Stacked Under Top-Right Minimap */}
         {killFeed.length > 0 && (
           <div className="flex flex-col items-end gap-1">
             {killFeed.slice(0, 3).map((kf) => (
@@ -1029,62 +1103,6 @@ export const GameHud: React.FC<GameHudProps> = ({
             ))}
           </div>
         )}
-
-        {/* Voice Channel Switcher (TEAM | ALL), Mic Toggle & Quick Voice Pack */}
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto flex items-center gap-1 rounded border border-slate-700/85 bg-slate-950/88 p-0.5 text-[9px] font-extrabold"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeVoiceChannel('team')}
-            className={`rounded px-1.5 py-0.5 uppercase transition ${
-              settings.voiceChannel === 'team'
-                ? 'bg-sky-500 text-slate-950'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            TEAM
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeVoiceChannel('all')}
-            className={`rounded px-1.5 py-0.5 uppercase transition ${
-              settings.voiceChannel === 'all'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            ALL
-          </button>
-          <div className="h-3.5 w-px bg-slate-700" />
-          <button
-            type="button"
-            onClick={onToggleMic}
-            className={`flex items-center rounded px-1.5 py-0.5 ${
-              settings.micEnabled
-                ? 'bg-emerald-500 text-slate-950'
-                : 'bg-slate-800 text-slate-300 hover:text-white'
-            }`}
-            title="Toggle Live Voice Mic"
-          >
-            {settings.micEnabled ? (
-              <Mic className="h-3 w-3" />
-            ) : (
-              <MicOff className="h-3 w-3" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setVoicePackOpen((v) => !v)}
-            className={`flex items-center rounded px-1.5 py-0.5 ${
-              voicePackOpen ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-amber-300'
-            }`}
-            title="Quick Voice Pack"
-          >
-            <MessageSquare className="h-3 w-3" />
-          </button>
-        </div>
 
         {voicePackOpen && (
           <div
@@ -1191,11 +1209,20 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
           <button
             type="button"
+            disabled={hud.planeJumpUnlockSec > 0}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onPlaneJump}
-            className="pointer-events-auto rounded-lg border-2 border-amber-300 bg-amber-500 px-6 py-2.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-amber-400 active:scale-95"
+            className={`pointer-events-auto rounded-lg border-2 px-6 py-2.5 text-sm font-black uppercase tracking-widest shadow-2xl ${
+              hud.planeJumpUnlockSec > 0
+                ? 'cursor-not-allowed border-slate-500 bg-slate-900/95 text-amber-300'
+                : 'border-amber-300 bg-amber-500 text-slate-950 hover:bg-amber-400 active:scale-95'
+            }`}
           >
-            {useMobileControls ? 'Jump From Plane' : 'Jump From Plane [Space]'}
+            {hud.planeJumpUnlockSec > 0
+              ? `Wait For Drop Zone (${hud.planeJumpUnlockSec}s)`
+              : useMobileControls
+              ? 'Jump From Plane'
+              : 'Jump From Plane [Space]'}
           </button>
         </div>
       )}
@@ -1350,7 +1377,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!isAirborne && !hud.inPlane && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-1.5 left-1/2 z-10 flex max-w-[94vw] origin-bottom -translate-x-1/2 scale-[0.86] flex-col items-center gap-1 sm:bottom-2.5 sm:scale-100"
+          className="fixed bottom-1.5 left-1/2 z-10 flex max-w-[94%] origin-bottom -translate-x-1/2 scale-[0.86] flex-col items-center gap-1 sm:bottom-2.5 sm:scale-100"
         >
           {/* Quick Scope Magnification Bar */}
           {scopeMenuOpen && settings.basic.quickScopeSwitch && (
@@ -1799,12 +1826,14 @@ export const GameHud: React.FC<GameHudProps> = ({
             const item = getLayout('jump');
             const sz = Math.round(48 * item.scale * mobileScale);
             const showActionText = hud.inPlane || hud.canOpenParachute;
+            const planeLocked = hud.inPlane && hud.planeJumpUnlockSec > 0;
             return (
               <button
                 type="button"
+                disabled={planeLocked}
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  onJump();
+                  if (!planeLocked) onJump();
                 }}
                 style={{
                   left: `${item.xPct}%`,
@@ -1814,15 +1843,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                   opacity: item.opacity ?? 0.92,
                   transform: 'translate(-50%, -50%)',
                 }}
-                className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 shadow-lg active:scale-95 ${
-                  showActionText
-                    ? 'border-amber-200 bg-amber-500 text-[9px] font-black uppercase text-slate-950'
-                    : presetRing
+                className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 shadow-lg ${
+                  planeLocked
+                    ? 'cursor-not-allowed border-slate-500 bg-slate-900/90 text-[10px] font-black text-amber-300'
+                    : showActionText
+                    ? 'border-amber-200 bg-amber-500 text-[9px] font-black uppercase text-slate-950 active:scale-95'
+                    : `${presetRing} active:scale-95`
                 }`}
                 aria-label={hud.inPlane ? 'Jump From Plane' : hud.canOpenParachute ? 'Open Parachute' : 'Jump'}
               >
                 {showActionText ? (
-                  hud.inPlane ? 'JUMP' : 'CHUTE'
+                  hud.inPlane ? (planeLocked ? `${hud.planeJumpUnlockSec}s` : 'JUMP') : 'CHUTE'
                 ) : (
                   <ControlButtonIcon id="jump" className="h-[62%] w-[62%]" />
                 )}

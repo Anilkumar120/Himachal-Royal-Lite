@@ -56,7 +56,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
   }, [onComplete]);
 
   return (
-    <div className="fixed inset-0 z-30 flex h-dvh w-screen flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/20 to-slate-950/88 px-5 py-6 text-slate-100 select-none sm:py-8">
+    <div className="fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/20 to-slate-950/88 px-5 py-4 text-slate-100 select-none sm:py-6">
       <div className="flex w-full max-w-5xl items-center justify-between text-[11px] font-bold uppercase tracking-widest text-slate-300">
         <span>Himachal Pradesh · 13 Districts</span>
         <span className="font-mono text-amber-300">v1.5.0</span>
@@ -76,7 +76,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
           type="button"
           onClick={() => {
             if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-              void requestAppFullscreen(false);
+              void requestAppFullscreen(true);
             }
             onComplete();
           }}
@@ -186,7 +186,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
       return;
     }
     if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-      void requestAppFullscreen(false);
+      void requestAppFullscreen(true);
     }
     setBusyAction(mode);
     try {
@@ -203,7 +203,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   const handleGuest = async () => {
     if (!checkConsent()) return;
     if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-      void requestAppFullscreen(false);
+      void requestAppFullscreen(true);
     }
     setBusyAction('guest');
     try {
@@ -228,7 +228,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex h-dvh w-screen flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-slate-950/88 p-2.5 text-slate-100 select-none sm:p-4">
+    <div className="fixed inset-0 z-20 flex h-full w-full flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-slate-950/88 p-2.5 text-slate-100 select-none sm:p-4">
       {/* Top Bar: Version + Update + PWA (Left) / Lang + Help + Repair (Right) */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">

@@ -22,15 +22,18 @@ import {
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   normalizeEquippedSkins,
+  PLANE_JUMP_LOCK_SEC,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
   type AirDropState,
   type DoorSyncState,
   type EquippedSkins,
+  type IndoorSpot,
   type LootKind,
   type LootNodeState,
   type MatchModeId,
   type MatchPhase,
+  type MatchWinnerMember,
   type PlayerPosture,
   type RedZoneState,
   type RemoteActorState,
@@ -55,6 +58,9 @@ interface ServerActor extends RemoteActorState {
   botJumpProgress: number;
   zoneDmgAccum: number;
   botStuckSec: number;
+  damageDealt: number;
+  campSpot?: IndoorSpot | null;
+  campTimerSec?: number;
   ws?: WebSocket;
   recordedResult?: boolean;
 }
@@ -95,6 +101,11 @@ interface GameRoom {
   doors: Map<string, DoorSyncState>;
   winnerId: string | null;
   winnerName: string | null;
+  mvpName?: string | null;
+  mvpKills?: number;
+  mvpDamage?: number;
+  winningTeam?: MatchWinnerMember[];
+  medals?: string[];
   lastTickMs: number;
 }
 
@@ -102,7 +113,6 @@ const TARGET_ROOM_POPULATION = 100;
 const MATCH_DURATION_SEC = 600; // 10 minutes (4 x 2:30 zones)
 const WARMUP_DURATION_SEC = 45;
 const PLANE_DURATION_SEC = 38;
-const DOOR_COUNT = HIMACHAL_DROP_ZONES.length * 3;
 
 const BOT_CALLSIGNS = [
   'ShimlaGhost', 'ManaliYeti', 'KangraFalcon', 'UnaStriker', 'HamirpurViper',
@@ -200,11 +210,10 @@ function createVehiclesForRoom(): Map<string, VehicleState> {
   return vehicles;
 }
 
-function createDoorsForRoom(): Map<string, DoorSyncState> {
+function createDoorsForRoom(doorEntries: Array<{ id: string }>): Map<string, DoorSyncState> {
   const doors = new Map<string, DoorSyncState>();
-  for (let i = 0; i < DOOR_COUNT; i++) {
-    const id = `door_${i}`;
-    doors.set(id, { id, open: false });
+  for (const d of doorEntries) {
+    doors.set(d.id, { id: d.id, open: false });
   }
   return doors;
 }
@@ -220,20 +229,34 @@ function computeZoneState(elapsedSec: number): {
     ZONE_SCHEDULE_10MIN.find((z) => clamped >= z.startSec && clamped <= z.endSec) ??
     ZONE_SCHEDULE_10MIN[ZONE_SCHEDULE_10MIN.length - 1];
   const progress = Math.max(0, Math.min(1, (clamped - cfg.startSec) / (cfg.endSec - cfg.startSec)));
-  const radius = cfg.startRadius + (cfg.endRadius - cfg.startRadius) * progress;
+  let radius = cfg.startRadius + (cfg.endRadius - cfg.startRadius) * progress;
+  let dpsOutside = cfg.dpsOutside;
+  // Final sudden-death collapse over the last 45s of Zone 4 so 100P matches never stall
+  if (clamped >= 555) {
+    const fin = Math.min(1, (clamped - 555) / 45);
+    radius = Math.max(2.5, radius * (1 - fin * 0.85));
+    dpsOutside = Math.round(cfg.dpsOutside * (1 + fin * 1.4));
+  }
   return {
     stage: cfg.stage,
     radius,
     nextRadius: cfg.endRadius,
-    dpsOutside: cfg.dpsOutside,
+    dpsOutside,
   };
 }
 
 export function attachMultiplayerServer(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
   const worldData = buildWorldCollisionData();
-  const walkHeightAt = (x: number, z: number): number => {
-    const padY = getFloorPadHeightAt(x, z, worldData.floorPads);
+  const doorEntries: Array<{ id: string; x: number; y: number; z: number }> = [
+    ...worldData.houses.map((h) => ({ id: h.doorId, x: h.doorX, y: h.doorY, z: h.doorZ })),
+    ...worldData.warehouses.flatMap((w) => [
+      { id: w.frontDoorId, x: w.frontDoorX, y: w.frontDoorY, z: w.frontDoorZ },
+      { id: w.backDoorId, x: w.backDoorX, y: w.backDoorY, z: w.backDoorZ },
+    ]),
+  ];
+  const walkHeightAt = (x: number, z: number, currentY?: number): number => {
+    const padY = getFloorPadHeightAt(x, z, worldData.floorPads, currentY);
     const groundY = surfaceHeightAt(x, z);
     return padY !== null ? Math.max(padY, groundY) : groundY;
   };
@@ -304,9 +327,14 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       actors: new Map(),
       vehicles: createVehiclesForRoom(),
       loot: createLootForRoom(),
-      doors: createDoorsForRoom(),
+      doors: createDoorsForRoom(doorEntries),
       winnerId: null,
       winnerName: null,
+      mvpName: null,
+      mvpKills: 0,
+      mvpDamage: 0,
+      winningTeam: [],
+      medals: [],
       lastTickMs: Date.now(),
     };
 
@@ -351,9 +379,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         : `${BOT_CALLSIGNS[i % BOT_CALLSIGNS.length]}${Math.floor(i / BOT_CALLSIGNS.length) || ''}`;
 
       const botLevel = Math.max(1, Math.min(100, room.targetLevel + ((i % 7) - 3)));
-      // ~85% bots stagger jumps across route 8%..92%, ~15% ride all the way to route destination (0.995)
+      // Strictly respect 10s plane wait before any bot jumps; ~15% ride to final drop point
+      const minBotJump = PLANE_JUMP_LOCK_SEC / PLANE_DURATION_SEC + 0.02;
       const botJumpProgress =
-        i % 7 === 0 ? 0.996 : 0.08 + ((teamSeed * 0.137 + (i % 5) * 0.02) % 0.84);
+        i % 7 === 0 ? 0.996 : Math.min(0.94, minBotJump + ((teamSeed * 0.137 + (i % 5) * 0.02) % (0.9 - minBotJump)));
       room.actors.set(id, {
         id,
         teamId,
@@ -380,6 +409,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         weapon,
         peekLean: 0,
         kills: 0,
+        damageDealt: 0,
+        campSpot: null,
+        campTimerSec: 0,
         patrolTargetX: (Math.random() - 0.5) * 34,
         patrolTargetZ: -12 + (Math.random() - 0.5) * 34,
         fireCooldownMs: 900 + (i % 15) * 240,
@@ -436,7 +468,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
 
   function checkTeamVictory(room: GameRoom): void {
     if (room.phase !== 'active') return;
-    const aliveActors = Array.from(room.actors.values()).filter((a) => a.alive);
+    const allActors = Array.from(room.actors.values());
+    const aliveActors = allActors.filter((a) => a.alive);
     const livingTeams = new Set(aliveActors.map((a) => a.teamId));
     if (livingTeams.size <= 1 && aliveActors.length > 0) {
       const winTeamId = aliveActors[0].teamId;
@@ -444,6 +477,40 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       const leadHuman = aliveActors.find((a) => !a.isBot) ?? aliveActors[0];
       room.winnerId = leadHuman.id;
       room.winnerName = leadHuman.name;
+
+      // Determine Match MVP across all participants by kills * 120 + damageDealt
+      const mvpPool = allActors
+        .slice()
+        .sort((a, b) => (b.kills * 120 + b.damageDealt) - (a.kills * 120 + a.damageDealt));
+      const mvpActor = mvpPool[0] ?? leadHuman;
+      room.mvpName = mvpActor.name;
+      room.mvpKills = mvpActor.kills;
+      room.mvpDamage = Math.round(mvpActor.damageDealt);
+
+      const squadActors = allActors
+        .filter((a) => a.teamId === winTeamId)
+        .slice(0, 4);
+      room.winningTeam = squadActors.map((m) => ({
+        id: m.id,
+        name: m.name,
+        kills: m.kills,
+        damageDealt: Math.round(m.damageDealt),
+        alive: m.alive,
+        isMvp: m.id === mvpActor.id,
+        isLocal: false,
+        creatureId: m.creatureId,
+        skinId: m.skinId,
+        equippedSkins: m.equippedSkins,
+      }));
+      const medals = ['Winner Winner Sher-e-Himachal', `MVP: ${mvpActor.name}`];
+      if (squadActors.length > 1 && squadActors.every((m) => m.alive)) {
+        medals.push('Full Squad Unbroken');
+      }
+      if (mvpActor.damageDealt >= 300) {
+        medals.push('Sharpshooter');
+      }
+      room.medals = medals;
+
       for (const a of room.actors.values()) {
         if (!a.isBot && a.teamId === winTeamId) {
           finalizePlayer(a, true, 1);
@@ -541,7 +608,11 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     }
 
     if (target.knocked) {
-      target.bleedHp = Math.max(0, target.bleedHp - Math.round(rawDamage));
+      const knockDmg = Math.round(rawDamage);
+      if (attacker && attacker.id !== target.id) {
+        attacker.damageDealt += knockDmg;
+      }
+      target.bleedHp = Math.max(0, target.bleedHp - knockDmg);
       if (target.bleedHp <= 0) {
         eliminateActor(room, attackerId, target, weaponName);
       } else if (!target.isBot && target.ws && target.ws.readyState === WebSocket.OPEN) {
@@ -565,7 +636,11 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       target.armor = Math.max(0, target.armor - absorbed);
       dmg -= absorbed * 0.7;
     }
-    target.hp = Math.max(0, target.hp - Math.round(dmg));
+    const dealt = Math.round(dmg);
+    if (attacker && attacker.id !== target.id) {
+      attacker.damageDealt += dealt;
+    }
+    target.hp = Math.max(0, target.hp - dealt);
 
     if (target.hp <= 0) {
       // Check if an un-knocked teammate is alive to allow BGMI Knockdown
@@ -743,6 +818,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           weapon: sanitizeWeapon(msg.weapon ?? user?.preferredWeapon),
           peekLean: 0,
           kills: 0,
+          damageDealt: 0,
           patrolTargetX: sx,
           patrolTargetZ: sz,
           fireCooldownMs: 0,
@@ -787,6 +863,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       }
 
       if (msg.type === 'plane:jump' && currentRoom.matchPhase === 'plane' && actor.inPlane) {
+        if (currentRoom.planeProgress * PLANE_DURATION_SEC < PLANE_JUMP_LOCK_SEC) {
+          return;
+        }
         actor.inPlane = false;
         actor.parachuting = false;
         actor.x = currentRoom.planeX;
@@ -1169,15 +1248,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
 
                 for (const target of aliveActors) {
                   if (target.inPlane || target.parachuting) continue;
-                  // Shelter inside Pahadi houses
-                  const insideHouse = HIMACHAL_DROP_ZONES.some((d) =>
-                    [
-                      { hx: d.x - 25, hz: d.z + 17 },
-                      { hx: d.x + 25, hz: d.z - 19 },
-                      { hx: d.x - 19, hz: d.z - 25 },
-                    ].some((h) => Math.hypot(target.x - h.hx, target.z - h.hz) < 4.5)
-                  );
-                  if (insideHouse) continue;
+                  // Real indoor roof cover across houses, 2F rooms, warehouses & watchtowers
+                  if (getFloorPadHeightAt(target.x, target.z, worldData.floorPads, target.y) !== null) continue;
                   const distShell = Math.hypot(target.x - bx, target.z - bz);
                   if (distShell < 14) {
                     applyDamage(
@@ -1252,10 +1324,26 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 );
                 actor.x = landed.x;
                 actor.z = landed.z;
-                actor.y = walkHeightAt(actor.x, actor.z);
+                actor.y = walkHeightAt(actor.x, actor.z, floor);
                 actor.parachuting = false;
                 actor.patrolTargetX = actor.x + (Math.random() - 0.5) * 28;
                 actor.patrolTargetZ = actor.z + (Math.random() - 0.5) * 28;
+                if (i % 3 === 0 && worldData.indoorSpots.length > 0) {
+                  let bestSpot: IndoorSpot | null = null;
+                  let bestD = 105;
+                  for (const sp of worldData.indoorSpots) {
+                    const ds = Math.hypot(sp.x - actor.x, sp.z - actor.z);
+                    const dzDist = Math.hypot(sp.x - room.zoneX, sp.z - room.zoneZ);
+                    if (ds < bestD && dzDist < room.zoneRadius * 0.9) {
+                      bestD = ds;
+                      bestSpot = sp;
+                    }
+                  }
+                  if (bestSpot) {
+                    actor.campSpot = bestSpot;
+                    actor.campTimerSec = 22 + (i % 14);
+                  }
+                }
               }
               continue;
             }
@@ -1282,13 +1370,25 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
 
             if (actor.isBot && !actor.knocked && !actor.inPlane && !actor.parachuting) {
-              const endgameAggro = aliveActors.length <= 16 || room.elapsedSec > 270;
+              const endgameAggro = aliveActors.length <= 18 || room.elapsedSec >= 270;
+              if (endgameAggro) {
+                actor.campSpot = null;
+              }
+              if (actor.campSpot) {
+                actor.campTimerSec = Math.max(0, (actor.campTimerSec ?? 0) - dt);
+                const spotZone = Math.hypot(actor.campSpot.x - room.zoneX, actor.campSpot.z - room.zoneZ);
+                if (spotZone > room.zoneRadius * 0.88 || (actor.campTimerSec ?? 0) <= 0) {
+                  actor.campSpot = null;
+                  actor.posture = 'stand';
+                }
+              }
+
               const knockedMate = aliveActors.find(
                 (m) => m.id !== actor.id && m.teamId === actor.teamId && m.knocked && !m.inPlane
               );
 
               let nearestEnemy: ServerActor | null = null;
-              let nearestDist = endgameAggro ? 320 : 90;
+              let nearestDist = endgameAggro ? 380 : 90;
               for (let j = 0; j < aliveActors.length; j++) {
                 const other = aliveActors[j];
                 if (!other.alive || other.teamId === actor.teamId || other.parachuting || other.inPlane) continue;
@@ -1311,9 +1411,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                   }
                 }
               } else if (distFromZone > room.zoneRadius * 0.65) {
-                actor.patrolTargetX = room.zoneX + (Math.random() - 0.5) * Math.min(24, room.zoneRadius * 0.36);
-                actor.patrolTargetZ = room.zoneZ + (Math.random() - 0.5) * Math.min(24, room.zoneRadius * 0.36);
-              } else if (nearestEnemy && nearestDist > 16) {
+                actor.campSpot = null;
+                actor.posture = 'stand';
+                actor.patrolTargetX = room.zoneX + (Math.random() - 0.5) * Math.min(20, room.zoneRadius * 0.32);
+                actor.patrolTargetZ = room.zoneZ + (Math.random() - 0.5) * Math.min(20, room.zoneRadius * 0.32);
+              } else if (actor.campSpot && !endgameAggro) {
+                actor.patrolTargetX = actor.campSpot.x;
+                actor.patrolTargetZ = actor.campSpot.z;
+                actor.posture =
+                  Math.hypot(actor.campSpot.x - actor.x, actor.campSpot.z - actor.z) < 2.2 ? 'crouch' : 'stand';
+              } else if (nearestEnemy && (nearestDist > 12 || endgameAggro)) {
+                actor.posture = 'stand';
                 actor.patrolTargetX = nearestEnemy.x;
                 actor.patrolTargetZ = nearestEnemy.z;
               } else if (actor.teamId === 'team_player') {
@@ -1327,11 +1435,20 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 actor.patrolTargetZ = room.zoneZ + (Math.random() - 0.5) * Math.min(90, room.zoneRadius * 0.68);
               }
 
+              // Bots auto-open doors along their path
+              for (const de of doorEntries) {
+                const ds = room.doors.get(de.id);
+                if (ds && !ds.open && Math.hypot(de.x - actor.x, de.z - actor.z) < 2.6 && Math.abs(actor.y - (de.y - 1.2)) < 3.0) {
+                  ds.open = true;
+                  broadcast(room, { type: 'door:updated', doorId: de.id, open: true });
+                }
+              }
+
               const dx = actor.patrolTargetX - actor.x;
               const dz = actor.patrolTargetZ - actor.z;
               const len = Math.hypot(dx, dz) || 1;
               if (len > 1.8) {
-                const speed = nearestEnemy ? (endgameAggro ? 6.2 : 5.6) : 4.8;
+                const speed = nearestEnemy ? (endgameAggro ? 6.4 : 5.6) : 4.8;
                 const jitter = Math.sin(room.elapsedSec * 1.3 + actor.botJumpProgress * 20) * 0.16;
                 let dirX = dx / len - (dz / len) * jitter;
                 let dirZ = dz / len + (dx / len) * jitter;
@@ -1365,7 +1482,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 }
                 actor.x = movedBot.x;
                 actor.z = movedBot.z;
-                actor.y = walkHeightAt(actor.x, actor.z);
+                actor.y = walkHeightAt(actor.x, actor.z, actor.y);
               }
 
               // Bots loot nearby unclaimed Death Boxes!
@@ -1383,7 +1500,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
               const tier = getMatchTierForLevel(room.targetLevel);
               if (
                 nearestEnemy &&
-                nearestDist <= 72 &&
+                nearestDist <= (endgameAggro ? 92 : 74) &&
                 hasLineOfSight(
                   worldData.colliders,
                   isDoorOpen,
@@ -1398,7 +1515,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 actor.yaw = Math.atan2(nearestEnemy.x - actor.x, nearestEnemy.z - actor.z);
                 actor.fireCooldownMs -= dt * 1000;
                 if (actor.fireCooldownMs <= 0) {
-                  actor.fireCooldownMs = tier.botReactionMs + Math.random() * 680;
+                  actor.fireCooldownMs = tier.botReactionMs + Math.random() * (endgameAggro ? 480 : 680);
                   const aimLen = Math.hypot(
                     nearestEnemy.x - actor.x,
                     nearestEnemy.y - actor.y,
@@ -1415,9 +1532,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                     dz: (nearestEnemy.z - actor.z) / aimLen,
                     weapon: actor.weapon,
                   });
-                  const hitProb = nearestEnemy.isBot ? tier.botAccuracy * 1.4 : tier.botAccuracy;
+                  const hitProb = nearestEnemy.isBot ? Math.min(0.85, tier.botAccuracy * (endgameAggro ? 1.85 : 1.45)) : tier.botAccuracy;
                   if (Math.random() < hitProb) {
-                    applyDamage(room, actor.id, nearestEnemy, 8 + Math.floor(room.targetLevel / 20), WEAPON_SPECS[actor.weapon].name);
+                    applyDamage(room, actor.id, nearestEnemy, 10 + Math.floor(room.targetLevel / 18), WEAPON_SPECS[actor.weapon].name);
                   }
                 }
               } else {
@@ -1496,11 +1613,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           weapon: a.weapon,
           peekLean: Math.round(a.peekLean * 100) / 100,
           kills: a.kills,
+          damageDealt: Math.round(a.damageDealt),
         })),
         vehicles: Array.from(room.vehicles.values()),
         doors: Array.from(room.doors.values()),
         winnerId: room.winnerId,
         winnerName: room.winnerName,
+        mvpName: room.mvpName,
+        mvpKills: room.mvpKills,
+        mvpDamage: room.mvpDamage,
+        winningTeam: room.winningTeam,
+        medals: room.medals,
       };
 
       broadcast(room, { type: 'snapshot', snapshot });

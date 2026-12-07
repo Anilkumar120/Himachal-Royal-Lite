@@ -26,7 +26,7 @@ export default defineConfig(() => {
             client_mode: 'focus-existing',
           },
           prefer_related_applications: false,
-          orientation: 'any',
+          orientation: 'landscape',
           start_url: '/',
           scope: '/',
           icons: [

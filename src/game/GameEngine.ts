@@ -11,29 +11,41 @@ import {
   PLANE_FLIGHT_METERS,
   getDistrictAt,
   groundHeightAt,
+  riverCenterXAtZ,
   surfaceHeightAt,
 } from '../shared/terrainMath.ts';
 import {
   ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
+  ATTACHMENT_CATALOG,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
+  DEFAULT_EQUIPPED_ATTACHMENTS,
   DEFAULT_EQUIPPED_SKINS,
   DEFAULT_GAME_SETTINGS,
+  DEFAULT_VEHICLE_SKIN,
+  getAttachmentSpec,
   getMatchTierForLevel,
   HIMACHAL_DROP_ZONES,
+  isShotgunCategory,
+  isSniperCategory,
   MATCH_MODES,
   normalizeEquippedSkins,
   PLANE_DURATION_SEC,
   PLANE_JUMP_LOCK_SEC,
   PRIMARY_WEAPON_IDS,
   SCOPE_MAGNIFICATIONS,
+  SIDEARM_WEAPON_IDS,
+  VEHICLE_SPEC_MAP,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
   type ActiveWeaponSlot,
   type AirDropState,
+  type AttachmentId,
+  type AttachmentSlot,
   type CreatureId,
   type DoorSyncState,
+  type EquippedAttachments,
   type EquippedSkins,
   type EquippedWeaponSlots,
   type FootprintRadarItem,
@@ -59,6 +71,7 @@ import {
   type ScopeMagnification,
   type ScopeSensitivityMap,
   type TacticalMarker,
+  type VehicleKind,
   type VehicleState,
   type VibrationSettings,
   type WeaponId,
@@ -76,6 +89,7 @@ import {
   type CharacterRig,
   type PetRig,
 } from './characters.ts';
+import { getVehicleSeatLocalOffsets, type VehicleRig } from './vehicles.ts';
 import {
   buildHimachalLandmarks,
   getFloorPadHeightAt,
@@ -85,6 +99,7 @@ import {
   type WorldDecorations,
 } from './landmarks.ts';
 import {
+  findVaultableWindowAhead,
   hasLineOfSight as sharedHasLineOfSight,
   moveWithCollisions as sharedMoveWithCollisions,
   raycastWorldObstacle as sharedRaycastWorldObstacle,
@@ -163,6 +178,13 @@ export interface HudSnapshot {
   nearbyVehicle: VehicleState | null;
   nearbyDoor: { id: string; open: boolean } | null;
   vehicleSpeedKmh: number;
+  vehicleSeatIndex: number;
+  nearFuelStation: boolean;
+  isSwimming: boolean;
+  jerryCans: number;
+  repairKits: number;
+  attachments: EquippedAttachments;
+  availableAttachments: AttachmentId[];
   district: HimachalDistrict;
   matchMode: MatchModeId;
   playerLevel: number;
@@ -312,6 +334,7 @@ export class GameEngine {
   private decorations!: WorldDecorations;
   private colliders: ColliderBox[] = [];
   private floorPads: WalkableFloorPad[] = [];
+  private fuelStations: Array<{ x: number; z: number }> = [];
   private doors: InteractiveDoor[] = [];
   private doorMap = new Map<string, InteractiveDoor>();
   private sunLight!: THREE.DirectionalLight;
@@ -331,6 +354,8 @@ export class GameEngine {
   private snowPositions!: Float32Array;
 
   private localRig!: CharacterRig;
+  private lobbyGarageRig: VehicleRig | null = null;
+  private lobbyGarageKind: VehicleKind | null = null;
   private lobbyShowcaseGroup?: THREE.Group;
   private lobbyRimLight: THREE.PointLight | null = null;
   private lobbyGoldEdgeMat: THREE.MeshStandardMaterial | null = null;
@@ -373,7 +398,10 @@ export class GameEngine {
   private localPet: PetId = 'snow_leopard';
   private localPetVariant: PetVariantId = 'snow';
   private rigPool: PooledRigSlot[] = [];
-  private vehicleMeshes = new Map<string, { group: THREE.Group; state: VehicleState }>();
+  private vehicleMeshes = new Map<
+    string,
+    { rig: VehicleRig; state: VehicleState; speed: number; steer: number; flyAltVel: number }
+  >();
   private airDropRigs = new Map<string, { state: AirDropState; rig: AirDropRig }>();
   private animals: AnimalRig[] = [];
   private lootMeshes = new Map<string, { group: THREE.Group; data: LootNodeState }>();
@@ -465,8 +493,12 @@ export class GameEngine {
   private pitch = -0.18;
   private parachuting = false;
   private posture: PlayerPosture = 'stand';
+  private isSwimming = false;
   private activeVehicleId: string | null = null;
+  private activeSeatIndex = 0;
   private vehicleSpeed = 0;
+  private vehicleSteer = 0;
+  private vehicleFlyAltVel = 0;
   private hp = 100;
   private armor = 30;
   private kills = 0;
@@ -485,18 +517,7 @@ export class GameEngine {
   private weapon: WeaponId = 'm416lite';
   private weaponSlots: EquippedWeaponSlots = { slot1: null, slot2: null, slot3: null };
   private activeSlot: ActiveWeaponSlot = 1;
-  private mags: Record<WeaponId, number> = {
-    akm47: 30,
-    m416lite: 36,
-    scarl: 30,
-    ump45: 35,
-    m249: 100,
-    s12k: 8,
-    kar98k: 5,
-    awm: 5,
-    p92: 15,
-    knife: 0,
-  };
+  private mags: Record<WeaponId, number> = this.buildFullMagMap();
   private reserveAmmo = 120;
   private medkits = 0;
   private firstAids = 0;
@@ -512,9 +533,52 @@ export class GameEngine {
   private hasScope4x = false;
   private hasComp = false;
   private hasExtMag = false;
+  private attachments: EquippedAttachments = { ...DEFAULT_EQUIPPED_ATTACHMENTS };
+  private availableAttachments = new Set<AttachmentId>(['red_dot']);
+  private equippedVehicleSkins: Record<string, string> = {};
+  private jerryCans = 0;
+  private repairKits = 0;
   private fragCount = 0;
   private smokeCount = 0;
   private vehicleHitCooldowns = new Map<string, number>();
+
+  private buildFullMagMap(): Record<WeaponId, number> {
+    const map = {} as Record<WeaponId, number>;
+    for (const id of ALL_WEAPON_IDS) {
+      map[id] = WEAPON_SPECS[id].magSize;
+    }
+    return map;
+  }
+
+  private buildDefaultVehicleState(
+    id: string,
+    kind: VehicleKind,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    skinId?: string
+  ): VehicleState {
+    const spec = VEHICLE_SPEC_MAP[kind] ?? VEHICLE_SPEC_MAP.uaz_closed;
+    return {
+      id,
+      kind,
+      x,
+      y,
+      z,
+      yaw,
+      driverId: null,
+      hp: spec.maxHp,
+      maxHp: spec.maxHp,
+      fuel: spec.fuelCapacity,
+      engineOn: true,
+      headlightsOn: false,
+      braking: false,
+      tyres: Array.from({ length: Math.max(0, spec.tyreCount) }, () => true),
+      passengers: Array.from({ length: Math.max(1, spec.seats) }, () => null),
+      skinId: skinId ?? this.equippedVehicleSkins[kind] ?? DEFAULT_VEHICLE_SKIN,
+    };
+  }
 
   private reloadTimerMs = 0;
   private fireCooldownMs = 0;
@@ -523,6 +587,17 @@ export class GameEngine {
   private hitmarkerTimer = 0;
   private muzzleTimer = 0;
   private autoOpenedDoors = new Set<string>();
+  private vaultState: {
+    startX: number;
+    startY: number;
+    startZ: number;
+    peakY: number;
+    endX: number;
+    endY: number;
+    endZ: number;
+    t: number;
+    dur: number;
+  } | null = null;
 
   // 100-Player 10-Min 4-Zone State + Air Drops + Red Zone + Spatial Radar
   private zoneStage: 1 | 2 | 3 | 4 = 1;
@@ -640,6 +715,7 @@ export class GameEngine {
     );
     this.colliders = this.decorations.colliders;
     this.floorPads = this.decorations.floorPads;
+    this.fuelStations = this.decorations.fuelStations;
     this.doors = this.decorations.doors;
     this.doors.forEach((door) => this.doorMap.set(door.id, door));
 
@@ -724,11 +800,13 @@ export class GameEngine {
     );
     goldEdge.rotation.x = -Math.PI / 2;
     goldEdge.position.y = 0.092;
-    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 0.95, 11, 1.6);
-    sunsetRimLight.position.set(1.8, 2.2, 2.4);
-    const frontFillLight = new THREE.PointLight(0xfff5e4, 0.72, 11, 1.5);
-    frontFillLight.position.set(-0.4, 2.0, -3.2);
-    pedGroup.add(roadPad, roadInner, goldEdge, sunsetRimLight, frontFillLight);
+    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 1.05, 11, 1.6);
+    sunsetRimLight.position.set(1.6, 2.3, 2.4);
+    const frontKeyLight = new THREE.PointLight(0xfff1de, 0.95, 12, 1.5);
+    frontKeyLight.position.set(-1.6, 2.45, -2.9);
+    const sideFillLight = new THREE.PointLight(0xcbe4ff, 0.52, 11, 1.5);
+    sideFillLight.position.set(2.0, 1.85, -2.4);
+    pedGroup.add(roadPad, roadInner, goldEdge, sunsetRimLight, frontKeyLight, sideFillLight);
     pedGroup.visible = false;
     this.scene.add(pedGroup);
     this.lobbyShowcaseGroup = pedGroup;
@@ -1010,19 +1088,24 @@ export class GameEngine {
     const prevStage = this.lobbyStage;
     this.lobbyStage = stage;
     const showShowcase = this.mode === 'title' && stage === 'lobby';
+    const showingGarage = showShowcase && Boolean(this.lobbyGarageRig?.root.visible);
     if (this.lobbyShowcaseGroup) {
       this.lobbyShowcaseGroup.visible = showShowcase;
     }
+    if (this.lobbyGarageRig && !showShowcase) {
+      this.lobbyGarageRig.root.visible = false;
+    }
     if (this.localRig && this.mode === 'title') {
-      this.localRig.root.visible = showShowcase;
+      this.localRig.root.visible = showShowcase && !showingGarage;
       this.localRig.setPosture('stand');
       this.localRig.setKnockState(false);
       this.localRig.setParachuteOpen(false);
       this.localRig.setUnarmed(false);
-      this.localRig.setGearLevels(2, 0, 1, false);
+      this.localRig.setLobbyPose(showShowcase);
+      this.applyLobbyGearLevels();
     }
     if (this.lobbyPetRig) {
-      this.lobbyPetRig.root.visible = showShowcase;
+      this.lobbyPetRig.root.visible = showShowcase && !showingGarage;
     }
     if (showShowcase && prevStage !== 'lobby') {
       this.lobbyFocus = 'hero';
@@ -1086,6 +1169,56 @@ export class GameEngine {
       { rimIntensity: 1.4, goldEmissive: 0.32 },
       { rimIntensity: 0.95, goldEmissive: 0.18, duration: 0.65, ease: 'power2.out', overwrite: 'auto' }
     );
+  }
+
+  public previewGarageVehicle(kind: VehicleKind | null, skinId?: string): void {
+    if (!kind) {
+      if (this.lobbyGarageRig) {
+        this.lobbyGarageRig.root.visible = false;
+      }
+      this.lobbyGarageKind = null;
+      if (this.mode === 'title' && this.lobbyStage === 'lobby') {
+        if (this.localRig) this.localRig.root.visible = true;
+        if (this.lobbyPetRig) this.lobbyPetRig.root.visible = true;
+        this.setLobbyCameraFocus('hero');
+      }
+      return;
+    }
+
+    const resolvedSkin = skinId ?? this.equippedVehicleSkins[kind] ?? DEFAULT_VEHICLE_SKIN;
+    if (!this.lobbyGarageRig || this.lobbyGarageKind !== kind) {
+      if (this.lobbyGarageRig) {
+        this.scene.remove(this.lobbyGarageRig.root);
+      }
+      this.lobbyGarageRig = createVehicleGroup(kind, this.settings.quality !== 'lite', resolvedSkin);
+      this.lobbyGarageKind = kind;
+      this.scene.add(this.lobbyGarageRig.root);
+    } else {
+      this.lobbyGarageRig.setSkin(resolvedSkin);
+    }
+
+    const pedX = this.lobbyShowcaseGroup?.position.x ?? 18;
+    const pedY = (this.lobbyShowcaseGroup?.position.y ?? 14) + 0.095;
+    const pedZ = this.lobbyShowcaseGroup?.position.z ?? -14;
+    this.lobbyGarageRig.root.position.set(pedX, pedY, pedZ);
+    this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.35;
+    this.lobbyGarageRig.root.scale.setScalar(0.82);
+    this.lobbyGarageRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby';
+
+    if (this.localRig && this.mode === 'title') this.localRig.root.visible = false;
+    if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+
+    gsap.to(this.lobbyCamState, {
+      dist: 5.6,
+      height: 2.15,
+      camXOff: -0.22,
+      lookXOff: 0,
+      lookYOff: 0.72,
+      fov: 54,
+      duration: 0.65,
+      ease: 'power3.out',
+      overwrite: 'auto',
+    });
   }
 
   public setLobbyParallax(normX: number, normY: number): void {
@@ -1260,7 +1393,9 @@ export class GameEngine {
     equippedSkins?: Partial<EquippedSkins>,
     petId?: PetId,
     petVariant?: PetVariantId,
-    preferredWeapon?: WeaponId
+    preferredWeapon?: WeaponId,
+    attachments?: EquippedAttachments,
+    vehicleSkins?: Record<string, string>
   ): void {
     const changed =
       this.localSkin !== skinId ||
@@ -1277,11 +1412,23 @@ export class GameEngine {
     if (equippedSkins) {
       this.localEquippedSkins = normalizeEquippedSkins(equippedSkins);
     }
+    if (attachments) {
+      this.attachments = { ...attachments };
+      this.syncScopeAndModsFromAttachments();
+    }
+    if (vehicleSkins) {
+      this.equippedVehicleSkins = { ...vehicleSkins };
+      if (this.lobbyGarageRig && this.lobbyGarageKind) {
+        this.lobbyGarageRig.setSkin(this.equippedVehicleSkins[this.lobbyGarageKind] ?? DEFAULT_VEHICLE_SKIN);
+      }
+    }
     this.localRig?.setAppearance(skinId, creatureId, this.localEquippedSkins);
     this.localRig?.setFacePhoto(faceDataUrl);
     if (preferredWeapon && this.mode === 'title') {
       this.weapon = preferredWeapon;
-      this.localRig?.setWeaponVisual(preferredWeapon);
+      this.localRig?.setWeaponVisual(preferredWeapon, this.attachments);
+    } else if (attachments && this.mode === 'title') {
+      this.localRig?.setWeaponVisual(this.weapon, this.attachments);
     }
 
     if (petId !== undefined || petVariant !== undefined) {
@@ -1298,9 +1445,22 @@ export class GameEngine {
       }
     }
 
-    if (changed && this.mode === 'title' && this.lobbyStage === 'lobby') {
-      this.triggerEquipFlourish();
+    if (this.mode === 'title' && this.lobbyStage === 'lobby') {
+      this.localRig?.setLobbyPose(true);
+      this.applyLobbyGearLevels();
+      if (changed) {
+        this.triggerEquipFlourish();
+      }
     }
+  }
+
+  private applyLobbyGearLevels(): void {
+    if (!this.localRig) return;
+    const showHelm =
+      this.localCreature === 'survivor_classic' ||
+      this.localEquippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet;
+    const showBag = this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0;
+    this.localRig.setGearLevels(0, showHelm ? 3 : 0, showBag, false);
   }
 
   private getRenderedTerrainHeightAt(x: number, z: number): number {
@@ -1354,6 +1514,8 @@ export class GameEngine {
     initialLoot?: LootNodeState[];
     initialVehicles?: VehicleState[];
     initialDoors?: DoorSyncState[];
+    attachments?: EquippedAttachments;
+    vehicleSkins?: Record<string, string>;
   }): void {
     this.isOffline = params.offline;
     this.modeVariant = params.modeVariant ?? 'classic';
@@ -1369,9 +1531,18 @@ export class GameEngine {
       params.faceDataUrl,
       params.equippedSkins,
       params.petId,
-      params.petVariant
+      params.petVariant,
+      undefined,
+      params.attachments,
+      params.vehicleSkins
     );
 
+    if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
+    this.lobbyGarageKind = null;
+    this.localRig?.setLobbyPose(false);
+    for (const slot of this.rigPool) {
+      slot.rig.setLobbyPose(false);
+    }
     if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
     if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
     this.victoryActive = false;
@@ -1457,7 +1628,13 @@ export class GameEngine {
     this.vy = 0;
     this.pitch = -0.06;
     this.activeVehicleId = null;
+    this.activeSeatIndex = 0;
     this.vehicleSpeed = 0;
+    this.vehicleSteer = 0;
+    this.vehicleFlyAltVel = 0;
+    this.isSwimming = false;
+    this.localRig.setSeated(false);
+    this.localRig.setSwimming(false);
     this.hp = 100;
     this.kills = 0;
     this.localDamageDealt = 0;
@@ -1470,7 +1647,7 @@ export class GameEngine {
     this.peekLean = 0;
     this.outsideZoneAccum = 0;
 
-    // Reset Gear: Classic BR drops empty-handed (0 guns, 0 vest/helmet/bag/meds/nades); TDM/Training spawn kitted
+    // Reset Gear: Classic BR drops empty-handed (0 guns, 0 vest/helmet/bag/meds/nades/attachments); TDM/Training spawn kitted
     if (isClassicUnarmed) {
       this.weaponSlots = { slot1: null, slot2: null, slot3: null };
       this.activeSlot = 0;
@@ -1483,6 +1660,10 @@ export class GameEngine {
       this.hasScope4x = false;
       this.hasComp = false;
       this.hasExtMag = false;
+      this.availableAttachments.clear();
+      this.attachments = { optic: null, muzzle: null, grip: null, magazine: null, stock: null };
+      this.jerryCans = 0;
+      this.repairKits = 0;
       this.fragCount = 0;
       this.smokeCount = 0;
       this.medkits = 0;
@@ -1506,9 +1687,17 @@ export class GameEngine {
       this.helmetLevel = 3;
       this.helmetHp = 100;
       this.bagLevel = 3;
-      this.hasScope4x = true;
-      this.hasComp = true;
-      this.hasExtMag = true;
+      this.availableAttachments = new Set(ATTACHMENT_CATALOG.map((a) => a.id));
+      this.attachments = {
+        optic: params.attachments?.optic ?? 'red_dot',
+        muzzle: params.attachments?.muzzle ?? 'compensator',
+        grip: params.attachments?.grip ?? 'vertical_foregrip',
+        magazine: params.attachments?.magazine ?? 'ext_quickdraw_mag',
+        stock: params.attachments?.stock ?? 'tactical_stock',
+      };
+      this.syncScopeAndModsFromAttachments();
+      this.jerryCans = isTraining ? 5 : 1;
+      this.repairKits = isTraining ? 5 : 1;
       this.fragCount = isTraining ? 9 : 2;
       this.smokeCount = isTraining ? 9 : 2;
       this.medkits = isTraining ? 9 : 2;
@@ -1520,14 +1709,17 @@ export class GameEngine {
       this.boostHealAccum = 0;
       this.reserveAmmo = isTraining ? 999 : 400;
       this.localRig.setUnarmed(false);
-      this.localRig.setWeaponVisual(primary1);
+      this.localRig.setWeaponVisual(primary1, this.attachments);
       this.localRig.setGearLevels(3, 3, 3, true);
     }
     this.localRig.setKnockState(false);
     this.localRig.setPosture('stand');
     this.localRig.setPeekLean(0);
 
-    this.mags = { akm47: 30, m416lite: 36, scarl: 30, ump45: 35, m249: 100, s12k: 8, kar98k: 5, awm: 5, p92: 15, knife: 0 };
+    this.mags = this.buildFullMagMap();
+    if (!isClassicUnarmed) {
+      this.mags[this.weapon] = this.getEffectiveMagSize(this.weapon);
+    }
     this.reloadTimerMs = 0;
     this.scoped = false;
     this.zoneStage = 1;
@@ -1670,7 +1862,7 @@ export class GameEngine {
 
   private clearVehicles(): void {
     for (const v of this.vehicleMeshes.values()) {
-      this.scene.remove(v.group);
+      this.scene.remove(v.rig.root);
     }
     this.vehicleMeshes.clear();
   }
@@ -1685,43 +1877,113 @@ export class GameEngine {
   private upsertVehicle(v: VehicleState): void {
     let entry = this.vehicleMeshes.get(v.id);
     if (!entry) {
-      const group = createVehicleGroup(v.kind, this.settings.quality === 'hd');
-      group.position.set(v.x, v.y, v.z);
-      group.rotation.y = v.yaw;
-      this.scene.add(group);
-      entry = { group, state: { ...v } };
+      const rig = createVehicleGroup(v.kind, this.settings.quality === 'hd', v.skinId);
+      rig.root.position.set(v.x, v.y, v.z);
+      rig.root.rotation.y = v.yaw;
+      this.scene.add(rig.root);
+      entry = { rig, state: { ...v }, speed: 0, steer: 0, flyAltVel: 0 };
       this.vehicleMeshes.set(v.id, entry);
     } else if (v.id !== this.activeVehicleId) {
+      if (v.skinId && v.skinId !== entry.state.skinId) {
+        entry.rig.setSkin(v.skinId);
+      }
       entry.state = { ...v };
     }
   }
 
   private spawnOfflineVehicles(): void {
-    const kinds: VehicleState['kind'][] = ['thar', 'uaz', 'buggy'];
-    HIMACHAL_DROP_ZONES.forEach((dz, i) => {
-      const x = dz.x + 25;
-      const z = dz.z - 22;
-      this.upsertVehicle({
-        id: `off_veh_${i}`,
-        kind: kinds[i % kinds.length],
-        x,
-        y: surfaceHeightAt(x, z),
-        z,
-        yaw: (i * 0.8) % (Math.PI * 2),
-        driverId: null,
+    const isTraining = this.modeVariant === 'training';
+    if (isTraining) {
+      const trainingShowcase: Array<{ kind: VehicleKind; x: number; z: number; yaw: number }> = [
+        { kind: 'thar', x: -16, z: -20, yaw: 0.4 },
+        { kind: 'monster_truck', x: -24, z: -20, yaw: 0.4 },
+        { kind: 'coupe_rb', x: -16, z: -30, yaw: 0.4 },
+        { kind: 'motorcycle', x: -24, z: -30, yaw: 0.4 },
+        { kind: 'snowmobile', x: -32, z: -20, yaw: 0.4 },
+        { kind: 'motor_glider', x: -34, z: -34, yaw: 0.2 },
+        { kind: 'horse', x: -10, z: -28, yaw: 0.6 },
+        { kind: 'pg117', x: riverCenterXAtZ(-12), z: -12, yaw: 0 },
+      ];
+      trainingShowcase.forEach((v, i) => {
+        const y =
+          VEHICLE_SPEC_MAP[v.kind]?.waterCapable && v.kind !== 'brdm2'
+            ? WATER_LEVEL
+            : surfaceHeightAt(v.x, v.z);
+        this.upsertVehicle(this.buildDefaultVehicleState(`trn_veh_${i}`, v.kind, v.x, y, v.z, v.yaw));
       });
+      return;
+    }
+
+    const landKindsByZone: Record<string, VehicleKind[]> = {
+      Shimla: ['zima', 'snowbike', 'snowmobile'],
+      Manali: ['snowmobile', 'thar', 'snowbike'],
+      LahaulSpiti: ['snowmobile', 'zima', 'utv'],
+      Kinnaur: ['thar', 'quad_atv', 'uaz_closed'],
+      Kangra: ['uaz_open', 'mirado', 'motorcycle'],
+      Dharamshala: ['dacia', 'coupe_rb', 'scooter'],
+      Chamba: ['horse', 'mountain_bike', 'uaz_soft'],
+      Mandi: ['pickup_open', 'tukshai', 'airboat'],
+      Sujanpur: ['thar', 'moto_sidecar', 'bicycle_2seat'],
+      Hamirpur: ['rony', 'pickup_closed', 'buggy'],
+      Bilaspur: ['airboat', 'mini_bus', 'utv'],
+      Una: ['monster_truck', 'mirado_open', 'dacia'],
+      Solan: ['buggy', 'motorcycle', 'quad_atv'],
+    };
+
+    let idx = 0;
+    HIMACHAL_DROP_ZONES.forEach((dz, zi) => {
+      const choices = landKindsByZone[dz.id] ?? ['thar', 'uaz_closed', 'buggy'];
+      for (let k = 0; k < 2; k++) {
+        const kind = choices[k % choices.length];
+        const x = dz.x + (k === 0 ? 24 : -22);
+        const z = dz.z + (k === 0 ? -20 : 22);
+        this.upsertVehicle(
+          this.buildDefaultVehicleState(
+            `off_veh_${idx++}`,
+            kind,
+            x,
+            surfaceHeightAt(x, z),
+            z,
+            ((zi + k) * 0.9) % (Math.PI * 2)
+          )
+        );
+      }
     });
+
+    // Dedicated Airfield / Plateau Gliders + BRDM-2 + Horse + River/Lake Boats
+    const specials: Array<{ kind: VehicleKind; x: number; z: number; water?: boolean }> = [
+      { kind: 'motor_glider', x: 8, z: -108 },
+      { kind: 'motor_glider', x: -162, z: 32 },
+      { kind: 'brdm2', x: 42, z: -24 },
+      { kind: 'monster_truck', x: -10, z: 42 },
+      { kind: 'horse', x: -18, z: -14 },
+      { kind: 'pg117', x: riverCenterXAtZ(-64), z: -64, water: true },
+      { kind: 'aquarail', x: riverCenterXAtZ(18), z: 18, water: true },
+      { kind: 'pg117', x: riverCenterXAtZ(116), z: 116, water: true },
+      { kind: 'airboat', x: -54, z: 118, water: true },
+      { kind: 'aquarail', x: -42, z: 108, water: true },
+    ];
+    for (const sp of specials) {
+      const y = sp.water ? WATER_LEVEL : surfaceHeightAt(sp.x, sp.z);
+      this.upsertVehicle(this.buildDefaultVehicleState(`off_veh_${idx++}`, sp.kind, sp.x, y, sp.z, 0.35));
+    }
   }
 
   private spawnOfflineLoot(): void {
     const indoorPool: LootKind[] = [
-      'bag2', 'bag3', 'vest2', 'vest3', 'helmet2', 'helmet3', 'scope4x', 'comp', 'extmag', 'frag', 'smoke',
-      'firstaid', 'medkit', 'painkiller', 'cooldrink', 'm416lite', 'akm47', 'kar98k', 'awm', 'p92', 'knife',
+      'bag2', 'bag3', 'vest2', 'vest3', 'helmet2', 'helmet3',
+      'red_dot', 'holo_sight', 'scope_2x', 'scope_4x', 'scope_6x', 'compensator', 'suppressor',
+      'vertical_foregrip', 'angled_foregrip', 'ext_quickdraw_mag', 'tactical_stock', 'cheek_pad',
+      'frag', 'smoke', 'firstaid', 'medkit', 'painkiller', 'cooldrink', 'jerrycan', 'repairkit',
+      'm416lite', 'akm47', 'scarl', 'beryl_m762', 'aug', 'kar98k', 'm24', 'sks', 'mini14',
+      'ump45', 'vector', 'dbs', 'dp28', 'deagle', 'p18c', 'pan', 'machete',
     ];
     const outdoorPool: LootKind[] = [
-      ...PRIMARY_WEAPON_IDS,
-      'p92', 'knife', 'firstaid', 'bandage', 'cooldrink', 'painkiller', 'medkit',
-      'vest1', 'vest2', 'helmet1', 'helmet2', 'ammo', 'bag1', 'bag2', 'frag', 'smoke', 'scope4x', 'comp', 'extmag',
+      ...PRIMARY_WEAPON_IDS.slice(0, 26),
+      'p92', 'deagle', 'skorpion', 'pan', 'crossbow', 'flare_gun',
+      'firstaid', 'bandage', 'cooldrink', 'painkiller', 'medkit', 'jerrycan', 'repairkit',
+      'vest1', 'vest2', 'helmet1', 'helmet2', 'ammo', 'bag1', 'bag2', 'frag', 'smoke',
+      'red_dot', 'scope_2x', 'scope_3x', 'scope_4x', 'compensator', 'flash_hider', 'ext_mag', 'laser_sight', 'bullet_loop',
     ];
     let idx = 0;
 
@@ -1740,7 +2002,7 @@ export class GameEngine {
       }
     }
 
-    // 2. Town Perimeter Drop Crates
+    // 2. Town Perimeter & Fuel Station Drop Crates
     for (const dz of HIMACHAL_DROP_ZONES) {
       for (let i = 0; i < 8; i++) {
         const ang = (i / 8) * Math.PI * 2 + 0.35;
@@ -1757,11 +2019,30 @@ export class GameEngine {
         idx++;
       }
     }
+
+    for (const fs of this.fuelStations) {
+      this.addLootMesh({
+        id: `off_loot_${idx++}`,
+        kind: 'jerrycan',
+        x: fs.x + 2.4,
+        z: fs.z + 1.8,
+        claimed: false,
+      });
+      this.addLootMesh({
+        id: `off_loot_${idx++}`,
+        kind: 'repairkit',
+        x: fs.x - 2.4,
+        z: fs.z + 1.8,
+        claimed: false,
+      });
+    }
   }
 
   private getLootBeaconColor(kind: LootKind): number {
     if (kind === 'death_box' || kind === 'medkit' || kind === 'firstaid' || kind === 'bandage') return 0x10b981;
     if (kind === 'cooldrink' || kind === 'painkiller') return 0x06b6d4;
+    if (kind === 'jerrycan') return 0xef4444;
+    if (kind === 'repairkit') return 0xfacc15;
     if (
       kind === 'armor' ||
       kind === 'vest1' ||
@@ -1775,13 +2056,243 @@ export class GameEngine {
       return 0x38bdf8;
     }
     if (kind === 'bag1' || kind === 'bag2' || kind === 'bag3') return 0xa855f7;
-    if (kind === 'scope4x' || kind === 'comp' || kind === 'extmag') return 0x22d3ee;
+    if (kind === 'scope4x' || kind === 'comp' || kind === 'extmag' || getAttachmentSpec(kind as AttachmentId)) return 0x22d3ee;
     if (kind === 'frag' || kind === 'smoke') return 0xf97316;
     return 0xf59e0b;
   }
 
   public spawnLootFromServer(node: LootNodeState): void {
     this.addLootMesh(node);
+  }
+
+  private createGroundLootModel(kind: LootKind, beaconColor: number): THREE.Group {
+    const item = new THREE.Group();
+    const gunDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.34, metalness: 0.82 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.28, metalness: 0.86 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c3f18, roughness: 0.68, metalness: 0.08 });
+
+    if (kind === 'jerrycan') {
+      const can = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.42, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42, metalness: 0.25 })
+      );
+      can.position.y = 0.24;
+      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.16, 8), metalMat);
+      spout.position.set(0.09, 0.48, 0);
+      spout.rotation.z = -0.35;
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.06), gunDarkMat);
+      handle.position.set(-0.04, 0.47, 0);
+      item.add(can, spout, handle);
+      return item;
+    }
+
+    if (kind === 'repairkit') {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.44, 0.22, 0.26),
+        new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, metalness: 0.45 })
+      );
+      box.position.y = 0.14;
+      const latch = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.28), metalMat);
+      latch.position.y = 0.18;
+      const wrench = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.06), metalMat);
+      wrench.position.y = 0.27;
+      wrench.rotation.y = 0.35;
+      item.add(box, latch, wrench);
+      return item;
+    }
+
+    if (ALL_WEAPON_IDS.includes(kind as WeaponId)) {
+      const wId = kind as WeaponId;
+      const wSpec = WEAPON_SPECS[wId];
+      const wMat = new THREE.MeshStandardMaterial({ color: wSpec.color, roughness: 0.36, metalness: 0.65 });
+      if (wSpec.category === 'Melee') {
+        if (wId === 'pan') {
+          const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.04, 16), gunDarkMat);
+          dish.position.set(0.1, 0.12, 0);
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.04), woodMat);
+          handle.position.set(-0.2, 0.12, 0);
+          item.add(dish, handle);
+        } else {
+          const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.22, 8), woodMat);
+          handle.rotation.z = Math.PI / 2;
+          handle.position.set(-0.18, 0.14, 0);
+          const guard = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.13, 0.04), metalMat);
+          guard.position.set(-0.06, 0.14, 0);
+          const blade = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.075, 0.016),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.94 })
+          );
+          blade.position.set(0.16, 0.14, 0);
+          item.add(handle, guard, blade);
+        }
+      } else if (wSpec.category === 'Pistol' || wId === 'flare_gun' || wId === 'sawed_off') {
+        const slide = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.065), wMat);
+        slide.position.set(0.04, 0.17, 0);
+        const grip = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.17, 0.055), gunDarkMat);
+        grip.position.set(-0.08, 0.08, 0);
+        grip.rotation.z = 0.22;
+        item.add(slide, grip);
+      } else {
+        const isSniper = isSniperCategory(wSpec.category);
+        const isLmg = wSpec.category === 'LMG';
+        const isWood = wId === 'akm47' || wId === 'kar98k' || wId === 'mosin_nagant' || wId === 'sks' || wId === 'dp28';
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.08), wMat);
+        body.position.set(0, 0.16, 0);
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, isSniper ? 0.62 : 0.44, 8), gunDarkMat);
+        barrel.rotation.z = Math.PI / 2;
+        barrel.position.set(isSniper ? 0.44 : 0.36, 0.18, 0);
+        const stock = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.065), isWood ? woodMat : gunDarkMat);
+        stock.position.set(-0.34, 0.14, 0);
+        item.add(body, barrel, stock);
+        if (wId === 'crossbow' || wId === 'tactical_crossbow') {
+          const bow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.62), metalMat);
+          bow.position.set(0.26, 0.18, 0);
+          item.add(bow);
+        } else if (isLmg) {
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.12, 10), metalMat);
+          drum.rotation.x = Math.PI / 2;
+          drum.position.set(0.05, 0.07, 0);
+          item.add(drum);
+        } else {
+          const mag = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.05), isWood ? woodMat : gunDarkMat);
+          mag.position.set(0.08, 0.06, 0);
+          mag.rotation.z = -0.18;
+          item.add(mag);
+        }
+        if (isSniper) {
+          const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.32, 8), gunDarkMat);
+          scope.rotation.z = Math.PI / 2;
+          scope.position.set(0.04, 0.25, 0);
+          item.add(scope);
+        }
+      }
+      item.rotation.y = Math.random() * Math.PI * 2;
+      return item;
+    }
+
+    if (kind === 'medkit' || kind === 'firstaid') {
+      const w = kind === 'medkit' ? 0.56 : 0.44;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.24, w * 0.78),
+        new THREE.MeshStandardMaterial({ color: kind === 'medkit' ? 0xf8fafc : 0xe2e8f0, roughness: 0.42 })
+      );
+      box.position.y = 0.15;
+      const crossMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+      const c1 = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.025, 0.07), crossMat);
+      c1.position.y = 0.275;
+      const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.025, 0.24), crossMat);
+      c2.position.y = 0.275;
+      item.add(box, c1, c2);
+      return item;
+    }
+
+    if (kind === 'bandage') {
+      const rollMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65 });
+      const r1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.18, 12), rollMat);
+      r1.rotation.z = Math.PI / 2;
+      r1.position.set(-0.08, 0.12, 0.05);
+      const r2 = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 12), rollMat);
+      r2.rotation.z = Math.PI / 2;
+      r2.position.set(0.1, 0.11, -0.06);
+      item.add(r1, r2);
+      return item;
+    }
+
+    if (kind === 'cooldrink' || kind === 'painkiller') {
+      const col = kind === 'cooldrink' ? 0x06b6d4 : 0xd97706;
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, kind === 'cooldrink' ? 0.34 : 0.28, 12),
+        new THREE.MeshStandardMaterial({ color: col, roughness: 0.28, metalness: kind === 'cooldrink' ? 0.6 : 0.15 })
+      );
+      body.position.y = 0.2;
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.085, 0.09, 0.07, 10),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+      );
+      cap.position.y = 0.38;
+      item.add(body, cap);
+      return item;
+    }
+
+    if (kind === 'vest1' || kind === 'vest2' || kind === 'vest3' || kind === 'armor') {
+      const vCol = kind === 'vest3' ? 0x1e293b : kind === 'vest2' ? 0x334155 : 0x78716c;
+      const vMat = new THREE.MeshStandardMaterial({ color: vCol, roughness: 0.42, metalness: 0.45 });
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.22), vMat);
+      plate.position.y = 0.24;
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.24), new THREE.MeshBasicMaterial({ color: beaconColor }));
+      trim.position.y = 0.34;
+      item.add(plate, trim);
+      return item;
+    }
+
+    if (kind === 'helmet1' || kind === 'helmet2' || kind === 'helmet3' || kind === 'helmet') {
+      const hCol = kind === 'helmet3' ? 0x1e293b : kind === 'helmet2' ? 0x365314 : 0x78716c;
+      const hMat = new THREE.MeshStandardMaterial({ color: hCol, roughness: 0.34, metalness: 0.55 });
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hMat);
+      dome.position.y = 0.14;
+      item.add(dome);
+      if (kind === 'helmet3') {
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.06), gunDarkMat);
+        visor.position.set(0, 0.16, 0.21);
+        item.add(visor);
+      }
+      return item;
+    }
+
+    if (kind === 'bag1' || kind === 'bag2' || kind === 'bag3') {
+      const bCol = kind === 'bag3' ? 0x581c87 : kind === 'bag2' ? 0x3f6212 : 0x854d0e;
+      const pack = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.18, 0.24, 6, 10),
+        new THREE.MeshStandardMaterial({ color: bCol, roughness: 0.62 })
+      );
+      pack.scale.set(1.2, 1, 0.72);
+      pack.position.y = 0.24;
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.1), metalMat);
+      pocket.position.set(0, 0.18, 0.15);
+      item.add(pack, pocket);
+      return item;
+    }
+
+    if (kind === 'frag' || kind === 'smoke') {
+      const nade = new THREE.Mesh(
+        kind === 'frag' ? new THREE.SphereGeometry(0.16, 10, 8) : new THREE.CylinderGeometry(0.09, 0.09, 0.32, 10),
+        new THREE.MeshStandardMaterial({ color: kind === 'frag' ? 0x166534 : 0x475569, roughness: 0.45, metalness: 0.4 })
+      );
+      nade.position.y = 0.19;
+      item.add(nade);
+      return item;
+    }
+
+    const attSpec = getAttachmentSpec(kind as AttachmentId);
+    if (kind === 'scope4x' || kind === 'comp' || kind === 'extmag' || attSpec) {
+      const isMag = kind === 'extmag' || attSpec?.slot === 'magazine';
+      const att = new THREE.Mesh(
+        isMag
+          ? new THREE.BoxGeometry(0.12, 0.32, 0.09)
+          : new THREE.CylinderGeometry(0.075, 0.09, 0.34, 10),
+        attSpec
+          ? new THREE.MeshStandardMaterial({ color: attSpec.accentHex, roughness: 0.32, metalness: 0.65 })
+          : gunDarkMat
+      );
+      if (!isMag) att.rotation.z = Math.PI / 2;
+      att.position.y = 0.18;
+      item.add(att);
+      return item;
+    }
+
+    // Ammo Crate
+    const ammoBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.24, 0.3),
+      new THREE.MeshStandardMaterial({ color: 0x365314, roughness: 0.55, metalness: 0.35 })
+    );
+    ammoBox.position.y = 0.15;
+    const brassStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.06, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.85 })
+    );
+    brassStrip.position.y = 0.28;
+    item.add(ammoBox, brassStrip);
+    return item;
   }
 
   private addLootMesh(node: LootNodeState): void {
@@ -1808,21 +2319,25 @@ export class GameEngine {
       beacon.position.y = 1.4;
       group.add(box, trim, beacon);
     } else {
-      const crateMat = new THREE.MeshStandardMaterial({
-        map: this.textures.crateWood,
-        roughness: 0.72,
-        metalness: 0.25,
-      });
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.58, 0.92), crateMat);
-      crate.position.y = 0.29;
-
       const beaconColor = this.getLootBeaconColor(node.kind);
-      const beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.12, 1.8, 8),
-        new THREE.MeshBasicMaterial({ color: beaconColor, transparent: true, opacity: 0.6 })
+      const pad = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.44, 0.48, 0.04, 16),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.75, metalness: 0.3 })
       );
-      beacon.position.y = 1.15;
-      group.add(crate, beacon);
+      pad.position.y = 0.025;
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.4, 0.48, 18),
+        new THREE.MeshBasicMaterial({ color: beaconColor, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.05;
+      const model = this.createGroundLootModel(node.kind, beaconColor);
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.09, 1.35, 8),
+        new THREE.MeshBasicMaterial({ color: beaconColor, transparent: true, opacity: 0.34 })
+      );
+      beacon.position.y = 0.72;
+      group.add(pad, ring, model, beacon);
     }
 
     this.scene.add(group);
@@ -2143,6 +2658,7 @@ export class GameEngine {
         this.activeVehicleId = null;
         this.localRig.root.visible = false;
         this.localRig.setParachuteOpen(false);
+        this.localRig.setSkydivingState(false, false);
         this.posture = 'stand';
         this.localRig.setPosture('stand');
       }
@@ -2157,6 +2673,7 @@ export class GameEngine {
         this.pz = THREE.MathUtils.clamp(this.planeZ, -255, 255);
         this.localRig.root.visible = true;
         this.localRig.setParachuteOpen(true);
+        this.localRig.setSkydivingState(false, true);
       }
     }
 
@@ -2435,8 +2952,8 @@ export class GameEngine {
   public setMobileFiring(firing: boolean): void {
     const spec = WEAPON_SPECS[this.weapon];
     const releaseMode =
-      (spec.category === 'Sniper' && this.settings.basic.boltActionMode === 'release') ||
-      (spec.category === 'Shotgun' && this.settings.basic.shotgunMode === 'release');
+      (isSniperCategory(spec.category) && this.settings.basic.boltActionMode === 'release') ||
+      (isShotgunCategory(spec.category) && this.settings.basic.shotgunMode === 'release');
     if (releaseMode) {
       if (firing) {
         this.pendingReleaseFire = true;
@@ -2672,6 +3189,7 @@ export class GameEngine {
     this.localRig.setPosture('stand');
     this.localRig.root.visible = true;
     this.localRig.setParachuteOpen(false);
+    this.localRig.setSkydivingState(true, false);
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'plane:jump' });
     }
@@ -2684,6 +3202,7 @@ export class GameEngine {
     this.parachuting = true;
     this.vy = -6;
     this.localRig.setParachuteOpen(true);
+    this.localRig.setSkydivingState(false, true);
     this.emitHudNow();
   }
 
@@ -2711,7 +3230,7 @@ export class GameEngine {
   }
 
   public triggerJump(): void {
-    if (this.mode !== 'playing' || this.activeVehicleId || this.knocked) return;
+    if (this.mode !== 'playing' || this.activeVehicleId || this.knocked || this.vaultState) return;
     if (this.inPlane) {
       this.jumpFromPlane();
       return;
@@ -2724,6 +3243,26 @@ export class GameEngine {
     if (this.posture !== 'stand') {
       this.posture = 'stand';
       this.localRig.setPosture('stand');
+    }
+    const dirX = -Math.sin(this.yaw);
+    const dirZ = -Math.cos(this.yaw);
+    const vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
+    if (vaultTarget) {
+      const endY = this.walkSurfaceHeightAt(vaultTarget.crossX, vaultTarget.crossZ, vaultTarget.crossY);
+      this.vaultState = {
+        startX: this.px,
+        startY: this.py,
+        startZ: this.pz,
+        peakY: Math.max(this.py + 0.9, vaultTarget.crossY + 0.16),
+        endX: vaultTarget.crossX,
+        endY,
+        endZ: vaultTarget.crossZ,
+        t: 0,
+        dur: 0.36,
+      };
+      this.vy = 0;
+      gameAudio.playUiClick();
+      return;
     }
     const floor = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
     if (this.py <= floor + 0.2) {
@@ -2894,10 +3433,15 @@ export class GameEngine {
     }
   }
 
-  public toggleNearbyDoor(doorOverride?: InteractiveDoor): boolean {
+  public toggleNearbyDoor(doorOverride?: InteractiveDoor, openerX = this.px, openerZ = this.pz): boolean {
     const door = doorOverride ?? this.findNearestDoor();
     if (!door) return false;
     door.open = !door.open;
+    if (door.open) {
+      // 2-way smart hinge: always swing AWAY from whoever opens it (inside or outside)
+      const dot = (openerX - door.doorX) * door.localPlusZX + (openerZ - door.doorZ) * door.localPlusZZ;
+      door.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
+    }
     gameAudio.playDoorToggle(door.open);
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'door:toggle', doorId: door.id, open: door.open });
@@ -3837,6 +4381,16 @@ export class GameEngine {
     this.localRig.setKnockState(false);
     this.localRig.setParachuteOpen(false);
     this.localRig.setUnarmed(false);
+    this.localRig.setLobbyPose(true);
+    this.localRig.setGearLevels(
+      0,
+      this.localCreature === 'survivor_classic' ||
+        this.localEquippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet
+        ? 3
+        : 0,
+      this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0,
+      false
+    );
     this.localRig.root.position.set(px, py + 0.66, pz + 0.1);
     this.localRig.root.rotation.y = 0;
     this.localRig.root.scale.setScalar(1);
@@ -3866,6 +4420,8 @@ export class GameEngine {
       slot.rig.setPosture('stand');
       slot.rig.setKnockState(false);
       slot.rig.setParachuteOpen(false);
+      slot.rig.setLobbyPose(true);
+      slot.rig.setGearLevels(0, m.creatureId === 'survivor_classic' ? 3 : 0, 0, false);
       slot.rig.setTeamMarker(true, false);
       slot.rig.root.visible = true;
       slot.rig.root.position.set(px + off.x, py + off.y, pz + off.z);
@@ -4086,6 +4642,7 @@ export class GameEngine {
 
       slot.rig.root.visible = !actor.inVehicleId && !actor.inPlane;
       slot.rig.setParachuteOpen(actor.parachuting);
+      slot.rig.setSkydivingState(false, actor.parachuting);
       slot.rig.setKnockState(actor.knocked);
       slot.rig.setPosture(actor.posture ?? 'stand');
       slot.rig.setPeekLean(actor.peekLean);
@@ -4120,8 +4677,8 @@ export class GameEngine {
         this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
         this.localRig.root.scale.setScalar(cs.heroScale);
         this.localRig.animateStride(0, this.elapsedSec);
-        this.localRig.gunGroup.rotation.x = this.weaponSpringState.inspectTilt;
-        this.localRig.gunGroup.rotation.z = 0;
+        this.localRig.gunGroup.rotation.x = 0.38 + this.weaponSpringState.inspectTilt;
+        this.localRig.gunGroup.rotation.z = 0.2;
         if (this.lobbyPetRig) {
           this.lobbyPetRig.root.visible = true;
           const petOffX = 0.85;
@@ -4513,45 +5070,65 @@ export class GameEngine {
 
       const moveX = (-sinY * forward + cosY * strafe) * moveSpeed * dt;
       const moveZ = (-cosY * forward - sinY * strafe) * moveSpeed * dt;
-      if (this.freefalling || this.parachuting) {
-        this.px = THREE.MathUtils.clamp(this.px + moveX, -258, 258);
-        this.pz = THREE.MathUtils.clamp(this.pz + moveZ, -258, 258);
+      if (this.vaultState) {
+        this.vaultState.t = Math.min(this.vaultState.dur, this.vaultState.t + dt);
+        const vp = this.vaultState.t / this.vaultState.dur;
+        this.px = THREE.MathUtils.lerp(this.vaultState.startX, this.vaultState.endX, vp);
+        this.pz = THREE.MathUtils.lerp(this.vaultState.startZ, this.vaultState.endZ, vp);
+        const linearY = THREE.MathUtils.lerp(this.vaultState.startY, this.vaultState.endY, vp);
+        const arcBoost = Math.max(0, this.vaultState.peakY - linearY) * Math.sin(vp * Math.PI);
+        this.py = linearY + arcBoost;
+        this.vy = 0;
+        if (vp >= 1) {
+          const safeVault = this.resolveEntityCollisions(this.vaultState.endX, this.vaultState.endZ, this.vaultState.endY, 0.56);
+          this.px = safeVault.x;
+          this.pz = safeVault.z;
+          this.py = this.walkSurfaceHeightAt(this.px, this.pz, this.vaultState.endY);
+          this.vaultState = null;
+        }
       } else {
-        const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
-        this.px = resolved.x;
-        this.pz = resolved.z;
-      }
+        if (this.freefalling || this.parachuting) {
+          this.px = THREE.MathUtils.clamp(this.px + moveX, -258, 258);
+          this.pz = THREE.MathUtils.clamp(this.pz + moveZ, -258, 258);
+        } else {
+          const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
+          this.px = resolved.x;
+          this.pz = resolved.z;
+        }
 
-      const floorY = this.walkSurfaceHeightAt(
-        this.px,
-        this.pz,
-        this.freefalling || this.parachuting ? undefined : this.py
-      );
-      if (this.freefalling) {
-        this.py -= 22.0 * dt;
-        if (this.py <= floorY + 16) {
-          this.openParachute();
-        }
-      } else if (this.parachuting) {
-        this.py -= 7.2 * dt;
-        if (this.py <= floorY) {
-          const safeTouch = this.resolveEntityCollisions(this.px, this.pz, floorY, 0.58);
-          this.px = safeTouch.x;
-          this.pz = safeTouch.z;
-          this.py = this.walkSurfaceHeightAt(this.px, this.pz);
-          this.parachuting = false;
-          this.localRig.setParachuteOpen(false);
-        }
-      } else {
-        this.vy -= 22.0 * dt;
-        this.py += this.vy * dt;
-        if (this.py <= floorY) {
-          this.py = floorY;
-          this.vy = 0;
+        const floorY = this.walkSurfaceHeightAt(
+          this.px,
+          this.pz,
+          this.freefalling || this.parachuting ? undefined : this.py
+        );
+        if (this.freefalling) {
+          this.py -= 22.0 * dt;
+          if (this.py <= floorY + 16) {
+            this.openParachute();
+          }
+        } else if (this.parachuting) {
+          this.py -= 7.2 * dt;
+          if (this.py <= floorY) {
+            const safeTouch = this.resolveEntityCollisions(this.px, this.pz, floorY, 0.58);
+            this.px = safeTouch.x;
+            this.pz = safeTouch.z;
+            this.py = this.walkSurfaceHeightAt(this.px, this.pz);
+            this.parachuting = false;
+            this.localRig.setParachuteOpen(false);
+            this.localRig.setSkydivingState(false, false);
+          }
+        } else {
+          this.vy -= 22.0 * dt;
+          this.py += this.vy * dt;
+          if (this.py <= floorY) {
+            this.py = floorY;
+            this.vy = 0;
+          }
         }
       }
 
       this.localRig.root.visible = this.perspective === 'tpp' || this.parachuting || this.freefalling;
+      this.localRig.setSkydivingState(this.freefalling, this.parachuting);
       this.localRig.setPosture(this.posture);
       this.localRig.root.position.set(this.px, this.py, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
@@ -4709,8 +5286,14 @@ export class GameEngine {
         }
         this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, 0.08, dt);
         this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, 0.08, dt);
-        this.zoneRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
-        this.nextZoneRadius = zoneCfg.endRadius;
+        const cfgRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
+        if (this.matchElapsedSec >= 555) {
+          const lateP = Math.min(1, (this.matchElapsedSec - 555) / 45);
+          this.zoneRadius = Math.max(2.5, cfgRadius * (1 - lateP) + 2.5 * lateP);
+        } else {
+          this.zoneRadius = cfgRadius;
+        }
+        this.nextZoneRadius = this.matchElapsedSec >= 555 ? 2.5 : zoneCfg.endRadius;
 
         // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1, 2, 3, 4)
         if (combatActive && !this.spawnedDropStages.has(zoneCfg.stage)) {
@@ -4739,7 +5322,7 @@ export class GameEngine {
               !this.freefalling &&
               !this.parachuting &&
               this.alive &&
-              getFloorPadHeightAt(this.px, this.pz, this.floorPads) === null
+              getFloorPadHeightAt(this.px, this.pz, this.floorPads, this.py) === null
             ) {
               const dp = Math.hypot(this.px - bx, this.pz - bz);
               if (dp < 14) {
@@ -4749,7 +5332,7 @@ export class GameEngine {
             }
             for (const bot of this.offlineBots) {
               if (!bot.alive || bot.inPlane || bot.parachuting) continue;
-              if (getFloorPadHeightAt(bot.x, bot.z, this.floorPads) !== null) continue;
+              if (getFloorPadHeightAt(bot.x, bot.z, this.floorPads, bot.y) !== null) continue;
               const db = Math.hypot(bot.x - bx, bot.z - bz);
               if (db < 14) {
                 this.damageOfflineBot(bot, Math.round(52 * (1 - db / 14)), 'Red Zone Artillery');
@@ -4801,7 +5384,8 @@ export class GameEngine {
         this.outsideZoneAccum += dt;
         if (this.outsideZoneAccum >= 1.0) {
           this.outsideZoneAccum -= 1.0;
-          this.applyOfflineDamageToPlayer(Math.round(zoneCfg.dpsOutside), `Zone ${zoneCfg.stage}`);
+          const lateBoost = this.matchElapsedSec >= 555 ? 8 : 0;
+          this.applyOfflineDamageToPlayer(Math.round(zoneCfg.dpsOutside + lateBoost), `Zone ${zoneCfg.stage}`);
           if (!this.alive) return;
         }
       } else {
@@ -4883,13 +5467,18 @@ export class GameEngine {
           continue;
         }
 
-        const endgameAggro = this.aliveCount <= 16 || this.matchElapsedSec >= 270;
+        const endgameAggro = this.aliveCount <= 18 || this.matchElapsedSec >= 270;
+        if (endgameAggro && bot.campSpot) {
+          bot.campSpot = null;
+          bot.posture = 'stand';
+        }
         const dZone = Math.hypot(bot.x - this.zoneX, bot.z - this.zoneZ);
         if (dZone > this.zoneRadius + 1) {
           bot.zoneDmgAccum += dt;
           if (bot.zoneDmgAccum >= 1.0) {
             bot.zoneDmgAccum -= 1.0;
-            const zoneDmg = Math.max(endgameAggro ? 6 : 2, Math.round(zoneCfg.dpsOutside));
+            const lateBoost = this.matchElapsedSec >= 555 ? 8 : 0;
+            const zoneDmg = Math.max(endgameAggro ? 8 : 2, Math.round(zoneCfg.dpsOutside + lateBoost));
             this.damageOfflineBot(bot, zoneDmg, `Zone ${zoneCfg.stage}`, false, false);
             if (!bot.alive) continue;
           }
@@ -5091,10 +5680,12 @@ export class GameEngine {
           }
         }
 
-        // Auto-open nearby closed house/warehouse doors for bots entering buildings
+        // Auto-open nearby closed house/warehouse doors (2-way away from bot)
         for (const d of this.doors) {
-          if (!d.open && Math.hypot(d.doorX - bot.x, d.doorZ - bot.z) < 2.5 && Math.abs(bot.y - (d.doorY - 1.2)) < 3.0) {
+          if (!d.open && Math.hypot(d.doorX - bot.x, d.doorZ - bot.z) < 2.6 && Math.abs(bot.y - (d.doorY - 1.2)) < 3.0) {
             d.open = true;
+            const dot = (bot.x - d.doorX) * d.localPlusZX + (bot.z - d.doorZ) * d.localPlusZZ;
+            d.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
           }
         }
 
@@ -5102,31 +5693,45 @@ export class GameEngine {
         const dz = bot.targetZ - bot.z;
         const dist = Math.hypot(dx, dz) || 1;
         if (dist > 1.8) {
-          const speed = endgameAggro ? 5.8 : 4.8;
+          const speed = endgameAggro ? 6.1 : 4.9;
           let dirX = dx / dist;
           let dirZ = dz / dist;
-          if (bot.stuckSec > 0.25) {
-            const sideSign = i % 2 === 0 ? 1 : -1;
-            const detourAng = sideSign * (1.25 + (Math.floor(this.elapsedSec * 0.6 + i) % 2) * 0.55);
-            const cD = Math.cos(detourAng);
-            const sD = Math.sin(detourAng);
-            const rxD = dirX * cD - dirZ * sD;
-            const rzD = dirX * sD + dirZ * cD;
-            dirX = rxD;
-            dirZ = rzD;
+          let vaulted = false;
+          if (bot.stuckSec > 0.35) {
+            const botVault = findVaultableWindowAhead(this.colliders, bot.x, bot.y, bot.z, dirX, dirZ);
+            if (botVault) {
+              const safeBV = this.resolveEntityCollisions(botVault.crossX, botVault.crossZ, botVault.crossY, 0.54);
+              bot.x = safeBV.x;
+              bot.z = safeBV.z;
+              bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, botVault.crossY);
+              bot.stuckSec = 0;
+              vaulted = true;
+            }
           }
-          const prevX = bot.x;
-          const prevZ = bot.z;
-          const resolvedBot = this.moveWithCollisions(bot.x, bot.z, dirX * speed * dt, dirZ * speed * dt, bot.y, 0.55);
-          const moved = Math.hypot(resolvedBot.x - prevX, resolvedBot.z - prevZ);
-          if (moved < speed * dt * 0.35) {
-            bot.stuckSec = Math.min(2.6, bot.stuckSec + dt);
-          } else {
-            bot.stuckSec = Math.max(0, bot.stuckSec - dt * 1.4);
+          if (!vaulted) {
+            if (bot.stuckSec > 0.25) {
+              const sideSign = i % 2 === 0 ? 1 : -1;
+              const detourAng = sideSign * (1.25 + (Math.floor(this.elapsedSec * 0.6 + i) % 2) * 0.55);
+              const cD = Math.cos(detourAng);
+              const sD = Math.sin(detourAng);
+              const rxD = dirX * cD - dirZ * sD;
+              const rzD = dirX * sD + dirZ * cD;
+              dirX = rxD;
+              dirZ = rzD;
+            }
+            const prevX = bot.x;
+            const prevZ = bot.z;
+            const resolvedBot = this.moveWithCollisions(bot.x, bot.z, dirX * speed * dt, dirZ * speed * dt, bot.y, 0.55);
+            const moved = Math.hypot(resolvedBot.x - prevX, resolvedBot.z - prevZ);
+            if (moved < speed * dt * 0.35) {
+              bot.stuckSec = Math.min(2.6, bot.stuckSec + dt);
+            } else {
+              bot.stuckSec = Math.max(0, bot.stuckSec - dt * 1.4);
+            }
+            bot.x = resolvedBot.x;
+            bot.z = resolvedBot.z;
+            bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
           }
-          bot.x = resolvedBot.x;
-          bot.z = resolvedBot.z;
-          bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
           if (isMate ? !this.knocked : true) {
             bot.yaw = Math.atan2(dx, dz);
           }

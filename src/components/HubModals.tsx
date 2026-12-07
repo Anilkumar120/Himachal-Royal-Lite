@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Backpack,
   Camera,
   Check,
   Crosshair,
@@ -12,10 +13,12 @@ import {
   Monitor,
   Move,
   PawPrint,
+  Plane,
   Plus,
   RotateCcw,
   Save,
   Settings,
+  Shield,
   Sliders,
   Smartphone,
   Sparkles,
@@ -475,6 +478,8 @@ interface ArmoryModalProps {
   selectedPetVariant: PetVariantId;
   selectedZone?: HimachalDistrict;
   faceDataUrl?: string;
+  isRotatedPortrait?: boolean;
+  onRotateHero?: (deltaX: number) => void;
   onClose: () => void;
   onSelectCreature: (c: CreatureId) => void;
   onSelectSkin: (s: string) => void;
@@ -485,6 +490,34 @@ interface ArmoryModalProps {
   onUpdateFace: (dataUrl?: string) => void;
   onRenamePlayer?: (newName: string) => Promise<void>;
 }
+
+const RARITY_STYLES: Record<string, { border: string; accent: string; text: string }> = {
+  Mythic: {
+    border: 'border-rose-500/80',
+    accent: 'bg-gradient-to-r from-rose-500 to-amber-400',
+    text: 'text-rose-300',
+  },
+  Legendary: {
+    border: 'border-amber-400/80',
+    accent: 'bg-amber-400',
+    text: 'text-amber-300',
+  },
+  Epic: {
+    border: 'border-purple-400/75',
+    accent: 'bg-purple-500',
+    text: 'text-purple-300',
+  },
+  Rare: {
+    border: 'border-sky-400/75',
+    accent: 'bg-sky-400',
+    text: 'text-sky-300',
+  },
+  Common: {
+    border: 'border-slate-600',
+    accent: 'bg-slate-400',
+    text: 'text-slate-300',
+  },
+};
 
 export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   open,
@@ -497,6 +530,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   selectedPetVariant,
   selectedZone = 'Shimla',
   faceDataUrl,
+  isRotatedPortrait = false,
+  onRotateHero,
   onClose,
   onSelectCreature,
   onSelectSkin,
@@ -507,7 +542,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   onUpdateFace,
   onRenamePlayer,
 }) => {
-  const [tab, setTab] = useState<'workbench' | 'skins' | 'face' | 'pets'>('workbench');
+  const [tab, setTab] = useState<'weapons' | 'skins' | 'operators' | 'pets' | 'face'>('skins');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
   const [charFilter, setCharFilter] = useState<'all' | 'boy' | 'girl' | 'adult'>('all');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
@@ -516,6 +551,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   const [camError, setCamError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const heroDragPtrRef = useRef<number | null>(null);
+  const heroLastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   useEffect(() => {
     if (user?.name) setRenameDraft(user.name);
@@ -523,13 +560,16 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   if (!open) return null;
 
-  const unlockedSet = new Set(
-    user?.unlockedSkins ?? ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id)
-  );
-  const parachuteSkins = ALL_SKIN_CATALOG.filter((s) => s.category === 'parachute');
+  const unlockedSet = new Set([
+    ...ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id),
+    ...(user?.unlockedSkins ?? []),
+  ]);
   const activeCreatureSpec = CREATURE_CATALOG.find((c) => c.id === selectedCreature) ?? CREATURE_CATALOG[0];
   const activeWeaponSpec = WEAPON_SPECS[selectedWeapon];
   const activePetSpec = PET_CATALOG.find((p) => p.id === selectedPet);
+  const findSkinName = (cat: SkinCategory, id: string) =>
+    ALL_SKIN_CATALOG.find((s) => s.category === cat && s.id === id) ??
+    ALL_SKIN_CATALOG.find((s) => s.category === cat);
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -606,81 +646,361 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     stopCamera();
   };
 
+  const leftSlots: Array<{
+    key: string;
+    label: string;
+    value: string;
+    swatch: string;
+    active: boolean;
+    onClick: () => void;
+  }> = [
+    {
+      key: 'helmet',
+      label: 'Helmet',
+      value: findSkinName('helmet', equippedSkins.helmet)?.name ?? 'Helmet',
+      swatch: findSkinName('helmet', equippedSkins.helmet)?.cssColor ?? '#64748b',
+      active: tab === 'skins' && skinCategory === 'helmet',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('helmet');
+      },
+    },
+    {
+      key: 'cap',
+      label: 'Headgear',
+      value: findSkinName('cap', equippedSkins.cap)?.name ?? 'Cap',
+      swatch: findSkinName('cap', equippedSkins.cap)?.cssColor ?? '#4d7c0f',
+      active: tab === 'skins' && skinCategory === 'cap',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('cap');
+      },
+    },
+    {
+      key: 'outfit',
+      label: 'Outfit',
+      value: findSkinName('outfit', equippedSkins.outfit)?.name ?? 'Ranger Suit',
+      swatch: findSkinName('outfit', equippedSkins.outfit)?.cssColor ?? '#4d7c0f',
+      active: tab === 'skins' && skinCategory === 'outfit',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('outfit');
+      },
+    },
+    {
+      key: 'pants',
+      label: 'Bottoms',
+      value: findSkinName('pants', equippedSkins.pants)?.name ?? 'Tactical Pants',
+      swatch: findSkinName('pants', equippedSkins.pants)?.cssColor ?? '#334155',
+      active: tab === 'skins' && skinCategory === 'pants',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('pants');
+      },
+    },
+    {
+      key: 'bag',
+      label: 'Backpack',
+      value: findSkinName('bag', equippedSkins.bag)?.name ?? 'Field Pack',
+      swatch: findSkinName('bag', equippedSkins.bag)?.cssColor ?? '#6b7280',
+      active: tab === 'skins' && skinCategory === 'bag',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('bag');
+      },
+    },
+    {
+      key: 'gun',
+      label: 'Firearm Skin',
+      value: `${activeWeaponSpec.name} · ${findSkinName('gun', equippedSkins.gun)?.name.split(' ')[0] ?? 'Std'}`,
+      swatch: findSkinName('gun', equippedSkins.gun)?.cssColor ?? '#f59e0b',
+      active: tab === 'skins' && skinCategory === 'gun',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('gun');
+      },
+    },
+    {
+      key: 'parachute',
+      label: 'Parachute',
+      value: findSkinName('parachute', equippedSkins.parachute)?.name ?? 'Snow Peak',
+      swatch: findSkinName('parachute', equippedSkins.parachute)?.cssColor ?? '#38bdf8',
+      active: tab === 'skins' && skinCategory === 'parachute',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('parachute');
+      },
+    },
+    {
+      key: 'pet',
+      label: 'Companion',
+      value: activePetSpec ? activePetSpec.name : 'No Companion',
+      swatch: activePetSpec?.variants.find((v) => v.id === selectedPetVariant)?.cssColor ?? '#94a3b8',
+      active: tab === 'pets',
+      onClick: () => setTab('pets'),
+    },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-2.5 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-5xl flex-col rounded-xl border border-amber-500/35 bg-[#101822] text-slate-100 shadow-2xl">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5">
-            <Sparkles className="h-5 w-5 text-amber-400" />
-            <div>
-              <h2 className="font-display text-lg font-extrabold uppercase tracking-[0.14em] text-amber-300 sm:text-xl">
-                Create Your Legend · Character Customization
-              </h2>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Weapons · Parachute Skins · Landing Path · 7-Slot Gear · 3D Pets
-              </div>
-            </div>
-          </div>
-          <button type="button" onClick={handleClose} className="rounded p-1 text-slate-400 hover:text-white">
+    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-gradient-to-r from-slate-950/92 via-slate-950/10 to-slate-950/94 p-2 text-slate-100 select-none sm:p-3">
+      {/* BGMI 4.4 Slim Top Bar */}
+      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-slate-950/88 px-3 py-2 backdrop-blur-md">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleClose}
+            className="flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-white"
+            aria-label="Back to Lobby"
+          >
             <X className="h-4 w-4" />
           </button>
+          <div>
+            <h2 className="font-display text-base font-extrabold uppercase tracking-[0.16em] text-amber-300 sm:text-lg">
+              Inventory &amp; Tactical Armory
+            </h2>
+            <div className="text-[10px] font-semibold text-slate-400">
+              {user?.name ?? 'PahadiScout'} · Lv.{user?.level ?? 1} · {activeCreatureSpec.name} · Drop: {selectedZone}
+            </div>
+          </div>
         </div>
 
-        {/* Sub-Tabs */}
-        <div className="hr-scroll-thin flex shrink-0 flex-wrap gap-1.5 border-b border-slate-800 bg-slate-950/60 px-4 py-2 sm:px-5">
-          <button
-            type="button"
-            onClick={() => setTab('workbench')}
-            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'workbench' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
-            }`}
-          >
-            1. Control Panel &amp; Weapons
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('skins')}
-            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'skins' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
-            }`}
-          >
-            2. 7-Slot Skins (Lv.{user?.level ?? 1})
-          </button>
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setTab('face')}
-            className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'face' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
+            className={`hidden items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px] font-extrabold uppercase sm:flex ${
+              tab === 'face'
+                ? 'border-amber-300 bg-amber-400 text-slate-950'
+                : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400'
             }`}
           >
-            3. Real Face
+            <Camera className="h-3.5 w-3.5" />
+            <span>Face Scan</span>
           </button>
           <button
             type="button"
-            onClick={() => setTab('pets')}
-            className={`flex shrink-0 items-center gap-1 rounded-md px-3 py-1.5 text-xs font-extrabold uppercase ${
-              tab === 'pets' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:text-white'
+            onClick={handleClose}
+            className="font-display rounded border border-amber-200 bg-[#f5b922] px-4 py-1 text-sm font-extrabold uppercase tracking-widest text-slate-950 shadow-lg hover:bg-amber-300"
+          >
+            Equip &amp; Exit
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-Column BGMI 4.4 Workspace (Left 8-Slot Rack | Open 3D Hero Stage | Right Item Grid) */}
+      <div className="relative z-10 mt-2 flex min-h-0 flex-1 items-stretch justify-between gap-2">
+        {/* LEFT: 8-Slot Vertical Equipped Gear Column */}
+        <div className="hr-scroll-thin flex w-40 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/80 bg-slate-950/82 p-1.5 backdrop-blur-md sm:w-52">
+          <div className="px-1 text-[9px] font-black uppercase tracking-wider text-amber-300">
+            Equipped Gear (8 Slots)
+          </div>
+          {leftSlots.map((slot, idx) => (
+            <button
+              key={slot.key}
+              type="button"
+              onClick={slot.onClick}
+              className={`flex items-center gap-2 rounded border px-2 py-1.5 text-left transition ${
+                slot.active
+                  ? 'border-amber-400 bg-amber-500/20 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
+                  : 'border-slate-800 bg-slate-900/85 hover:border-slate-600'
+              }`}
+            >
+              <span
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/20 font-mono text-[10px] font-black text-white shadow-inner"
+                style={{ backgroundColor: slot.swatch }}
+              >
+                {idx + 1}
+              </span>
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-[9px] font-bold uppercase text-slate-400">{slot.label}</div>
+                <div className="truncate text-[10px] font-extrabold text-white">{slot.value}</div>
+              </div>
+            </button>
+          ))}
+
+          {/* Operator Quick Switch Card at Bottom of Left Rack */}
+          <button
+            type="button"
+            onClick={() => setTab('operators')}
+            className={`mt-auto flex items-center gap-2 rounded border p-1.5 text-left transition ${
+              tab === 'operators'
+                ? 'border-sky-400 bg-sky-500/15'
+                : 'border-slate-800 bg-slate-900/90 hover:border-slate-600'
             }`}
           >
-            <PawPrint className="h-3.5 w-3.5" />
-            4. 3D Pets
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-amber-400/60 bg-slate-950">
+              {faceDataUrl ? (
+                <img src={faceDataUrl} alt="Operator Face" className="h-full w-full object-cover" />
+              ) : (
+                <UserCheck className="h-4 w-4 text-amber-300" />
+              )}
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="text-[9px] font-bold uppercase text-sky-300">Operator Model</div>
+              <div className="truncate text-[10px] font-extrabold text-white">{activeCreatureSpec.name}</div>
+            </div>
           </button>
         </div>
 
-        <div className="hr-scroll-thin flex-1 overflow-y-auto p-3.5 sm:p-5">
-          {tab === 'workbench' && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              {/* LEFT: Weapons Rack & Free Kit Colors */}
-              <div className="space-y-3 lg:col-span-5">
-                <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
-                  <span>Weapons Loadout (TDM / Range / Preference)</span>
-                  <span className="font-mono text-slate-400">{activeWeaponSpec.name}</span>
+        {/* CENTER: Unobstructed Transparent 3D Viewport (Drag to Rotate Live Hero + Pet) */}
+        <div
+          onPointerDown={(e) => {
+            heroDragPtrRef.current = e.pointerId;
+            heroLastPosRef.current = { x: e.clientX, y: e.clientY };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (heroDragPtrRef.current !== e.pointerId || !onRotateHero) return;
+            const rawDx = e.clientX - heroLastPosRef.current.x;
+            const rawDy = e.clientY - heroLastPosRef.current.y;
+            heroLastPosRef.current = { x: e.clientX, y: e.clientY };
+            onRotateHero(isRotatedPortrait ? rawDy : rawDx);
+          }}
+          onPointerUp={() => {
+            heroDragPtrRef.current = null;
+          }}
+          onPointerCancel={() => {
+            heroDragPtrRef.current = null;
+          }}
+          className="relative hidden min-w-[120px] flex-1 cursor-grab touch-none flex-col items-center justify-end pb-2 active:cursor-grabbing md:flex"
+          aria-label="Drag center to rotate 3D operator"
+        >
+          <div className="pointer-events-none rounded border border-slate-700/70 bg-slate-950/75 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-300 backdrop-blur-sm">
+            Drag to Rotate 3D Hero · {activeWeaponSpec.name}
+          </div>
+        </div>
+
+        {/* RIGHT: BGMI 4.4 Compact Icon-Tabbed Armory & Skin Grid */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/85 bg-slate-950/88 backdrop-blur-md md:w-[410px] md:flex-none lg:w-[460px]">
+          {/* Right Top Compact Icon Tabs */}
+          <div className="grid shrink-0 grid-cols-5 gap-1 border-b border-slate-800 bg-slate-900/90 p-1.5">
+            {(
+              [
+                { id: 'skins', label: 'Gear Skins', icon: Shield },
+                { id: 'weapons', label: 'Weapons', icon: Crosshair },
+                { id: 'operators', label: 'Operators', icon: Users },
+                { id: 'pets', label: 'Pets', icon: PawPrint },
+                { id: 'face', label: 'Face', icon: Camera },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded py-1.5 text-[9px] font-extrabold uppercase transition ${
+                    active
+                      ? 'bg-amber-400 text-slate-950 shadow'
+                      : 'bg-slate-950/80 text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span className="truncate">{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Tab Content */}
+          <div className="hr-scroll-thin flex-1 overflow-y-auto p-2.5">
+            {tab === 'skins' && (
+              <div className="space-y-2.5">
+                <div className="hr-scroll-thin flex gap-1 overflow-x-auto pb-1">
+                  {(Object.keys(SKIN_CATEGORY_LABELS) as SkinCategory[]).map((cat) => {
+                    const CatIcon =
+                      cat === 'bag'
+                        ? Backpack
+                        : cat === 'parachute'
+                        ? Plane
+                        : cat === 'gun'
+                        ? Crosshair
+                        : Shield;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSkinCategory(cat)}
+                        className={`flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-[10px] font-extrabold uppercase ${
+                          skinCategory === cat
+                            ? 'border-amber-400 bg-amber-500 text-slate-950'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        <CatIcon className="h-3 w-3" />
+                        <span>{SKIN_CATEGORY_LABELS[cat].split(' ')[0]}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+
                 <div className="grid grid-cols-2 gap-2">
+                  {ALL_SKIN_CATALOG.filter((s) => s.category === skinCategory).map((skin) => {
+                    const unlocked = unlockedSet.has(skin.id);
+                    const equipped = equippedSkins[skin.category] === skin.id;
+                    const rar = RARITY_STYLES[skin.rarity] ?? RARITY_STYLES.Common;
+                    return (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => onEquipSlotSkin(skin.category, skin.id)}
+                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2.5 text-left transition ${
+                          equipped
+                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
+                            : unlocked
+                            ? `${rar.border} bg-slate-900/90 hover:border-amber-300`
+                            : 'cursor-not-allowed border-slate-800 bg-slate-950/60 opacity-55'
+                        }`}
+                      >
+                        <span className={`absolute inset-x-0 top-0 h-1 ${rar.accent}`} />
+                        <div className="mt-1 flex items-center justify-between gap-1">
+                          <span
+                            className="h-3 w-7 rounded-sm border border-white/25"
+                            style={{ backgroundColor: skin.cssColor }}
+                          />
+                          <span className={`text-[9px] font-black uppercase ${rar.text}`}>
+                            {skin.rarity}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 truncate text-[11px] font-extrabold text-white">
+                          {skin.name}
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[9px] font-bold uppercase">
+                          {equipped ? (
+                            <span className="flex items-center gap-0.5 text-emerald-400">
+                              <Check className="h-3 w-3" /> Equipped
+                            </span>
+                          ) : unlocked ? (
+                            <span className="text-sky-300">Equip</span>
+                          ) : (
+                            <span className="flex items-center gap-0.5 text-slate-400">
+                              <Lock className="h-2.5 w-2.5" />
+                              {skin.unlockSource === 'level' ? `Lv.${skin.unlockLevel}` : skin.unlockSource}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tab === 'weapons' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-300">
+                  <span>Primary Loadout ({ALL_WEAPON_IDS.length} Weapons)</span>
+                  <span className="font-mono text-white">{activeWeaponSpec.name}</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {ALL_WEAPON_IDS.map((wId) => {
                     const spec = WEAPON_SPECS[wId];
                     const active = selectedWeapon === wId;
+                    const dmgPct = Math.min(100, Math.round((spec.damage / 100) * 100));
+                    const rngPct = Math.min(100, Math.round((spec.range / 280) * 100));
+                    const rofPct = Math.min(100, Math.max(12, Math.round((1 - spec.fireRateMs / 1200) * 100)));
                     return (
                       <button
                         key={wId}
@@ -688,169 +1008,158 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         onClick={() => onSelectWeapon(wId)}
                         className={`flex flex-col justify-between rounded-lg border p-2.5 text-left transition ${
                           active
-                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_16px_rgba(245,158,11,0.2)]'
-                            : 'border-slate-700/90 bg-slate-950/85 hover:border-slate-500'
+                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_14px_rgba(245,158,11,0.22)]'
+                            : 'border-slate-700 bg-slate-900/90 hover:border-slate-500'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="truncate text-xs font-extrabold uppercase text-white">
                             {spec.name}
                           </span>
-                          <span className="rounded bg-slate-800 px-1 font-mono text-[9px] font-bold text-amber-300">
+                          <span className="font-mono text-[9px] font-bold text-amber-300">
                             {spec.caliber}
                           </span>
                         </div>
-                        <div className="my-1.5 flex items-center justify-center rounded bg-slate-900/90 py-1">
-                          <WeaponSilhouette weaponId={wId} className="h-7 w-20" />
+                        <div className="my-1.5 flex items-center justify-center rounded bg-slate-950/90 py-1.5">
+                          <WeaponSilhouette weaponId={wId} className="h-7 w-24" />
                         </div>
-                        <div className="flex items-center justify-between font-mono text-[9px] text-slate-400">
-                          <span>DMG {spec.damage}{spec.pellets ? `x${spec.pellets}` : ''}</span>
-                          <span>MAG {spec.magSize}</span>
+                        <div className="space-y-1 text-[8.5px] font-bold uppercase text-slate-400">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-7">DMG</span>
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+                              <div className="h-full bg-rose-400" style={{ width: `${dmgPct}%` }} />
+                            </div>
+                            <span className="w-6 text-right font-mono text-slate-200">{spec.damage}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-7">RNG</span>
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+                              <div className="h-full bg-sky-400" style={{ width: `${rngPct}%` }} />
+                            </div>
+                            <span className="w-6 text-right font-mono text-slate-200">{spec.range}m</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-7">ROF</span>
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+                              <div className="h-full bg-amber-400" style={{ width: `${rofPct}%` }} />
+                            </div>
+                            <span className="w-6 text-right font-mono text-slate-200">{spec.magSize}</span>
+                          </div>
                         </div>
                       </button>
                     );
                   })}
                 </div>
               </div>
+            )}
 
-              {/* CENTER: Character Archetype, Armor Look, Pet & Name */}
-              <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3.5 lg:col-span-3">
-                <div className="space-y-3">
-                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-                    Active Operator Preview
+            {tab === 'operators' && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'boy', label: 'Boys' },
+                      { id: 'girl', label: 'Girls' },
+                      { id: 'adult', label: 'Men & Women' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setCharFilter(f.id)}
+                      className={`rounded px-2.5 py-1 text-[10px] font-black uppercase transition ${
+                        charFilter === f.id
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {CREATURE_CATALOG.filter((c) => {
+                    if (charFilter === 'all') return true;
+                    if (charFilter === 'adult') return c.gender === 'man' || c.gender === 'woman';
+                    return c.gender === charFilter;
+                  }).map((c) => {
+                    const active = selectedCreature === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onSelectCreature(c.id)}
+                        className={`rounded-lg border p-2 text-left transition ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="h-1.5 w-6 rounded-sm" style={{ backgroundColor: c.cssAccent }} />
+                          <span className="text-[8px] font-black uppercase text-sky-300">{c.gender}</span>
+                        </div>
+                        <div className="truncate text-[11px] font-extrabold text-white">{c.name}</div>
+                        <div className="truncate text-[9px] text-slate-400">{c.styleTag}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Field Uniform Tint
                   </div>
-
-                  <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-amber-400/60 bg-slate-950">
-                      {faceDataUrl ? (
-                        <img src={faceDataUrl} alt="Operator Face" className="h-full w-full object-cover" />
-                      ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {COSMETIC_CATALOG.map((skin) => (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        onClick={() => onSelectSkin(skin.id)}
+                        className={`rounded border px-2 py-1.5 text-[9px] font-extrabold uppercase ${
+                          selectedSkin === skin.id
+                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-300'
+                        }`}
+                      >
                         <span
-                          className="h-6 w-6 rounded-full border border-white/30"
-                          style={{ backgroundColor: activeCreatureSpec.cssAccent }}
+                          className="mb-0.5 block h-1.5 w-full rounded-sm"
+                          style={{ backgroundColor: skin.accentHex }}
                         />
-                      )}
-                    </div>
-                    <div className="min-w-0 leading-tight">
-                      <div className="truncate text-xs font-black text-white">
-                        {user?.name ?? 'PahadiScout'}
-                      </div>
-                      <div className="text-[10px] font-bold text-sky-300">{activeCreatureSpec.name}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {activePetSpec ? `Pet: ${activePetSpec.name}` : 'No Pet Equipped'}
-                      </div>
-                    </div>
+                        <span className="block truncate">{skin.name.split(' ')[0]}</span>
+                      </button>
+                    ))}
                   </div>
+                </div>
 
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between gap-1">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                        Character Roster ({CREATURE_CATALOG.length})
-                      </span>
-                      <span className="text-[9px] font-bold text-amber-300">
-                        {activeCreatureSpec.styleTag}
-                      </span>
-                    </div>
-                    <div className="mb-2 flex flex-wrap gap-1">
-                      {(
-                        [
-                          { id: 'all', label: 'All' },
-                          { id: 'boy', label: 'Boys' },
-                          { id: 'girl', label: 'Girls' },
-                          { id: 'adult', label: 'Men & Women' },
-                        ] as const
-                      ).map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => setCharFilter(f.id)}
-                          className={`rounded px-2 py-0.5 text-[9px] font-black uppercase transition ${
-                            charFilter === f.id
-                              ? 'bg-amber-400 text-slate-950'
-                              : 'bg-slate-800 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {f.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="hr-scroll-thin grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
-                      {CREATURE_CATALOG.filter((c) => {
-                        if (charFilter === 'all') return true;
-                        if (charFilter === 'adult') return c.gender === 'man' || c.gender === 'woman';
-                        return c.gender === charFilter;
-                      }).map((c) => {
-                        const active = selectedCreature === c.id;
-                        const gBadge =
-                          c.gender === 'boy'
-                            ? 'BOY'
-                            : c.gender === 'girl'
-                            ? 'GIRL'
-                            : c.gender === 'woman'
-                            ? 'WOMAN'
-                            : 'MAN';
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() => onSelectCreature(c.id)}
-                            className={`rounded-md border p-2 text-left text-[10px] font-bold transition ${
-                              active
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            <div className="mb-1 flex items-center justify-between gap-1">
-                              <span
-                                className="block h-1.5 w-6 rounded-sm"
-                                style={{ backgroundColor: c.cssAccent }}
-                              />
-                              <span className="rounded bg-slate-800 px-1 text-[8px] font-black text-sky-300">
-                                {gBadge}
-                              </span>
-                            </div>
-                            <div className="truncate">{c.name}</div>
-                            <div className="truncate text-[8.5px] font-normal text-slate-400">
-                              {c.styleTag}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    <span>Drop Sector</span>
+                    <span className="text-sky-300">{selectedZone}</span>
                   </div>
-
-                  <div>
-                    <div className="mb-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                      Kullu / Field Uniform Tint
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {COSMETIC_CATALOG.map((skin) => (
-                        <button
-                          key={skin.id}
-                          type="button"
-                          onClick={() => onSelectSkin(skin.id)}
-                          className={`rounded border px-1.5 py-1.5 text-[9px] font-extrabold uppercase ${
-                            selectedSkin === skin.id
-                              ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                              : 'border-slate-800 bg-slate-900 text-slate-300'
-                          }`}
-                        >
-                          <span
-                            className="mb-0.5 block h-1.5 w-full rounded-sm"
-                            style={{ backgroundColor: skin.accentHex }}
-                          />
-                          <span className="block truncate">{skin.name.split(' ')[0]}</span>
-                        </button>
-                      ))}
-                    </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {HIMACHAL_DROP_ZONES.map((dz) => (
+                      <button
+                        key={dz.id}
+                        type="button"
+                        onClick={() => onSelectZone?.(dz.id)}
+                        className={`rounded border px-2 py-1 text-left text-[9px] font-extrabold ${
+                          selectedZone === dz.id
+                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                            : 'border-slate-800 bg-slate-900 text-slate-300'
+                        }`}
+                      >
+                        {dz.id === 'LahaulSpiti' ? 'Spiti' : dz.id}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
                 {onRenamePlayer && user && (
-                  <div className="border-t border-slate-800 pt-2.5">
-                    <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">
-                      Rename Warrior
-                    </div>
+                  <div className="border-t border-slate-800 pt-2">
+                    <div className="mb-1 text-[10px] font-bold uppercase text-slate-400">Rename Warrior</div>
                     <div className="flex gap-1.5">
                       <input
                         type="text"
@@ -870,7 +1179,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             setRenameBusy(false);
                           }
                         }}
-                        className="rounded bg-amber-400 px-2.5 py-1.5 text-[10px] font-black uppercase text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        className="rounded bg-amber-400 px-3 py-1.5 text-[10px] font-black uppercase text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                       >
                         {renameBusy ? '...' : 'Save'}
                       </button>
@@ -878,343 +1187,148 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   </div>
                 )}
               </div>
+            )}
 
-              {/* RIGHT: Parachute Skins + Landing Path Planning + SELECT CTA */}
-              <div className="flex flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-950/85 p-3.5 lg:col-span-4">
-                <div className="space-y-3">
+            {tab === 'pets' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/90 p-2.5">
                   <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
-                      <span>Parachute Skins</span>
-                      <span className="text-[10px] text-slate-400">1,400m Drop</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {parachuteSkins.map((chute) => {
-                        const unlocked = unlockedSet.has(chute.id);
-                        const active = equippedSkins.parachute === chute.id;
-                        return (
-                          <button
-                            key={chute.id}
-                            type="button"
-                            disabled={!unlocked}
-                            onClick={() => onEquipSlotSkin('parachute', chute.id)}
-                            className={`rounded-md border p-2 text-left transition ${
-                              active
-                                ? 'border-amber-400 bg-amber-500/20'
-                                : unlocked
-                                ? 'border-slate-700 bg-slate-900 hover:border-slate-500'
-                                : 'cursor-not-allowed border-slate-800 bg-slate-900/40 opacity-55'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span
-                                className="h-2.5 w-6 rounded-sm"
-                                style={{ backgroundColor: chute.cssColor }}
-                              />
-                              {!unlocked && <Lock className="h-3 w-3 text-slate-400" />}
-                            </div>
-                            <div className="mt-1 truncate text-[10px] font-extrabold text-white">
-                              {chute.name}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <div className="text-xs font-black uppercase text-amber-300">3D Companion Pets</div>
+                    <div className="text-[10px] text-slate-400">Walks beside you in lobby &amp; combat</div>
                   </div>
-
-                  <div>
-                    <div className="mb-1.5 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-amber-300">
-                      <span>Landing Path Planning</span>
-                      <span className="text-sky-300">{selectedZone}</span>
-                    </div>
-                    <div className="grid max-h-40 grid-cols-3 gap-1 overflow-y-auto pr-1 hr-scroll-thin">
-                      {HIMACHAL_DROP_ZONES.map((dz) => {
-                        const active = selectedZone === dz.id;
-                        return (
-                          <button
-                            key={dz.id}
-                            type="button"
-                            onClick={() => onSelectZone?.(dz.id)}
-                            className={`rounded border px-2 py-1.5 text-left transition ${
-                              active
-                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                                : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-                            }`}
-                          >
-                            <div className="truncate text-[10px] font-extrabold">
-                              {dz.id === 'LahaulSpiti' ? 'Spiti' : dz.id}
-                            </div>
-                            <div className="text-[8px] text-slate-400">{dz.tier}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="font-display w-full rounded-md bg-[#f5b922] py-2.5 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-lg hover:bg-amber-300"
-                >
-                  SELECT
-                </button>
-              </div>
-            </div>
-          )}
-
-          {tab === 'skins' && (
-            <div className="space-y-4">
-              <div className="hr-scroll-thin flex gap-1.5 overflow-x-auto pb-1">
-                {(Object.keys(SKIN_CATEGORY_LABELS) as SkinCategory[]).map((cat) => (
                   <button
-                    key={cat}
                     type="button"
-                    onClick={() => setSkinCategory(cat)}
-                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-[11px] font-extrabold uppercase ${
-                      skinCategory === cat
+                    onClick={() => onSelectPet('none')}
+                    className={`rounded border px-2.5 py-1 text-[10px] font-extrabold uppercase ${
+                      selectedPet === 'none'
                         ? 'border-amber-400 bg-amber-500 text-slate-950'
-                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                        : 'border-slate-700 bg-slate-950 text-slate-300'
                     }`}
                   >
-                    {SKIN_CATEGORY_LABELS[cat]}
+                    {selectedPet === 'none' ? 'Unequipped' : 'Unequip'}
                   </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                {ALL_SKIN_CATALOG.filter((s) => s.category === skinCategory).map((skin) => {
-                  const unlocked = unlockedSet.has(skin.id);
-                  const equipped = equippedSkins[skin.category] === skin.id;
-                  return (
-                    <button
-                      key={skin.id}
-                      type="button"
-                      disabled={!unlocked}
-                      onClick={() => onEquipSlotSkin(skin.category, skin.id)}
-                      className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
-                        equipped
-                          ? 'border-emerald-400 bg-emerald-500/15'
-                          : unlocked
-                          ? 'border-slate-700 bg-slate-950/90 hover:border-amber-400'
-                          : 'cursor-not-allowed border-slate-800 bg-slate-950/50 opacity-65'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="h-3 w-7 rounded-sm border border-white/20"
-                          style={{ backgroundColor: skin.cssColor }}
-                        />
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
-                          {skin.rarity}
-                        </span>
-                      </div>
-                      <div className="mt-2 text-xs font-extrabold text-white">{skin.name}</div>
-                      <div className="mt-1 flex items-center justify-between text-[10px] font-bold uppercase">
-                        {equipped ? (
-                          <span className="flex items-center gap-1 text-emerald-400">
-                            <Check className="h-3 w-3" /> Equipped
-                          </span>
-                        ) : unlocked ? (
-                          <span className="text-sky-300">Tap to Equip</span>
-                        ) : (
-                          <span className="flex items-center gap-1 text-slate-400">
-                            <Lock className="h-3 w-3" />
-                            {skin.unlockSource === 'level'
-                              ? `Level ${skin.unlockLevel}`
-                              : skin.unlockSource === 'pass'
-                              ? `Royal Pass Lv.${skin.unlockLevel}`
-                              : skin.unlockSource === 'crate'
-                              ? 'Classic/Premium Crate'
-                              : 'Lucky Spin'}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'face' && (
-            <div className="flex flex-col items-center gap-4 text-center">
-              <p className="max-w-md text-xs leading-relaxed text-slate-300">
-                Put your real face directly onto your 3D Himachal operator! Take a quick selfie or upload any photo from your phone/computer.
-              </p>
-
-              <div className="flex h-36 w-36 items-center justify-center overflow-hidden rounded-2xl border-2 border-amber-400/70 bg-slate-950">
-                {faceDataUrl ? (
-                  <img src={faceDataUrl} alt="Player Face" className="h-full w-full object-cover" />
-                ) : (
-                  <span className="px-3 text-xs text-slate-500">Default Soldier Face</span>
-                )}
-              </div>
-
-              {cameraOpen && (
-                <div className="flex flex-col items-center gap-2">
-                  <video ref={videoRef} playsInline muted className="h-44 w-44 rounded-xl border border-slate-600 object-cover" />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={captureSelfie}
-                      className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-extrabold uppercase text-slate-950 hover:bg-emerald-400"
-                    >
-                      Capture Selfie
-                    </button>
-                    <button
-                      type="button"
-                      onClick={stopCamera}
-                      className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-bold uppercase text-slate-200"
-                    >
-                      Cancel
-                    </button>
-                  </div>
                 </div>
-              )}
 
-              {camError && <p className="text-xs text-amber-300">{camError}</p>}
-
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-xs font-extrabold uppercase text-slate-950 hover:bg-amber-400">
-                  <Upload className="h-4 w-4" />
-                  Upload Face Photo
-                  <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
-                </label>
-
-                {!cameraOpen && (
-                  <button
-                    type="button"
-                    onClick={startSelfieCamera}
-                    className="flex items-center gap-2 rounded-lg border border-sky-500 bg-sky-950/60 px-4 py-2.5 text-xs font-extrabold uppercase text-sky-300 hover:bg-sky-900"
-                  >
-                    <Camera className="h-4 w-4" />
-                    Take Live Selfie
-                  </button>
-                )}
-
-                {faceDataUrl && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateFace(undefined)}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold uppercase text-slate-300 hover:bg-slate-700"
-                  >
-                    Reset Face
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === 'pets' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-                <div>
-                  <div className="text-xs font-black uppercase text-amber-300">
-                    3D Companion Pets (Lobby &amp; Battlefield)
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Your equipped pet walks beside you on the Himachal pedestal and follows you in combat.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSelectPet('none')}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold uppercase ${
-                    selectedPet === 'none'
-                      ? 'border-amber-400 bg-amber-500 text-slate-950'
-                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                  }`}
-                >
-                  {selectedPet === 'none' ? 'No Pet Equipped' : 'Unequip Pet'}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {PET_CATALOG.map((pet) => {
                   const isActivePet = selectedPet === pet.id;
                   return (
                     <div
                       key={pet.id}
-                      className={`flex flex-col justify-between rounded-xl border p-4 transition ${
-                        isActivePet
-                          ? 'border-amber-400 bg-amber-500/10'
-                          : 'border-slate-700 bg-slate-950/90'
+                      className={`rounded-lg border p-3 ${
+                        isActivePet ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 bg-slate-900/90'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <PawPrint className="h-4 w-4 text-amber-400" />
-                            <h3 className="text-sm font-black uppercase text-white">{pet.name}</h3>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onSelectPet(pet.id, pet.variants[0].id)}
-                            className={`rounded-lg px-2.5 py-1 text-[10px] font-black uppercase ${
-                              isActivePet
-                                ? 'bg-emerald-500 text-slate-950'
-                                : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
-                            }`}
-                          >
-                            {isActivePet ? 'Equipped' : 'Equip Pet'}
-                          </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <PawPrint className="h-4 w-4 text-amber-400" />
+                          <span className="text-xs font-black uppercase text-white">{pet.name}</span>
                         </div>
-                        <p className="mt-1.5 text-xs text-slate-300">{pet.tagline}</p>
-
-                        <div className="mt-2.5 flex flex-wrap gap-1">
-                          {pet.abilities.map((ab) => (
-                            <span
-                              key={ab}
-                              className="rounded border border-sky-500/40 bg-sky-950/60 px-2 py-0.5 text-[10px] font-bold text-sky-300"
-                            >
-                              {ab}
-                            </span>
-                          ))}
-                          {pet.animations.map((anim) => (
-                            <span
-                              key={anim}
-                              className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-300"
-                            >
-                              {anim}
-                            </span>
-                          ))}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onSelectPet(pet.id, pet.variants[0].id)}
+                          className={`rounded px-2.5 py-1 text-[10px] font-black uppercase ${
+                            isActivePet ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'
+                          }`}
+                        >
+                          {isActivePet ? 'Equipped' : 'Equip'}
+                        </button>
                       </div>
-
-                      <div className="mt-3 border-t border-slate-800 pt-3">
-                        <div className="mb-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
-                          Skins / Color Variants
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {pet.variants.map((v) => {
-                            const varActive = isActivePet && selectedPetVariant === v.id;
-                            return (
-                              <button
-                                key={v.id}
-                                type="button"
-                                onClick={() => onSelectPet(pet.id, v.id)}
-                                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-extrabold uppercase transition ${
-                                  varActive
-                                    ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
-                                }`}
-                              >
-                                <span
-                                  className="h-2.5 w-2.5 rounded-full border border-white/30"
-                                  style={{ backgroundColor: v.cssColor }}
-                                />
-                                {v.label}
-                              </button>
-                            );
-                          })}
-                        </div>
+                      <p className="mt-1 text-[11px] text-slate-300">{pet.tagline}</p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {pet.variants.map((v) => {
+                          const varActive = isActivePet && selectedPetVariant === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => onSelectPet(pet.id, v.id)}
+                              className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                                varActive
+                                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                  : 'border-slate-700 bg-slate-950 text-slate-300'
+                              }`}
+                            >
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-white/30"
+                                style={{ backgroundColor: v.cssColor }}
+                              />
+                              {v.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+
+            {tab === 'face' && (
+              <div className="flex flex-col items-center gap-3 py-2 text-center">
+                <p className="text-xs leading-relaxed text-slate-300">
+                  Apply your real face photo onto your 3D Himachal operator!
+                </p>
+                <div className="flex h-32 w-32 items-center justify-center overflow-hidden rounded-xl border-2 border-amber-400/70 bg-slate-900">
+                  {faceDataUrl ? (
+                    <img src={faceDataUrl} alt="Player Face" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="px-3 text-xs text-slate-500">Default Face</span>
+                  )}
+                </div>
+
+                {cameraOpen && (
+                  <div className="flex flex-col items-center gap-2">
+                    <video ref={videoRef} playsInline muted className="h-40 w-40 rounded-xl border border-slate-600 object-cover" />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={captureSelfie}
+                        className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-950"
+                      >
+                        Capture
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopCamera}
+                        className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold uppercase text-slate-200"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {camError && <p className="text-xs text-amber-300">{camError}</p>}
+
+                <div className="flex flex-wrap justify-center gap-2">
+                  <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-extrabold uppercase text-slate-950 hover:bg-amber-400">
+                    <Upload className="h-3.5 w-3.5" />
+                    Upload Photo
+                    <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
+                  </label>
+                  {!cameraOpen && (
+                    <button
+                      type="button"
+                      onClick={startSelfieCamera}
+                      className="flex items-center gap-1.5 rounded-lg border border-sky-500 bg-sky-950/60 px-3.5 py-2 text-xs font-extrabold uppercase text-sky-300 hover:bg-sky-900"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      Selfie
+                    </button>
+                  )}
+                  {faceDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateFace(undefined)}
+                      className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold uppercase text-slate-300"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

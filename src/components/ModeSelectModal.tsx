@@ -19,6 +19,19 @@ import {
   type HimachalDistrict,
   type MatchModeId,
 } from '../shared/types.ts';
+import mapHimachalClassic from '../assets/images/map_himachal_classic_1796619411878.jpg';
+import mapKangraWarehouse from '../assets/images/map_kangra_warehouse_1796619411264.jpg';
+import mapShimlaHangar from '../assets/images/map_shimla_hangar_1796619411965.jpg';
+import mapSujanpurRuins from '../assets/images/map_sujanpur_ruins_1796619411831.jpg';
+import mapSolangTraining from '../assets/images/map_solang_training_1796619412322.jpg';
+
+const VARIANT_PREVIEW_IMAGES: Record<GameModeVariant, string> = {
+  classic: mapHimachalClassic,
+  tdm_warehouse: mapKangraWarehouse,
+  tdm_hangar: mapShimlaHangar,
+  tdm_ruins: mapSujanpurRuins,
+  training: mapSolangTraining,
+};
 
 interface ModeSelectModalProps {
   open: boolean;
@@ -74,8 +87,8 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
               <h2 className="text-sm font-black uppercase tracking-wider sm:text-base">
                 Select Match Mode &amp; Map
               </h2>
-              <div className="text-[10px] font-bold uppercase text-slate-400">
-                Himachal Pradesh (13 States) · TDM 4v4 · Training Range
+              <div className="text-[10px] font-bold text-slate-400">
+                Himachal Pradesh (13 Sectors) · TDM 4v4 · Training Range
               </div>
             </div>
           </div>
@@ -141,17 +154,24 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
           <div className="space-y-3 md:col-span-7">
             {categoryTab !== 'arena' ? (
               <>
-                <div className="rounded-xl border border-amber-400/60 bg-slate-950/90 p-3.5">
-                  <div className="flex items-center justify-between">
+                <div className="relative overflow-hidden rounded-xl border border-amber-400/70 bg-gradient-to-br from-slate-900 to-slate-950 shadow-lg">
+                  <img
+                    src={mapHimachalClassic}
+                    alt="Himachal Pradesh 4x4 km Battleground"
+                    referrerPolicy="no-referrer"
+                    className="h-32 w-full object-cover sm:h-36"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-transparent" />
+                  <div className="relative -mt-20 flex items-end justify-between gap-3 px-4 pb-3.5 pt-6">
                     <div>
-                      <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-amber-300">
-                        {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 10 Min
-                      </span>
-                      <h3 className="mt-1.5 text-base font-black uppercase text-white">
-                        Map: Himachal Pradesh (13 Districts)
+                      <div className="text-[11px] font-bold text-amber-300">
+                        {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 10 Min · 4×4 km
+                      </div>
+                      <h3 className="mt-0.5 text-base font-black uppercase text-white sm:text-lg">
+                        Himachal Pradesh (13 Districts)
                       </h3>
-                      <p className="text-xs text-slate-400">
-                        45s Warmup → 10s C-130 Boarding → 1,400m Plane Flight → Unarmed Drop &amp; Loot
+                      <p className="text-xs text-slate-300">
+                        45s Warmup · 10s C-130 Boarding · Unarmed Drop &amp; Tactical Loot
                       </p>
                     </div>
                     <Check className="h-5 w-5 shrink-0 text-emerald-400" />
@@ -195,31 +215,41 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
               <div className="space-y-2.5">
                 {GAME_MODE_VARIANTS.filter((v) => v.id !== 'classic').map((v) => {
                   const active = selectedModeVariant === v.id;
+                  const thumb = VARIANT_PREVIEW_IMAGES[v.id];
                   return (
                     <button
                       key={v.id}
                       type="button"
                       onClick={() => onSelectVariant(v.id)}
-                      className={`flex w-full items-center justify-between rounded-xl border p-3.5 text-left transition ${
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl border p-2.5 text-left transition ${
                         active
-                          ? 'border-sky-400 bg-sky-500/15'
+                          ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_16px_rgba(56,189,248,0.18)]'
                           : 'border-slate-700 bg-slate-950/85 hover:border-slate-500'
                       }`}
                     >
-                      <div className="flex items-start gap-3">
-                        {v.id === 'training' ? (
-                          <Crosshair className="mt-0.5 h-5 w-5 text-emerald-400" />
-                        ) : (
-                          <Swords className="mt-0.5 h-5 w-5 text-sky-400" />
-                        )}
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-black uppercase text-white">{v.label}</span>
-                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                              {v.badge}
-                            </span>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-gradient-to-br from-slate-800 to-slate-950 sm:h-[70px] sm:w-32">
+                          <img
+                            src={thumb}
+                            alt={v.label}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
+                          <div className="absolute bottom-1 left-1.5 flex items-center gap-1 text-[9px] font-black uppercase text-amber-300">
+                            {v.id === 'training' ? (
+                              <Crosshair className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <Swords className="h-3 w-3 text-sky-400" />
+                            )}
+                            <span>{v.badge}</span>
                           </div>
-                          <p className="mt-1 text-xs text-slate-400">{v.description}</p>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-black uppercase text-white">
+                            {v.label}
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-slate-400">{v.description}</p>
                         </div>
                       </div>
                       {active && <Check className="h-5 w-5 shrink-0 text-emerald-400" />}

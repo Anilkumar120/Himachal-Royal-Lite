@@ -428,13 +428,22 @@ export function loadFaceCanvasTexture(dataUrl: string): Promise<THREE.CanvasText
       canvas.width = 256;
       canvas.height = 256;
       const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = '#d6a481';
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.clearRect(0, 0, 256, 256);
 
       const minSide = Math.min(img.width, img.height);
       const sx = (img.width - minSide) / 2;
       const sy = (img.height - minSide) / 2;
       ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 256, 256);
+
+      // Soft oval feather mask so edges blend seamlessly into 3D facial skin tone
+      ctx.globalCompositeOperation = 'destination-in';
+      const mask = ctx.createRadialGradient(128, 128, 56, 128, 128, 122);
+      mask.addColorStop(0, 'rgba(255,255,255,1)');
+      mask.addColorStop(0.72, 'rgba(255,255,255,0.92)');
+      mask.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = mask;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.globalCompositeOperation = 'source-over';
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;

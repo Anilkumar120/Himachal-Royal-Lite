@@ -36,6 +36,19 @@ import {
   type PetId,
   type PlayerProfile,
 } from '../shared/types.ts';
+import mapHimachalClassic from '../assets/images/map_himachal_classic_1796619411878.jpg';
+import mapKangraWarehouse from '../assets/images/map_kangra_warehouse_1796619411264.jpg';
+import mapShimlaHangar from '../assets/images/map_shimla_hangar_1796619411965.jpg';
+import mapSujanpurRuins from '../assets/images/map_sujanpur_ruins_1796619411831.jpg';
+import mapSolangTraining from '../assets/images/map_solang_training_1796619412322.jpg';
+
+const LOBBY_MAP_THUMBS: Record<GameModeVariant, string> = {
+  classic: mapHimachalClassic,
+  tdm_warehouse: mapKangraWarehouse,
+  tdm_hangar: mapShimlaHangar,
+  tdm_ruins: mapSujanpurRuins,
+  training: mapSolangTraining,
+};
 
 interface LobbyHudProps {
   user: PlayerProfile | null;
@@ -48,6 +61,7 @@ interface LobbyHudProps {
   roomCode: string;
   isOnline: boolean;
   activeLobbyFocus: LobbyCameraFocus;
+  isRotatedPortrait?: boolean;
   onSelectLobbyFocus: (focus: LobbyCameraFocus) => void;
   onRotateLobby: (deltaX: number) => void;
   onLobbyTap: (clientX: number, clientY: number) => void;
@@ -76,6 +90,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   roomCode,
   isOnline,
   activeLobbyFocus,
+  isRotatedPortrait = false,
   onSelectLobbyFocus,
   onRotateLobby,
   onLobbyTap,
@@ -93,7 +108,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onOpenSettings,
 }) => {
   const dragPointerRef = useRef<number | null>(null);
-  const lastXRef = useRef<number>(0);
+  const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const downPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoverTarget, setHoverTarget] = useState<'none' | 'hero' | 'pet'>('none');
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
@@ -102,6 +117,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   const activeVariant =
     GAME_MODE_VARIANTS.find((v) => v.id === selectedModeVariant) ?? GAME_MODE_VARIANTS[0];
   const activeMode = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
+  const activeMapThumb = LOBBY_MAP_THUMBS[selectedModeVariant] ?? mapHimachalClassic;
   const teamSize = selectedModeVariant === 'classic' ? activeMode.playerTeamSize : 4;
   const level = user?.level ?? 1;
   const tier = getMatchTierForLevel(level);
@@ -132,12 +148,12 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   ] as const;
 
   return (
-    <div className="hr-safe-pad pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden p-2 text-slate-100 select-none sm:p-3">
+    <div className="hr-safe-pad pointer-events-none fixed inset-0 z-10 flex h-full w-full flex-col justify-between overflow-hidden p-2 text-slate-100 select-none sm:p-3">
       {/* Unobstructed Center 360° Drag & Tap Surface to Rotate / Interact with 3D Hero & Pet */}
       <div
         onPointerDown={(e) => {
           dragPointerRef.current = e.pointerId;
-          lastXRef.current = e.clientX;
+          lastPosRef.current = { x: e.clientX, y: e.clientY };
           downPosRef.current = { x: e.clientX, y: e.clientY };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
@@ -145,12 +161,13 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           const normX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
           const normY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
           if (e.pointerType !== 'touch' || dragPointerRef.current === e.pointerId) {
-            onLobbyParallax?.(normX, normY);
+            onLobbyParallax?.(isRotatedPortrait ? normY : normX, isRotatedPortrait ? -normX : normY);
           }
           if (dragPointerRef.current === e.pointerId) {
-            const dx = e.clientX - lastXRef.current;
-            lastXRef.current = e.clientX;
-            onRotateLobby(dx);
+            const rawDx = e.clientX - lastPosRef.current.x;
+            const rawDy = e.clientY - lastPosRef.current.y;
+            lastPosRef.current = { x: e.clientX, y: e.clientY };
+            onRotateLobby(isRotatedPortrait ? rawDy : rawDx);
             return;
           }
           if (onLobbyHover && e.pointerType !== 'touch') {
@@ -496,25 +513,33 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
 
       {/* BOTTOM BAR: Bottom-Left Map/Mode Card + Bold Yellow START CTA | Bottom-Center/Right Horizontal Nav Bar */}
       <div className="relative z-10 flex flex-wrap items-end justify-between gap-2">
-        {/* Bottom-Left: Map/Mode Selector Stacked Directly ABOVE Bold Yellow START Button (Matches Reference Image 1) */}
-        <div className="pointer-events-auto flex w-44 flex-col gap-1 sm:w-52">
+        {/* Bottom-Left: Map/Mode Selector Stacked Directly ABOVE Bold Yellow START Button */}
+        <div className="pointer-events-auto flex w-48 flex-col gap-1 sm:w-56">
           <button
             type="button"
             onClick={onOpenModeSelect}
-            className="flex items-center justify-between gap-1.5 rounded-md border border-slate-600/90 bg-slate-950/94 px-2.5 py-1.5 text-left shadow-lg transition hover:border-amber-400"
+            className="flex items-center justify-between gap-2 rounded-md border border-slate-600/90 bg-slate-950/94 p-1.5 text-left shadow-lg transition hover:border-amber-400"
           >
-            <div className="min-w-0 leading-tight">
+            <div className="h-9 w-14 shrink-0 overflow-hidden rounded border border-slate-700 bg-slate-900">
+              <img
+                src={activeMapThumb}
+                alt={activeVariant.shortLabel}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <div className="min-w-0 flex-1 leading-tight">
               <div className="flex items-center gap-1 truncate text-[11px] font-extrabold uppercase text-amber-300">
                 <MapPin className="h-3 w-3 shrink-0 text-amber-400" />
-                <span>
+                <span className="truncate">
                   {selectedModeVariant === 'classic'
                     ? `${selectedZone === 'LahaulSpiti' ? 'Lahaul-Spiti' : selectedZone}`
                     : activeVariant.shortLabel}
                 </span>
               </div>
               <div className="truncate text-[9px] font-semibold text-slate-300">
-                Classic · {activeMode.shortLabel} · {settings.hudExtras.viewPerspective.toUpperCase()} ·{' '}
-                {offlineMode || !isOnline ? 'Bots' : roomCode}
+                {selectedModeVariant === 'classic' ? `Classic · ${activeMode.shortLabel}` : activeVariant.badge} ·{' '}
+                {settings.hudExtras.viewPerspective.toUpperCase()} · {offlineMode || !isOnline ? 'Bots' : roomCode}
               </div>
             </div>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />

@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Crown,
+  Medal,
   RotateCcw,
   Shield,
+  SkipForward,
   Wrench,
 } from 'lucide-react';
 import { SplashScreen, FullScreenLogin } from './components/EntryScreens.tsx';
@@ -44,6 +47,7 @@ import {
   type KillFeedItem,
   type LeaderboardEntry,
   type LootNodeState,
+  type MatchEndResult,
   type MatchModeId,
   type MatchPhase,
   type MissionItem,
@@ -79,6 +83,7 @@ const INITIAL_HUD: HudSnapshot = {
   phaseCountdownSec: 45,
   planeProgress: 0,
   planeDistanceM: 0,
+  planeJumpUnlockSec: 10,
   playersInPlane: 0,
   inPlane: false,
   freefalling: false,
@@ -96,6 +101,7 @@ const INITIAL_HUD: HudSnapshot = {
   aliveCount: 100,
   totalCount: 100,
   kills: 0,
+  damageDealt: 0,
   weapon: 'm416lite',
   weaponSlots: { slot1: null, slot2: null, slot3: null },
   activeSlot: 0,
@@ -193,7 +199,14 @@ export default function App() {
   const [user, setUser] = useState<PlayerProfile | null>(() => {
     try {
       const raw = localStorage.getItem(PROFILE_CACHE_KEY);
-      return raw ? (JSON.parse(raw) as PlayerProfile) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as PlayerProfile;
+      return {
+        ...parsed,
+        unlockedSkins: Array.from(
+          new Set([...DEFAULT_UNLOCKED_SKINS, ...(parsed.unlockedSkins ?? [])])
+        ),
+      };
     } catch {
       return null;
     }
@@ -255,16 +268,16 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
   const [voiceMessages, setVoiceMessages] = useState<VoiceChatMessage[]>([]);
-  const [matchResult, setMatchResult] = useState<{
-    won: boolean;
-    kills: number;
-    placement: number;
-    winnerName: string;
-    xpEarned?: number;
-    coinsEarned?: number;
-    leveledUp?: boolean;
-    newLevel?: number;
-  } | null>(null);
+  const [matchResult, setMatchResult] = useState<
+    | (MatchEndResult & {
+        xpEarned?: number;
+        coinsEarned?: number;
+        leveledUp?: boolean;
+        newLevel?: number;
+      })
+    | null
+  >(null);
+  const [endCountdownSec, setEndCountdownSec] = useState(30);
 
   const [selectedZone, setSelectedZone] = useState<HimachalDistrict>('Shimla');
   const [selectedMode, setSelectedMode] = useState<MatchModeId>('squad');
@@ -273,6 +286,11 @@ export default function App() {
   const [offlineMode, setOfflineMode] = useState(false);
   const [muted, setMuted] = useState(false);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 720 }
+  );
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
@@ -365,7 +383,25 @@ export default function App() {
   useEffect(() => {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     setIsTouchDevice(touch);
+    const updateViewport = () => {
+      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
   }, []);
+
+  const isRotatedPortrait = isTouchDevice && viewportSize.h > viewportSize.w;
+
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isRotatedPortrait, viewportSize.w, viewportSize.h]);
 
   // Live Microphone Audio Streaming over /ws (ALL vs TEAM channel)
   const stopMicCapture = useCallback(() => {
@@ -514,8 +550,9 @@ export default function App() {
   }, []);
 
   const handleMatchCompleted = useCallback(
-    async (res: { won: boolean; kills: number; placement: number; winnerName: string }) => {
+    async (res: MatchEndResult) => {
       setMatchResult(res);
+      setEndCountdownSec(30);
       setScreenMode('ended');
       setMissions((prev) =>
         prev.map((m) => {
@@ -1197,14 +1234,30 @@ export default function App() {
     setMuted(!muted);
   };
 
-  const returnToTitle = () => {
+  const returnToTitle = useCallback(() => {
     stopMicCapture();
     wsRef.current?.close();
     wsRef.current = null;
     setInGameMapOpen(false);
     engineRef.current?.setMode('title');
     setScreenMode('title');
-  };
+  }, [stopMicCapture]);
+
+  useEffect(() => {
+    if (screenMode !== 'ended' || !matchResult) return;
+    setEndCountdownSec(30);
+    const timer = window.setInterval(() => {
+      setEndCountdownSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          returnToTitle();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [screenMode, matchResult, returnToTitle]);
 
   const handleClaimMission = (missionId: string) => {
     const target = missions.find((m) => m.id === missionId);
@@ -1242,7 +1295,21 @@ export default function App() {
       : '';
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-[#0f1722] font-sans text-slate-100">
+    <div
+      className={`overflow-hidden bg-[#0f1722] font-sans text-slate-100 ${
+        isRotatedPortrait ? 'fixed top-0 left-[100dvw]' : 'relative h-dvh w-screen'
+      }`}
+      style={
+        isRotatedPortrait
+          ? {
+              width: '100dvh',
+              height: '100dvw',
+              transform: 'rotate(90deg)',
+              transformOrigin: 'top left',
+            }
+          : undefined
+      }
+    >
       <div
         ref={canvasMountRef}
         className="absolute inset-0 h-full w-full"
@@ -1338,6 +1405,7 @@ export default function App() {
           roomCode={roomCode}
           isOnline={isOnline}
           activeLobbyFocus={lobbyFocus}
+          isRotatedPortrait={isRotatedPortrait}
           onSelectLobbyFocus={(focus) => {
             setLobbyFocus(focus);
             engineRef.current?.setLobbyCameraFocus(focus);
@@ -1388,6 +1456,7 @@ export default function App() {
             voiceMessages={voiceMessages}
             muted={muted}
             isTouchDevice={isTouchDevice}
+            isRotatedPortrait={isRotatedPortrait}
             onToggleMute={toggleMute}
             onPause={() => {
               setInGameMapOpen(false);
@@ -1485,86 +1554,259 @@ export default function App() {
       )}
 
       {screenMode === 'ended' && matchResult && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
-          <div className="hr-modal-panel w-full max-w-md rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-center shadow-2xl sm:p-6">
-            <Shield className="mx-auto h-10 w-10 text-amber-400" />
-            <h2 className="mt-2 text-xl font-black uppercase tracking-wider text-amber-400 sm:text-2xl">
-              {matchResult.won ? 'Sher-e-Himachal Victory!' : 'Squad Eliminated'}
-            </h2>
-            <p className="mt-1 text-xs text-slate-300">
-              {matchResult.won
-                ? 'Last team standing in Himachal Pradesh!'
-                : `Eliminated by ${matchResult.winnerName} · Rank #${matchResult.placement} / 100`}
-            </p>
+        <div
+          className={`fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto p-3 sm:p-5 ${
+            matchResult.won
+              ? 'bg-gradient-to-b from-slate-950/80 via-slate-950/5 to-slate-950/92'
+              : 'items-center justify-center bg-slate-950/85'
+          }`}
+        >
+          {matchResult.won ? (
+            <>
+              {/* Top Victory Banner + Winner Medals + MVP Callout (Center stays open for 3D Golden Statue & Squad Podium) */}
+              <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-2 text-center">
+                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-400/55 bg-slate-950/85 px-4 py-2 shadow-[0_0_28px_rgba(245,158,11,0.35)] backdrop-blur-md">
+                  <Crown className="h-5 w-5 text-amber-300" />
+                  <h2 className="font-display text-lg font-black uppercase tracking-[0.18em] text-amber-300 sm:text-2xl">
+                    {matchResult.isTdm
+                      ? '4v4 Arena Champions · Winner Statue'
+                      : 'Winner Winner Chicken Dinner'}
+                  </h2>
+                  <span className="rounded bg-amber-500 px-2 py-0.5 font-mono text-[11px] font-black text-slate-950">
+                    #1
+                  </span>
+                </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
-              <div>
-                <div className="text-[10px] font-bold uppercase text-slate-400">Rank</div>
-                <div className="font-mono text-lg font-extrabold text-white">
-                  #{matchResult.placement}
+                {(matchResult.mvpName || (matchResult.medals && matchResult.medals.length > 0)) && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {matchResult.mvpName && (
+                      <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/20 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-200 backdrop-blur">
+                        <Award className="h-3.5 w-3.5 text-amber-300" />
+                        <span>
+                          MVP: {matchResult.mvpName} · {matchResult.mvpKills ?? 0} Kills ·{' '}
+                          {matchResult.mvpDamage ?? 0} DMG
+                        </span>
+                      </div>
+                    )}
+                    {matchResult.medals?.map((medal) => (
+                      <span
+                        key={medal}
+                        className="flex items-center gap-1 rounded-lg border border-sky-400/45 bg-slate-950/85 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-200"
+                      >
+                        <Medal className="h-3 w-3 text-amber-300" />
+                        {medal}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom Squad Podium Roster, Stats & 30s Auto-Return Bar */}
+              <div className="mx-auto w-full max-w-4xl rounded-xl border border-amber-500/45 bg-slate-950/88 p-3 shadow-2xl backdrop-blur-md sm:p-4">
+                {matchResult.winningTeam && matchResult.winningTeam.length > 0 && (
+                  <div className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {matchResult.winningTeam.slice(0, 4).map((member, idx) => (
+                      <div
+                        key={member.id}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left ${
+                          member.isMvp
+                            ? 'border-amber-400 bg-amber-500/15'
+                            : member.isLocal
+                              ? 'border-sky-400/70 bg-sky-500/10'
+                              : 'border-slate-700/80 bg-slate-900/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[11px] font-black text-white">
+                          <span className="truncate">
+                            #{idx + 1} {member.name}
+                          </span>
+                          {member.isMvp && (
+                            <span className="flex items-center gap-0.5 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-black text-slate-950">
+                              <Crown className="h-2.5 w-2.5" />
+                              MVP
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-300">
+                          <span>{member.kills} Kills</span>
+                          <span>{member.damageDealt} DMG</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Kills </span>
+                      <span className="font-mono font-black text-emerald-400">
+                        {matchResult.kills}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Damage </span>
+                      <span className="font-mono font-black text-amber-300">
+                        {matchResult.damageDealt ?? 0}
+                      </span>
+                    </div>
+                    {matchResult.xpEarned !== undefined && (
+                      <span className="font-mono font-black text-sky-300">
+                        +{matchResult.xpEarned} XP
+                      </span>
+                    )}
+                    {matchResult.coinsEarned !== undefined && (
+                      <span className="font-mono font-black text-amber-300">
+                        +{matchResult.coinsEarned} Coins
+                      </span>
+                    )}
+                    {matchResult.leveledUp && (
+                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-300">
+                        Level {matchResult.newLevel ?? user?.level}!
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] font-bold text-amber-200">
+                      Lobby in {endCountdownSec}s
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => deployMatch()}
+                      className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-[11px] font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Play Again
+                    </button>
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          returnToTitle();
+                          setShopModalOpen(true);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-amber-400/60 bg-slate-900 px-3 py-2 text-[11px] font-black uppercase text-amber-300 hover:bg-slate-800"
+                      >
+                        <Crown className="h-3.5 w-3.5" />
+                        Pass &amp; Spin
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={returnToTitle}
+                      className="flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-[11px] font-bold uppercase tracking-wider text-white hover:bg-slate-700"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" />
+                      Skip to Lobby
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-[10px] font-bold uppercase text-slate-400">Kills</div>
-                <div className="font-mono text-lg font-extrabold text-emerald-400">
-                  {matchResult.kills}
+            </>
+          ) : (
+            <div className="hr-modal-panel w-full max-w-md rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-center shadow-2xl sm:p-6">
+              <Shield className="mx-auto h-10 w-10 text-amber-400" />
+              <h2 className="mt-2 text-xl font-black uppercase tracking-wider text-amber-400 sm:text-2xl">
+                {matchResult.isTdm ? 'Arena Match Complete' : 'Squad Eliminated'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-300">
+                Eliminated by {matchResult.winnerName} · Rank #{matchResult.placement}
+                {matchResult.isTdm ? ' / 2' : ' / 100'}
+              </p>
+
+              <div className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Rank</div>
+                  <div className="font-mono text-lg font-extrabold text-white">
+                    #{matchResult.placement}
+                  </div>
                 </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Kills</div>
+                  <div className="font-mono text-lg font-extrabold text-emerald-400">
+                    {matchResult.kills}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Damage</div>
+                  <div className="font-mono text-lg font-extrabold text-amber-300">
+                    {matchResult.damageDealt ?? 0}
+                  </div>
+                </div>
+                {(matchResult.xpEarned !== undefined || matchResult.coinsEarned !== undefined) && (
+                  <>
+                    <div className="col-span-1 border-t border-slate-800 pt-2">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">XP</div>
+                      <div className="font-mono text-sm font-extrabold text-sky-300">
+                        +{matchResult.xpEarned ?? 0}
+                      </div>
+                    </div>
+                    <div className="col-span-2 border-t border-slate-800 pt-2">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">
+                        Coins Earned
+                      </div>
+                      <div className="font-mono text-sm font-extrabold text-amber-300">
+                        +{matchResult.coinsEarned ?? 0} Coins
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
-              {(matchResult.xpEarned !== undefined || matchResult.coinsEarned !== undefined) && (
-                <>
-                  <div className="border-t border-slate-800 pt-2">
-                    <div className="text-[10px] font-bold uppercase text-slate-400">XP Gained</div>
-                    <div className="font-mono text-sm font-extrabold text-sky-300">
-                      +{matchResult.xpEarned ?? 0} XP
-                    </div>
-                  </div>
-                  <div className="border-t border-slate-800 pt-2">
-                    <div className="text-[10px] font-bold uppercase text-slate-400">Coins Earned</div>
-                    <div className="font-mono text-sm font-extrabold text-amber-300">
-                      +{matchResult.coinsEarned ?? 0} Coins
-                    </div>
-                  </div>
-                </>
+
+              {matchResult.mvpName && (
+                <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
+                  <Crown className="h-3.5 w-3.5 text-amber-300" />
+                  <span>
+                    Match MVP: {matchResult.mvpName} ({matchResult.mvpKills ?? 0} Kills ·{' '}
+                    {matchResult.mvpDamage ?? 0} DMG)
+                  </span>
+                </div>
               )}
-            </div>
 
-            {matchResult.leveledUp && (
-              <div className="mt-3 rounded-lg border border-emerald-400/60 bg-emerald-950/50 px-3 py-2 text-xs font-black uppercase text-emerald-300">
-                LEVEL UP! Reached Level {matchResult.newLevel ?? user?.level} — Check Royal Pass &amp; Rewards!
+              {matchResult.leveledUp && (
+                <div className="mt-3 rounded-lg border border-emerald-400/60 bg-emerald-950/50 px-3 py-2 text-xs font-black uppercase text-emerald-300">
+                  LEVEL UP! Reached Level {matchResult.newLevel ?? user?.level}
+                </div>
+              )}
+
+              <div className="mt-2 font-mono text-[11px] font-bold text-slate-400">
+                Returning to Lobby in {endCountdownSec}s
               </div>
-            )}
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => deployMatch()}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-500 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Play Again
-              </button>
-              {user && (
+              <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    returnToTitle();
-                    setShopModalOpen(true);
-                  }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-slate-950 px-4 py-3 text-xs font-black uppercase text-amber-300 hover:bg-slate-800"
+                  onClick={() => deployMatch()}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-500 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
                 >
-                  <Crown className="h-4 w-4" />
-                  Pass &amp; Spin
+                  <RotateCcw className="h-4 w-4" />
+                  Play Again
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={returnToTitle}
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-slate-700"
-              >
-                Main Lobby
-              </button>
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      returnToTitle();
+                      setShopModalOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-slate-950 px-4 py-3 text-xs font-black uppercase text-amber-300 hover:bg-slate-800"
+                  >
+                    <Crown className="h-4 w-4" />
+                    Pass &amp; Spin
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={returnToTitle}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-slate-700"
+                >
+                  <SkipForward className="h-4 w-4" />
+                  Skip to Lobby
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1677,11 +1919,38 @@ export default function App() {
         selectedPetVariant={selectedPetVariant}
         selectedZone={selectedZone}
         faceDataUrl={faceDataUrl}
+        isRotatedPortrait={isRotatedPortrait}
+        onRotateHero={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
         onClose={() => setArmoryModalOpen(false)}
         onSelectZone={setSelectedZone}
         onSelectCreature={(c) => {
           setSelectedCreature(c);
-          syncCustomization({ creatureId: c });
+          const signatureGuns = new Set(['gun_factory', 'gun_m416_glacier', 'gun_arcane_gold']);
+          const signatureHelms = new Set(['helm_ranger', 'helm_lv3_spetsnaz']);
+          const nextEq: Partial<EquippedSkins> = {};
+          if (c === 'woman_solar_valkyrie' && signatureGuns.has(equippedSkins.gun)) {
+            nextEq.gun = 'gun_m416_glacier';
+          } else if (c === 'woman_neon_idol' && signatureGuns.has(equippedSkins.gun)) {
+            nextEq.gun = 'gun_arcane_gold';
+          }
+          if (c === 'survivor_classic' && signatureHelms.has(equippedSkins.helmet)) {
+            nextEq.helmet = 'helm_lv3_spetsnaz';
+          } else if (c !== 'survivor_classic' && equippedSkins.helmet === 'helm_lv3_spetsnaz') {
+            nextEq.helmet = 'helm_ranger';
+          }
+          if (Object.keys(nextEq).length > 0) {
+            const merged = { ...equippedSkins, ...nextEq };
+            setEquippedSkins(merged);
+            if (user) {
+              setUser({ ...user, creatureId: c, equippedSkins: merged });
+            }
+            syncCustomization({ creatureId: c, equippedSkins: nextEq });
+          } else {
+            if (user) {
+              setUser({ ...user, creatureId: c });
+            }
+            syncCustomization({ creatureId: c });
+          }
         }}
         onSelectSkin={(s) => {
           setSelectedSkin(s);

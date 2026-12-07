@@ -1,3 +1,5 @@
+import { WEAPON_SPECS, type WeaponId } from '../shared/types.ts';
+
 class TacticalAudio {
   private ctx: AudioContext | null = null;
   public muted = false;
@@ -26,13 +28,52 @@ class TacticalAudio {
     return this.volume * this.sfxScale;
   }
 
-  public playGunshot(weapon: 'akm47' | 'm416lite' | 'kar98k'): void {
+  public playGunshot(weapon: WeaponId | string, suppressed = false): void {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxVol <= 0.01) return;
     const now = ctx.currentTime;
     const v = this.sfxVol;
 
-    const dur = weapon === 'kar98k' ? 0.24 : weapon === 'akm47' ? 0.14 : 0.11;
+    const spec = WEAPON_SPECS[weapon as WeaponId];
+    const cat = spec?.category ?? 'AR';
+    const isSuppressed = suppressed || Boolean(spec?.suppressedByDefault);
+
+    if (weapon === 'crossbow' || weapon === 'tactical_crossbow') {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(310, now);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.11);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.18 * v, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.13);
+      return;
+    }
+
+    if (cat === 'Melee') {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(weapon === 'pan' ? 420 : 280, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.09);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.16 * v, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      return;
+    }
+
+    const isSniper = cat === 'SR' || cat === 'DMR';
+    const isSg = cat === 'SG' || weapon === 'sawed_off';
+    const isSmg = cat === 'SMG' || weapon === 'dual_mp7';
+    const is762 = spec?.caliber === '7.62mm' || spec?.caliber === '.50 BMG' || spec?.caliber === '.300 Mag';
+
+    const dur = isSuppressed ? 0.08 : isSniper ? 0.25 : isSg ? 0.2 : is762 ? 0.14 : isSmg ? 0.08 : 0.11;
     const bufSize = Math.floor(ctx.sampleRate * dur);
     const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -44,12 +85,14 @@ class TacticalAudio {
     noise.buffer = buffer;
 
     const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(weapon === 'kar98k' ? 950 : weapon === 'akm47' ? 1200 : 1650, now);
-    filter.Q.value = 0.8;
+    filter.type = isSuppressed ? 'lowpass' : 'bandpass';
+    const baseFreq = isSuppressed ? 760 : isSniper ? 900 : isSg ? 680 : is762 ? 1180 : isSmg ? 1950 : 1620;
+    filter.frequency.setValueAtTime(baseFreq, now);
+    filter.Q.value = isSuppressed ? 1.2 : 0.8;
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime((weapon === 'kar98k' ? 0.45 : 0.26) * v, now);
+    const volScale = isSuppressed ? 0.13 : isSniper ? 0.46 : isSg ? 0.42 : isSmg ? 0.2 : 0.27;
+    gain.gain.setValueAtTime(volScale * v, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     noise.connect(filter);
@@ -59,11 +102,11 @@ class TacticalAudio {
 
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(weapon === 'kar98k' ? 140 : 175, now);
+    osc.frequency.setValueAtTime(isSniper ? 132 : isSg ? 110 : isSmg ? 220 : 175, now);
     osc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
 
     const oscGain = ctx.createGain();
-    oscGain.gain.setValueAtTime(0.28 * v, now);
+    oscGain.gain.setValueAtTime((isSuppressed ? 0.11 : 0.26) * v, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
     osc.connect(oscGain);
     oscGain.connect(ctx.destination);
@@ -468,6 +511,62 @@ class TacticalAudio {
       osc.start(now);
       osc.stop(now + 0.3);
     }
+  }
+
+  public playTyrePop(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.22);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.28 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  public playRepair(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.09;
+      const osc = ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(420 + i * 160, t);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.09 * v, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    }
+  }
+
+  public playFuelRefill(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.linearRampToValueAtTime(520, now + 0.28);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.14 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.31);
   }
 }
 
