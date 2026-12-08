@@ -42,6 +42,7 @@ import {
   PET_CATALOG,
   SKIN_CATEGORY_LABELS,
   WEAPON_SPECS,
+  computeRankTier,
   type ControlLayoutItem,
   type CreatureId,
   type EquippedSkins,
@@ -58,6 +59,7 @@ import {
   type SkinCategory,
   type WeaponId,
 } from '../shared/types.ts';
+import { CreaturePortraitIcon, PetPortraitIcon, SkinItemIcon } from './GameItemIcons.tsx';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 
 interface AuthProvidersStatus {
@@ -77,6 +79,7 @@ interface AuthModalProps {
   onGuestLogin: (name: string, district: HimachalDistrict) => Promise<void>;
   onOAuthLogin: (provider: 'google' | 'facebook', district: HimachalDistrict) => Promise<void>;
   authError: string | null;
+  onClearAuthError?: () => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -89,6 +92,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onGuestLogin,
   onOAuthLogin,
   authError,
+  onClearAuthError,
 }) => {
   const [authTab, setAuthTab] = useState<'register' | 'login' | 'quick'>('register');
   const [name, setName] = useState('PahadiScout');
@@ -98,11 +102,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!open) return null;
 
+  const switchTab = (tab: 'register' | 'login' | 'quick') => {
+    setAuthTab(tab);
+    onClearAuthError?.();
+  };
+
   const submitRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      await onRegister(name, password, district);
+      await onRegister(name.trim(), password, district);
     } finally {
       setBusy(false);
     }
@@ -112,7 +121,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setBusy(true);
     try {
-      await onLogin(name, password);
+      await onLogin(name.trim(), password);
     } finally {
       setBusy(false);
     }
@@ -122,7 +131,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setBusy(true);
     try {
-      await onGuestLogin(name, district);
+      await onGuestLogin(name.trim() || 'PahadiScout', district);
     } finally {
       setBusy(false);
     }
@@ -152,7 +161,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg bg-slate-950 p-1">
           <button
             type="button"
-            onClick={() => setAuthTab('register')}
+            onClick={() => switchTab('register')}
             className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
               authTab === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
             }`}
@@ -161,7 +170,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setAuthTab('login')}
+            onClick={() => switchTab('login')}
             className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
               authTab === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
             }`}
@@ -170,7 +179,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setAuthTab('quick')}
+            onClick={() => switchTab('quick')}
             className={`rounded-md py-1.5 text-[11px] font-extrabold uppercase ${
               authTab === 'quick' ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
             }`}
@@ -199,16 +208,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </p>
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Custom Warrior Name (Unique)
+                  Custom Warrior Name (Min 3 Characters)
                 </label>
                 <input
                   type="text"
                   required
-                  minLength={2}
+                  minLength={3}
                   maxLength={18}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Enter your warrior name"
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    onClearAuthError?.();
+                  }}
+                  placeholder="Enter your warrior name (min 3 chars)"
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
                 />
               </div>
@@ -441,23 +453,32 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {entries.map((e, idx) => (
-                  <tr key={e.id} className="border-b border-slate-800/60 hover:bg-slate-800/40">
-                    <td className="py-2.5 pr-2 font-mono font-bold text-amber-400">#{idx + 1}</td>
-                    <td className="py-2.5 font-semibold text-white">
-                      <span>{e.name}</span>
-                      <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                        Lv.{e.level ?? 1}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-sky-300">{e.district}</td>
-                    <td className="py-2.5 text-right font-mono tabular-nums text-emerald-400">{e.wins}</td>
-                    <td className="py-2.5 text-right font-mono tabular-nums">{e.kills}</td>
-                    <td className="py-2.5 text-right font-mono font-bold tabular-nums text-amber-300">
-                      {e.score}
-                    </td>
-                  </tr>
-                ))}
+                {entries.map((e, idx) => {
+                  const rankTier = computeRankTier(e.score);
+                  return (
+                    <tr key={e.id} className="border-b border-slate-800/60 hover:bg-slate-800/40">
+                      <td className="py-2.5 pr-2 font-mono font-bold text-amber-400">#{idx + 1}</td>
+                      <td className="py-2.5 font-semibold text-white">
+                        <span>{e.name}</span>
+                        <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                          Lv.{e.level ?? 1}
+                        </span>
+                        <span
+                          className="ml-1.5 rounded border border-white/10 bg-slate-950 px-1.5 py-0.5 text-[9px] font-black uppercase"
+                          style={{ color: rankTier.colorHex }}
+                        >
+                          {rankTier.name}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-sky-300">{e.district}</td>
+                      <td className="py-2.5 text-right font-mono tabular-nums text-emerald-400">{e.wins}</td>
+                      <td className="py-2.5 text-right font-mono tabular-nums">{e.kills}</td>
+                      <td className="py-2.5 text-right font-mono font-bold tabular-nums text-amber-300">
+                        {e.score}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -650,7 +671,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     key: string;
     label: string;
     value: string;
-    swatch: string;
+    category?: SkinCategory;
+    skinId?: string;
+    isPet?: boolean;
     active: boolean;
     onClick: () => void;
   }> = [
@@ -658,7 +681,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       key: 'helmet',
       label: 'Helmet',
       value: findSkinName('helmet', equippedSkins.helmet)?.name ?? 'Helmet',
-      swatch: findSkinName('helmet', equippedSkins.helmet)?.cssColor ?? '#64748b',
+      category: 'helmet',
+      skinId: equippedSkins.helmet,
       active: tab === 'skins' && skinCategory === 'helmet',
       onClick: () => {
         setTab('skins');
@@ -669,7 +693,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       key: 'cap',
       label: 'Headgear',
       value: findSkinName('cap', equippedSkins.cap)?.name ?? 'Cap',
-      swatch: findSkinName('cap', equippedSkins.cap)?.cssColor ?? '#4d7c0f',
+      category: 'cap',
+      skinId: equippedSkins.cap,
       active: tab === 'skins' && skinCategory === 'cap',
       onClick: () => {
         setTab('skins');
@@ -679,8 +704,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     {
       key: 'outfit',
       label: 'Outfit',
-      value: findSkinName('outfit', equippedSkins.outfit)?.name ?? 'Ranger Suit',
-      swatch: findSkinName('outfit', equippedSkins.outfit)?.cssColor ?? '#4d7c0f',
+      value: findSkinName('outfit', equippedSkins.outfit)?.name ?? 'Ranger',
+      category: 'outfit',
+      skinId: equippedSkins.outfit,
       active: tab === 'skins' && skinCategory === 'outfit',
       onClick: () => {
         setTab('skins');
@@ -690,8 +716,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     {
       key: 'pants',
       label: 'Bottoms',
-      value: findSkinName('pants', equippedSkins.pants)?.name ?? 'Tactical Pants',
-      swatch: findSkinName('pants', equippedSkins.pants)?.cssColor ?? '#334155',
+      value: findSkinName('pants', equippedSkins.pants)?.name ?? 'Cargo',
+      category: 'pants',
+      skinId: equippedSkins.pants,
       active: tab === 'skins' && skinCategory === 'pants',
       onClick: () => {
         setTab('skins');
@@ -701,8 +728,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     {
       key: 'bag',
       label: 'Backpack',
-      value: findSkinName('bag', equippedSkins.bag)?.name ?? 'Field Pack',
-      swatch: findSkinName('bag', equippedSkins.bag)?.cssColor ?? '#6b7280',
+      value: findSkinName('bag', equippedSkins.bag)?.name ?? 'Pack',
+      category: 'bag',
+      skinId: equippedSkins.bag,
       active: tab === 'skins' && skinCategory === 'bag',
       onClick: () => {
         setTab('skins');
@@ -711,9 +739,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     },
     {
       key: 'gun',
-      label: 'Firearm Skin',
-      value: `${activeWeaponSpec.name} · ${findSkinName('gun', equippedSkins.gun)?.name.split(' ')[0] ?? 'Std'}`,
-      swatch: findSkinName('gun', equippedSkins.gun)?.cssColor ?? '#f59e0b',
+      label: activeWeaponSpec.name,
+      value: findSkinName('gun', equippedSkins.gun)?.name ?? 'Factory',
+      category: 'gun',
+      skinId: equippedSkins.gun,
       active: tab === 'skins' && skinCategory === 'gun',
       onClick: () => {
         setTab('skins');
@@ -723,8 +752,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     {
       key: 'parachute',
       label: 'Parachute',
-      value: findSkinName('parachute', equippedSkins.parachute)?.name ?? 'Snow Peak',
-      swatch: findSkinName('parachute', equippedSkins.parachute)?.cssColor ?? '#38bdf8',
+      value: findSkinName('parachute', equippedSkins.parachute)?.name ?? 'Canopy',
+      category: 'parachute',
+      skinId: equippedSkins.parachute,
       active: tab === 'skins' && skinCategory === 'parachute',
       onClick: () => {
         setTab('skins');
@@ -733,9 +763,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     },
     {
       key: 'pet',
-      label: 'Companion',
-      value: activePetSpec ? activePetSpec.name : 'No Companion',
-      swatch: activePetSpec?.variants.find((v) => v.id === selectedPetVariant)?.cssColor ?? '#94a3b8',
+      label: 'Pet',
+      value: activePetSpec ? activePetSpec.name : 'None',
+      isPet: true,
       active: tab === 'pets',
       onClick: () => setTab('pets'),
     },
@@ -789,36 +819,44 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
       {/* Main 3-Column BGMI 4.4 Workspace (Left 8-Slot Rack | Open 3D Hero Stage | Right Item Grid) */}
       <div className="relative z-10 mt-2 flex min-h-0 flex-1 items-stretch justify-between gap-2">
-        {/* LEFT: 8-Slot Vertical Equipped Gear Column */}
-        <div className="hr-scroll-thin flex w-40 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/80 bg-slate-950/82 p-1.5 backdrop-blur-md sm:w-52">
+        {/* LEFT: 8-Slot Icon Gear Column */}
+        <div className="hr-scroll-thin flex w-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/80 bg-slate-950/82 p-1.5 backdrop-blur-md sm:w-48">
           <div className="px-1 text-[9px] font-black uppercase tracking-wider text-amber-300">
-            Equipped Gear (8 Slots)
+            Loadout
           </div>
-          {leftSlots.map((slot, idx) => (
+          {leftSlots.map((slot) => (
             <button
               key={slot.key}
               type="button"
               onClick={slot.onClick}
-              className={`flex items-center gap-2 rounded border px-2 py-1.5 text-left transition ${
+              className={`flex items-center gap-2 rounded border px-1.5 py-1 text-left transition ${
                 slot.active
                   ? 'border-amber-400 bg-amber-500/20 shadow-[0_0_12px_rgba(245,158,11,0.2)]'
                   : 'border-slate-800 bg-slate-900/85 hover:border-slate-600'
               }`}
             >
-              <span
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/20 font-mono text-[10px] font-black text-white shadow-inner"
-                style={{ backgroundColor: slot.swatch }}
-              >
-                {idx + 1}
-              </span>
+              {slot.isPet ? (
+                <PetPortraitIcon
+                  petId={selectedPet}
+                  variantId={selectedPetVariant}
+                  className="h-8 w-8 shrink-0"
+                />
+              ) : (
+                <SkinItemIcon
+                  skinId={slot.skinId}
+                  category={slot.category}
+                  weaponId={selectedWeapon}
+                  className="h-8 w-8 shrink-0"
+                />
+              )}
               <div className="min-w-0 flex-1 leading-tight">
-                <div className="text-[9px] font-bold uppercase text-slate-400">{slot.label}</div>
+                <div className="truncate text-[8px] font-bold uppercase text-slate-400">{slot.label}</div>
                 <div className="truncate text-[10px] font-extrabold text-white">{slot.value}</div>
               </div>
             </button>
           ))}
 
-          {/* Operator Quick Switch Card at Bottom of Left Rack */}
+          {/* Operator Portrait Card at Bottom of Left Rack */}
           <button
             type="button"
             onClick={() => setTab('operators')}
@@ -828,15 +866,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 : 'border-slate-800 bg-slate-900/90 hover:border-slate-600'
             }`}
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-amber-400/60 bg-slate-950">
-              {faceDataUrl ? (
-                <img src={faceDataUrl} alt="Operator Face" className="h-full w-full object-cover" />
-              ) : (
-                <UserCheck className="h-4 w-4 text-amber-300" />
-              )}
-            </div>
+            <CreaturePortraitIcon
+              creatureId={selectedCreature}
+              faceDataUrl={faceDataUrl}
+              className="h-9 w-9 shrink-0"
+            />
             <div className="min-w-0 leading-tight">
-              <div className="text-[9px] font-bold uppercase text-sky-300">Operator Model</div>
+              <div className="text-[8px] font-bold uppercase text-sky-300">Operator</div>
               <div className="truncate text-[10px] font-extrabold text-white">{activeCreatureSpec.name}</div>
             </div>
           </button>
@@ -946,7 +982,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         type="button"
                         disabled={!unlocked}
                         onClick={() => onEquipSlotSkin(skin.category, skin.id)}
-                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2.5 text-left transition ${
+                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2 text-left transition ${
                           equipped
                             ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
                             : unlocked
@@ -955,31 +991,26 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         }`}
                       >
                         <span className={`absolute inset-x-0 top-0 h-1 ${rar.accent}`} />
-                        <div className="mt-1 flex items-center justify-between gap-1">
-                          <span
-                            className="h-3 w-7 rounded-sm border border-white/25"
-                            style={{ backgroundColor: skin.cssColor }}
+                        <div className="mt-1 flex items-center justify-center">
+                          <SkinItemIcon
+                            skin={skin}
+                            weaponId={selectedWeapon}
+                            className={skin.category === 'gun' ? 'h-12 w-full' : 'h-14 w-14'}
                           />
-                          <span className={`text-[9px] font-black uppercase ${rar.text}`}>
-                            {skin.rarity}
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-1">
+                          <span className="truncate text-[10px] font-extrabold text-white">
+                            {skin.name}
                           </span>
-                        </div>
-                        <div className="mt-1.5 truncate text-[11px] font-extrabold text-white">
-                          {skin.name}
-                        </div>
-                        <div className="mt-1 flex items-center justify-between text-[9px] font-bold uppercase">
                           {equipped ? (
-                            <span className="flex items-center gap-0.5 text-emerald-400">
-                              <Check className="h-3 w-3" /> Equipped
-                            </span>
-                          ) : unlocked ? (
-                            <span className="text-sky-300">Equip</span>
-                          ) : (
-                            <span className="flex items-center gap-0.5 text-slate-400">
-                              <Lock className="h-2.5 w-2.5" />
-                              {skin.unlockSource === 'level' ? `Lv.${skin.unlockLevel}` : skin.unlockSource}
-                            </span>
-                          )}
+                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ) : !unlocked ? (
+                            <Lock className="h-3 w-3 shrink-0 text-slate-400" />
+                          ) : null}
+                        </div>
+                        <div className={`text-[8.5px] font-black uppercase ${rar.text}`}>
+                          {skin.rarity}
+                          {!unlocked && skin.unlockSource === 'level' ? ` · Lv.${skin.unlockLevel}` : ''}
                         </div>
                       </button>
                     );
@@ -1091,18 +1122,20 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => onSelectCreature(c.id)}
-                        className={`rounded-lg border p-2 text-left transition ${
+                        className={`flex items-center gap-2 rounded-lg border p-2 text-left transition ${
                           active
                             ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                             : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
                         }`}
                       >
-                        <div className="mb-1 flex items-center justify-between">
-                          <span className="h-1.5 w-6 rounded-sm" style={{ backgroundColor: c.cssAccent }} />
-                          <span className="text-[8px] font-black uppercase text-sky-300">{c.gender}</span>
+                        <CreaturePortraitIcon creature={c} className="h-12 w-12 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[8px] font-black uppercase text-sky-300">{c.gender}</span>
+                            {active && <Check className="h-3 w-3 shrink-0 text-amber-300" />}
+                          </div>
+                          <div className="truncate text-[10.5px] font-extrabold text-white">{c.name}</div>
                         </div>
-                        <div className="truncate text-[11px] font-extrabold text-white">{c.name}</div>
-                        <div className="truncate text-[9px] text-slate-400">{c.styleTag}</div>
                       </button>
                     );
                   })}
@@ -1211,29 +1244,35 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
                 {PET_CATALOG.map((pet) => {
                   const isActivePet = selectedPet === pet.id;
+                  const activeVariant = isActivePet ? selectedPetVariant : pet.variants[0].id;
                   return (
                     <div
                       key={pet.id}
-                      className={`rounded-lg border p-3 ${
+                      className={`rounded-lg border p-2.5 ${
                         isActivePet ? 'border-amber-400 bg-amber-500/10' : 'border-slate-700 bg-slate-900/90'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <PawPrint className="h-4 w-4 text-amber-400" />
-                          <span className="text-xs font-black uppercase text-white">{pet.name}</span>
+                        <div className="flex items-center gap-2">
+                          <PetPortraitIcon
+                            petId={pet.id}
+                            variantId={activeVariant}
+                            className="h-11 w-11 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-black uppercase text-white">{pet.name}</div>
+                          </div>
                         </div>
                         <button
                           type="button"
                           onClick={() => onSelectPet(pet.id, pet.variants[0].id)}
-                          className={`rounded px-2.5 py-1 text-[10px] font-black uppercase ${
+                          className={`shrink-0 rounded px-2.5 py-1 text-[10px] font-black uppercase ${
                             isActivePet ? 'bg-emerald-500 text-slate-950' : 'bg-amber-500 text-slate-950'
                           }`}
                         >
                           {isActivePet ? 'Equipped' : 'Equip'}
                         </button>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-300">{pet.tagline}</p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {pet.variants.map((v) => {
                           const varActive = isActivePet && selectedPetVariant === v.id;
@@ -1242,16 +1281,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                               key={v.id}
                               type="button"
                               onClick={() => onSelectPet(pet.id, v.id)}
-                              className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
+                              className={`flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-extrabold uppercase ${
                                 varActive
                                   ? 'border-amber-400 bg-amber-500/25 text-amber-200'
                                   : 'border-slate-700 bg-slate-950 text-slate-300'
                               }`}
                             >
-                              <span
-                                className="h-2.5 w-2.5 rounded-full border border-white/30"
-                                style={{ backgroundColor: v.cssColor }}
-                              />
+                              <PetPortraitIcon petId={pet.id} variantId={v.id} className="h-5 w-5" />
                               {v.label}
                             </button>
                           );

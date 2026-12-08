@@ -15,8 +15,11 @@
       "unlockedSkins": [
         "outfit_ranger",
         "gun_factory",
+        "gun_m416_glacier",
+        "gun_arcane_gold",
         "bag_ranger",
         "helm_ranger",
+        "helm_lv3_spetsnaz",
         "cap_olive",
         "pants_cargo",
         "chute_snow_peak",
@@ -32,7 +35,8 @@
         "helmet": "helm_ranger",
         "outfit": "outfit_ranger",
         "pants": "pants_cargo",
-        "parachute": "chute_amber"
+        "parachute": "chute_amber",
+        "vehicle": "veh_factory"
       },
       "ownedSkins": [
         "default",
@@ -48,7 +52,8 @@
       "kills": 0,
       "matches": 0,
       "equippedPet": "snow_leopard",
-      "equippedPetVariant": "snow"
+      "equippedPetVariant": "snow",
+      "rankPoints": 1200
     },
     "guest_a730b4e6-c3b": {
       "id": "guest_a730b4e6-c3b",
@@ -65,8 +70,11 @@
       "unlockedSkins": [
         "outfit_ranger",
         "gun_factory",
+        "gun_m416_glacier",
+        "gun_arcane_gold",
         "bag_ranger",
         "helm_ranger",
+        "helm_lv3_spetsnaz",
         "cap_olive",
         "pants_cargo",
         "chute_snow_peak",
@@ -82,7 +90,8 @@
         "helmet": "helm_ranger",
         "outfit": "outfit_ranger",
         "pants": "pants_cargo",
-        "parachute": "chute_snow_peak"
+        "parachute": "chute_snow_peak",
+        "vehicle": "veh_factory"
       },
       "ownedSkins": [
         "default",
@@ -98,9 +107,24 @@
       "equippedPetVariant": "snow",
       "wins": 0,
       "kills": 0,
-      "matches": 0
+      "matches": 0,
+      "rankPoints": 1200
     }
   },
-  "leaderboard": [],
+  "leaderboard": [
+    {
+      "id": "lb_smoke_test_rank",
+      "playerId": "smoke_test_rank",
+      "name": "SmokeTest",
+      "district": "Shimla",
+      "provider": "guest",
+      "level": 1,
+      "score": 0,
+      "kills": 0,
+      "wins": 0,
+      "matches": 2,
+      "updatedAt": "2026-12-08T09:57:26.042Z"
+    }
+  ],
   "squadInvites": []
 }

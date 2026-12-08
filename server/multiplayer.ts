@@ -5,6 +5,9 @@ import {
   PLANE_FLIGHT_METERS,
   surfaceHeightAt,
 } from '../src/shared/terrainMath.ts';
+import { resolveCombatDamage } from '../src/shared/combat.ts';
+import { refreshWeatherClock, type LiveWeatherState } from '../src/shared/weather.ts';
+import { fetchLiveHimachalWeather, getCachedOrFallbackWeather } from './weatherService.ts';
 import {
   buildWorldCollisionData,
   getFloorPadHeightAt,
@@ -18,16 +21,19 @@ import {
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
   DEFAULT_EQUIPPED_SKINS,
+  DEFAULT_VEHICLE_SKIN,
   getMatchTierForLevel,
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   normalizeEquippedSkins,
   PLANE_JUMP_LOCK_SEC,
+  VEHICLE_SPEC_MAP,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
   type AirDropState,
   type DoorSyncState,
   type EquippedSkins,
+  type HimachalDistrict,
   type IndoorSpot,
   type LootKind,
   type LootNodeState,
@@ -38,6 +44,7 @@ import {
   type RedZoneState,
   type RemoteActorState,
   type RoomSnapshot,
+  type VehicleKind,
   type VehicleState,
   type WeaponId,
 } from '../src/shared/types.ts';
@@ -61,6 +68,9 @@ interface ServerActor extends RemoteActorState {
   damageDealt: number;
   campSpot?: IndoorSpot | null;
   campTimerSec?: number;
+  lastDamagedAtMs?: number;
+  lastAttackerId?: string;
+  lastAttackerWeapon?: string;
   ws?: WebSocket;
   recordedResult?: boolean;
 }
@@ -106,6 +116,9 @@ interface GameRoom {
   mvpDamage?: number;
   winningTeam?: MatchWinnerMember[];
   medals?: string[];
+  weather: LiveWeatherState;
+  weatherDistrict: HimachalDistrict;
+  lastWeatherRefreshMs: number;
   lastTickMs: number;
 }
 
@@ -136,7 +149,7 @@ function pickBotEquippedSkins(seed: number, targetLevel: number): EquippedSkins 
         s.category === cat &&
         ((s.unlockLevel ?? 1) <= Math.max(5, targetLevel + 12) || tierIndex >= 3)
     );
-    if (pool.length === 0) return DEFAULT_EQUIPPED_SKINS[cat];
+    if (pool.length === 0) return DEFAULT_EQUIPPED_SKINS[cat] ?? 'veh_factory';
     return pool[(seed + offset) % pool.length].id;
   };
   return {
@@ -150,7 +163,7 @@ function pickBotEquippedSkins(seed: number, targetLevel: number): EquippedSkins 
   };
 }
 
-function createLootForRoom(): Map<string, LootNodeState> {
+function createLootForRoom(indoorSpots: IndoorSpot[]): Map<string, LootNodeState> {
   const loot = new Map<string, LootNodeState>();
   const postDropPool: LootKind[] = [
     'akm47', 'm416lite', 'scarl', 'ump45', 'm249', 's12k', 'kar98k', 'awm', 'p92', 'knife',
@@ -159,22 +172,16 @@ function createLootForRoom(): Map<string, LootNodeState> {
     'vest1', 'vest2', 'vest3', 'helmet1', 'helmet2', 'helmet3', 'ammo',
   ];
   let idx = 0;
-  for (const dz of HIMACHAL_DROP_ZONES) {
-    // House indoor spots (matching landmarks.ts house offsets)
-    const houseOffsets = [
-      { dx: -25, dz: 17 },
-      { dx: 25, dz: -19 },
-      { dx: -19, dz: -25 },
-    ];
-    for (const hs of houseOffsets) {
-      for (let j = 0; j < 2; j++) {
-        const x = dz.x + hs.dx + (j === 0 ? -1.1 : 1.1);
-        const z = dz.z + hs.dz + (j === 0 ? -0.9 : 0.9);
-        const kind = postDropPool[(idx * 5 + j * 3) % postDropPool.length];
-        const id = `loot_${idx++}`;
-        loot.set(id, { id, kind, x, z, claimed: false });
-      }
+  for (const spot of indoorSpots) {
+    for (let j = 0; j < 2; j++) {
+      const x = spot.x + (j === 0 ? -1.1 : 1.1);
+      const z = spot.z + (j === 0 ? -0.9 : 0.9);
+      const kind = postDropPool[(idx * 5 + j * 3) % postDropPool.length];
+      const id = `loot_${idx++}`;
+      loot.set(id, { id, kind, x, y: spot.y, z, claimed: false });
     }
+  }
+  for (const dz of HIMACHAL_DROP_ZONES) {
     // Town perimeter crates
     for (let i = 0; i < 8; i++) {
       const ang = (i / 8) * Math.PI * 2 + 0.25;
@@ -189,22 +196,45 @@ function createLootForRoom(): Map<string, LootNodeState> {
   return loot;
 }
 
-function createVehiclesForRoom(): Map<string, VehicleState> {
+function createVehiclesForRoom(
+  worldData: ReturnType<typeof buildWorldCollisionData>
+): Map<string, VehicleState> {
   const vehicles = new Map<string, VehicleState>();
-  const kinds: VehicleState['kind'][] = ['thar', 'uaz', 'buggy'];
+  const kinds: VehicleKind[] = ['thar', 'uaz_closed', 'buggy', 'dacia', 'pickup_open', 'motorcycle'];
   HIMACHAL_DROP_ZONES.forEach((dz, i) => {
-    const x = dz.x + 26;
-    const z = dz.z - 22;
-    const y = surfaceHeightAt(x, z);
+    const kind = kinds[i % kinds.length];
+    const spec = VEHICLE_SPEC_MAP[kind] ?? VEHICLE_SPEC_MAP.uaz_closed;
+    const rawX = dz.x + 18;
+    const rawZ = dz.z - 14;
+    const safePos = resolveEntityCollisions(
+      worldData.colliders,
+      () => true,
+      rawX,
+      rawZ,
+      surfaceHeightAt(rawX, rawZ),
+      2.3
+    );
+    const padY = getFloorPadHeightAt(safePos.x, safePos.z, worldData.floorPads);
+    const gY = surfaceHeightAt(safePos.x, safePos.z);
+    const y = padY !== null ? Math.max(padY, gY) : gY;
     const id = `veh_${i}`;
     vehicles.set(id, {
       id,
-      kind: kinds[i % kinds.length],
-      x,
+      kind,
+      x: safePos.x,
       y,
-      z,
+      z: safePos.z,
       yaw: (i * 0.9) % (Math.PI * 2),
       driverId: null,
+      hp: spec.maxHp,
+      maxHp: spec.maxHp,
+      fuel: spec.fuelCapacity,
+      engineOn: true,
+      headlightsOn: false,
+      braking: false,
+      tyres: Array.from({ length: Math.max(0, spec.tyreCount) }, () => true),
+      passengers: Array.from({ length: Math.max(1, spec.seats) }, () => null),
+      skinId: DEFAULT_VEHICLE_SKIN,
     });
   });
   return vehicles;
@@ -301,7 +331,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       planeEndX: route.endX,
       planeEndZ: route.endZ,
       planeX: route.startX,
-      planeY: 98,
+      planeY: 112,
       planeZ: route.startZ,
       planeYaw: route.yaw,
       createdAt: Date.now(),
@@ -325,8 +355,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       },
       artilleryAccumSec: 0,
       actors: new Map(),
-      vehicles: createVehiclesForRoom(),
-      loot: createLootForRoom(),
+      vehicles: createVehiclesForRoom(worldData),
+      loot: createLootForRoom(worldData.indoorSpots),
       doors: createDoorsForRoom(doorEntries),
       winnerId: null,
       winnerName: null,
@@ -335,8 +365,15 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       mvpDamage: 0,
       winningTeam: [],
       medals: [],
+      weather: getCachedOrFallbackWeather('Shimla'),
+      weatherDistrict: 'Shimla',
+      lastWeatherRefreshMs: 0,
       lastTickMs: Date.now(),
     };
+    void fetchLiveHimachalWeather('Shimla').then((w) => {
+      room.weather = w;
+      room.lastWeatherRefreshMs = Date.now();
+    });
 
     // Reserve playerTeamSize slots for Team 0 ("team_player") and fill rest up to 100
     const botTotal = TARGET_ROOM_POPULATION - 1;
@@ -398,7 +435,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         z,
         yaw: warmupAngle,
         hp: 100,
-        armor: getMatchTierForLevel(room.targetLevel).botArmor,
+        armor: 0,
+        vestLevel: 0,
+        helmetLevel: 0,
+        helmetHp: 0,
         alive: true,
         knocked: false,
         bleedHp: 100,
@@ -519,7 +559,13 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     }
   }
 
-  function eliminateActor(room: GameRoom, attackerId: string, target: ServerActor, weaponName: string): void {
+  function eliminateActor(
+    room: GameRoom,
+    attackerId: string,
+    target: ServerActor,
+    weaponName: string,
+    headshot = false
+  ): void {
     if (!target.alive) return;
     target.alive = false;
     target.knocked = false;
@@ -563,10 +609,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     broadcast(room, {
       type: 'kill',
       id: `k_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      attackerId: attacker ? attacker.id : null,
       killer: attacker ? attacker.name : 'Blue Zone',
       victim: target.name,
       victimId: target.id,
       weapon: weaponName,
+      headshot,
     });
 
     // BGMI squad wipe rule: if any squad now has 0 non-knocked standing members, all knocked members die together
@@ -590,7 +638,13 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     attackerId: string,
     target: ServerActor,
     rawDamage: number,
-    weaponName: string
+    weaponName: string,
+    opts?: {
+      weaponId?: WeaponId;
+      isHeadshot?: boolean;
+      distanceM?: number;
+      bypassArmor?: boolean;
+    }
   ): void {
     // Zero damage allowed during 45s Warmup / 10s Plane Boarding / inside plane, or friendly fire!
     if (
@@ -607,14 +661,45 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       return;
     }
 
+    target.lastDamagedAtMs = Date.now();
+    if (attacker && attacker.id !== target.id && attacker.teamId !== target.teamId) {
+      target.lastAttackerId = attacker.id;
+      target.lastAttackerWeapon = weaponName;
+    }
+
+    const spec = opts?.weaponId ? WEAPON_SPECS[opts.weaponId] : undefined;
+    const isHeadshot = Boolean(opts?.isHeadshot);
+    const resolved = opts?.bypassArmor
+      ? {
+          hpDamage: Math.max(1, Math.round(rawDamage)),
+          rawScaledDamage: Math.max(1, Math.round(rawDamage)),
+          nextVestLevel: target.vestLevel ?? 0,
+          nextVestHp: target.armor,
+          nextHelmetLevel: target.helmetLevel ?? 0,
+          nextHelmetHp: target.helmetHp ?? 0,
+          mitigatedByArmor: false,
+        }
+      : resolveCombatDamage({
+          weaponDamage: rawDamage,
+          category: spec?.category ?? 'AR',
+          weaponRange: spec?.range ?? 150,
+          distanceM: opts?.distanceM ?? 0,
+          isHeadshot,
+          vestHp: target.armor,
+          vestLevel: target.vestLevel ?? 0,
+          helmetHp: target.helmetHp ?? 0,
+          helmetLevel: target.helmetLevel ?? 0,
+          knocked: target.knocked,
+        });
+
     if (target.knocked) {
-      const knockDmg = Math.round(rawDamage);
+      const knockDmg = resolved.hpDamage;
       if (attacker && attacker.id !== target.id) {
         attacker.damageDealt += knockDmg;
       }
       target.bleedHp = Math.max(0, target.bleedHp - knockDmg);
       if (target.bleedHp <= 0) {
-        eliminateActor(room, attackerId, target, weaponName);
+        eliminateActor(room, attackerId, target, weaponName, isHeadshot);
       } else if (!target.isBot && target.ws && target.ws.readyState === WebSocket.OPEN) {
         target.ws.send(
           JSON.stringify({
@@ -630,13 +715,13 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       return;
     }
 
-    let dmg = rawDamage;
-    if (target.armor > 0) {
-      const absorbed = Math.min(target.armor, dmg * 0.45);
-      target.armor = Math.max(0, target.armor - absorbed);
-      dmg -= absorbed * 0.7;
+    if (!opts?.bypassArmor) {
+      target.armor = resolved.nextVestHp;
+      target.vestLevel = resolved.nextVestLevel;
+      target.helmetHp = resolved.nextHelmetHp;
+      target.helmetLevel = resolved.nextHelmetLevel;
     }
-    const dealt = Math.round(dmg);
+    const dealt = resolved.hpDamage;
     if (attacker && attacker.id !== target.id) {
       attacker.damageDealt += dealt;
     }
@@ -656,6 +741,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           if (veh && veh.driverId === target.id) veh.driverId = null;
           target.inVehicleId = null;
         }
+        if (attacker && !attacker.isBot && attacker.ws && attacker.ws.readyState === WebSocket.OPEN) {
+          attacker.ws.send(
+            JSON.stringify({
+              type: 'knock',
+              victim: target.name,
+              victimId: target.id,
+              weapon: weaponName,
+              headshot: isHeadshot,
+            })
+          );
+        }
         if (!target.isBot && target.ws && target.ws.readyState === WebSocket.OPEN) {
           target.ws.send(
             JSON.stringify({
@@ -671,7 +767,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         return;
       }
 
-      eliminateActor(room, attackerId, target, weaponName);
+      eliminateActor(room, attackerId, target, weaponName, isHeadshot);
     } else if (!target.isBot && target.ws && target.ws.readyState === WebSocket.OPEN) {
       target.ws.send(
         JSON.stringify({
@@ -783,7 +879,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             if (b.isBot) {
               const blv = Math.max(1, Math.min(100, joinedLevel + ((idx % 9) - 4)));
               b.level = blv;
-              b.armor = tier.botArmor;
+              b.armor = 0;
+              b.vestLevel = 0;
+              b.helmetLevel = 0;
+              b.helmetHp = 0;
               b.equippedSkins = pickBotEquippedSkins(idx, blv);
               idx += 1;
             }
@@ -807,7 +906,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           z: sz,
           yaw: 0,
           hp: 100,
-          armor: 30,
+          armor: 0,
+          vestLevel: 0,
+          helmetLevel: 0,
+          helmetHp: 0,
           alive: true,
           knocked: false,
           bleedHp: 100,
@@ -875,63 +977,78 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       }
 
       if (msg.type === 'state' && actor.alive) {
-        if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
-          actor.y = Math.max(-5, Math.min(200, msg.y));
-        }
-        if (typeof msg.parachuting === 'boolean') {
-          actor.parachuting = msg.parachuting;
-        }
-        if (typeof msg.inPlane === 'boolean') {
-          actor.inPlane = msg.inPlane;
-        }
-        if (typeof msg.inVehicleId === 'string' || msg.inVehicleId === null) {
-          const nextVid = msg.inVehicleId;
-          if (actor.inVehicleId && actor.inVehicleId !== nextVid) {
-            const oldVeh = currentRoom.vehicles.get(actor.inVehicleId);
-            if (oldVeh && oldVeh.driverId === actor.id) oldVeh.driverId = null;
+        const planeLocked =
+          (currentRoom.matchPhase === 'plane' || currentRoom.matchPhase === 'boarding') &&
+          actor.inPlane;
+        if (!planeLocked) {
+          if (typeof msg.y === 'number' && Number.isFinite(msg.y)) {
+            actor.y = Math.max(-5, Math.min(200, msg.y));
           }
-          if (nextVid) {
-            const veh = currentRoom.vehicles.get(nextVid);
-            if (veh && (!veh.driverId || veh.driverId === actor.id)) {
-              veh.driverId = actor.id;
-              actor.inVehicleId = nextVid;
+          if (typeof msg.parachuting === 'boolean') {
+            actor.parachuting = msg.parachuting;
+          }
+          if (typeof msg.inVehicleId === 'string' || msg.inVehicleId === null) {
+            const nextVid = msg.inVehicleId;
+            if (actor.inVehicleId && actor.inVehicleId !== nextVid) {
+              const oldVeh = currentRoom.vehicles.get(actor.inVehicleId);
+              if (oldVeh && oldVeh.driverId === actor.id) oldVeh.driverId = null;
             }
-          } else {
-            actor.inVehicleId = null;
+            if (nextVid) {
+              const veh = currentRoom.vehicles.get(nextVid);
+              if (veh && (!veh.driverId || veh.driverId === actor.id)) {
+                veh.driverId = actor.id;
+                actor.inVehicleId = nextVid;
+              }
+            } else {
+              actor.inVehicleId = null;
+            }
           }
-        }
-        if (
-          typeof msg.x === 'number' &&
-          Number.isFinite(msg.x) &&
-          typeof msg.z === 'number' &&
-          Number.isFinite(msg.z)
-        ) {
-          const clampedX = Math.max(-258, Math.min(258, msg.x));
-          const clampedZ = Math.max(-258, Math.min(258, msg.z));
-          if (actor.inPlane || actor.parachuting) {
-            actor.x = clampedX;
-            actor.z = clampedZ;
-          } else {
-            const radius = actor.inVehicleId ? 1.6 : 0.56;
-            const resolved = resolveEntityCollisions(
-              worldData.colliders,
-              roomDoorChecker(currentRoom),
-              clampedX,
-              clampedZ,
-              actor.y,
-              radius
-            );
-            actor.x = resolved.x;
-            actor.z = resolved.z;
-          }
-          if (actor.inVehicleId) {
-            const veh = currentRoom.vehicles.get(actor.inVehicleId);
-            if (veh && veh.driverId === actor.id) {
-              veh.x = actor.x;
-              veh.y = actor.y;
-              veh.z = actor.z;
-              if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) {
-                veh.yaw = msg.yaw;
+          if (
+            typeof msg.x === 'number' &&
+            Number.isFinite(msg.x) &&
+            typeof msg.z === 'number' &&
+            Number.isFinite(msg.z)
+          ) {
+            const clampedX = Math.max(-258, Math.min(258, msg.x));
+            const clampedZ = Math.max(-258, Math.min(258, msg.z));
+            if (actor.parachuting) {
+              actor.x = clampedX;
+              actor.z = clampedZ;
+            } else {
+              const radius = actor.inVehicleId ? 1.6 : 0.58;
+              const stepDist = Math.hypot(clampedX - actor.x, clampedZ - actor.z);
+              const resolved =
+                stepDist <= 10
+                  ? moveWithCollisions(
+                      worldData.colliders,
+                      roomDoorChecker(currentRoom),
+                      actor.x,
+                      actor.z,
+                      clampedX - actor.x,
+                      clampedZ - actor.z,
+                      actor.y,
+                      radius
+                    )
+                  : resolveEntityCollisions(
+                      worldData.colliders,
+                      roomDoorChecker(currentRoom),
+                      clampedX,
+                      clampedZ,
+                      actor.y,
+                      radius
+                    );
+              actor.x = resolved.x;
+              actor.z = resolved.z;
+            }
+            if (actor.inVehicleId) {
+              const veh = currentRoom.vehicles.get(actor.inVehicleId);
+              if (veh && veh.driverId === actor.id) {
+                veh.x = actor.x;
+                veh.y = actor.y;
+                veh.z = actor.z;
+                if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) {
+                  veh.yaw = msg.yaw;
+                }
               }
             }
           }
@@ -948,8 +1065,25 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         if (typeof msg.weapon === 'string' && msg.weapon in WEAPON_SPECS) {
           actor.weapon = msg.weapon as WeaponId;
         }
-        if (typeof msg.hp === 'number' && Number.isFinite(msg.hp) && !actor.knocked) {
-          actor.hp = Math.max(0, Math.min(100, Math.round(msg.hp)));
+      } else if (msg.type === 'heal' && actor.alive && !actor.knocked && !actor.inPlane) {
+        if (typeof msg.hp === 'number' && Number.isFinite(msg.hp)) {
+          const targetHp = Math.max(1, Math.min(100, Math.round(msg.hp)));
+          if (Date.now() - (actor.lastDamagedAtMs ?? 0) > 400) {
+            actor.hp = Math.max(actor.hp, targetHp);
+          }
+        }
+      } else if (msg.type === 'gear' && actor.alive) {
+        if (typeof msg.armor === 'number' && Number.isFinite(msg.armor)) {
+          actor.armor = Math.max(0, Math.min(100, Math.round(msg.armor)));
+        }
+        if (typeof msg.vestLevel === 'number' && Number.isFinite(msg.vestLevel)) {
+          actor.vestLevel = Math.max(0, Math.min(3, Math.round(msg.vestLevel)));
+        }
+        if (typeof msg.helmetLevel === 'number' && Number.isFinite(msg.helmetLevel)) {
+          actor.helmetLevel = Math.max(0, Math.min(3, Math.round(msg.helmetLevel)));
+        }
+        if (typeof msg.helmetHp === 'number' && Number.isFinite(msg.helmetHp)) {
+          actor.helmetHp = Math.max(0, Math.min(100, Math.round(msg.helmetHp)));
         }
       } else if (msg.type === 'fire' && actor.alive && !actor.knocked && !actor.inPlane) {
         broadcast(
@@ -975,29 +1109,52 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           const dist = Math.hypot(target.x - actor.x, target.z - actor.z);
           const spec = WEAPON_SPECS[actor.weapon];
           const attackerEyeY =
-            actor.y + (actor.posture === 'prone' ? 0.55 : actor.posture === 'crouch' ? 1.05 : 1.48);
-          const targetCenterY = target.y + (target.posture === 'prone' ? 0.45 : 1.15);
-          if (
-            dist <= spec.range + 25 &&
+            actor.y + (actor.posture === 'prone' ? 0.55 : actor.posture === 'crouch' ? 1.05 : 1.52);
+          const peekShiftX = Math.cos(actor.yaw) * (actor.peekLean ?? 0) * 0.52;
+          const peekShiftZ = -Math.sin(actor.yaw) * (actor.peekLean ?? 0) * 0.52;
+          const eyeX = actor.x + peekShiftX;
+          const eyeZ = actor.z + peekShiftZ;
+          const targetChestY =
+            target.y + (target.knocked || target.posture === 'prone' ? 0.45 : target.posture === 'crouch' ? 0.85 : 1.15);
+          const targetHeadY =
+            target.y + (target.knocked || target.posture === 'prone' ? 0.58 : target.posture === 'crouch' ? 1.18 : 1.62);
+          const doorChecker = roomDoorChecker(currentRoom);
+          const sideX = dist > 0.1 ? -(target.z - actor.z) / dist : 0;
+          const sideZ = dist > 0.1 ? (target.x - actor.x) / dist : 0;
+          const hasLos =
+            hasLineOfSight(worldData.colliders, doorChecker, eyeX, attackerEyeY, eyeZ, target.x, targetChestY, target.z) ||
+            hasLineOfSight(worldData.colliders, doorChecker, eyeX, attackerEyeY, eyeZ, target.x, targetHeadY, target.z) ||
             hasLineOfSight(
               worldData.colliders,
-              roomDoorChecker(currentRoom),
-              actor.x,
+              doorChecker,
+              eyeX,
               attackerEyeY,
-              actor.z,
-              target.x,
-              targetCenterY,
-              target.z
-            )
-          ) {
-            const isHead = msg.headshot === true;
-            applyDamage(
-              currentRoom,
-              actor.id,
-              target,
-              isHead ? spec.damage * 1.75 : spec.damage,
-              spec.name
+              eyeZ,
+              target.x + sideX * 0.35,
+              targetChestY,
+              target.z + sideZ * 0.35
+            ) ||
+            hasLineOfSight(
+              worldData.colliders,
+              doorChecker,
+              eyeX,
+              attackerEyeY,
+              eyeZ,
+              target.x - sideX * 0.35,
+              targetChestY,
+              target.z - sideZ * 0.35
             );
+          if (dist <= spec.range + 30 && hasLos) {
+            const isHead = msg.headshot === true;
+            const hitDist =
+              typeof msg.distanceM === 'number' && Number.isFinite(msg.distanceM)
+                ? Math.max(0, Math.min(spec.range + 40, msg.distanceM))
+                : dist;
+            applyDamage(currentRoom, actor.id, target, spec.damage, spec.name, {
+              weaponId: actor.weapon,
+              isHeadshot: isHead,
+              distanceM: hitDist,
+            });
           }
         }
       } else if (msg.type === 'grenade:hit' && actor.alive && !actor.knocked && !actor.inPlane) {
@@ -1006,7 +1163,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         const dmg = typeof msg.damage === 'number' ? Math.max(0, Math.min(95, msg.damage)) : 0;
         const target = currentRoom.actors.get(targetId);
         if (target && target.alive && !target.inPlane && target.teamId !== actor.teamId && dmg > 0) {
-          applyDamage(currentRoom, actor.id, target, dmg, 'Frag Grenade');
+          applyDamage(currentRoom, actor.id, target, dmg, 'Frag Grenade', { bypassArmor: true });
         }
       } else if (msg.type === 'vehicle:hit' && actor.alive && !actor.knocked && actor.inVehicleId) {
         if (currentRoom.matchPhase === 'warmup' || currentRoom.matchPhase === 'boarding') return;
@@ -1015,7 +1172,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         const target = currentRoom.actors.get(targetId);
         if (target && target.alive && !target.inPlane && target.teamId !== actor.teamId) {
           if (Math.hypot(target.x - actor.x, target.z - actor.z) < 8) {
-            applyDamage(currentRoom, actor.id, target, dmg, 'Vehicle Impact');
+            applyDamage(currentRoom, actor.id, target, dmg, 'Vehicle Impact', { bypassArmor: true });
           }
         }
       } else if (msg.type === 'revive' && actor.alive && !actor.knocked) {
@@ -1044,11 +1201,35 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         const node = currentRoom.loot.get(lootId);
         if (node && !node.claimed) {
           node.claimed = true;
-          if (node.kind === 'armor') actor.armor = Math.min(100, actor.armor + 50);
-          if (node.kind === 'helmet') actor.armor = Math.min(100, actor.armor + 35);
-          if (node.kind === 'medkit') actor.hp = Math.min(100, actor.hp + 45);
-          if (node.kind === 'death_box' && node.deathLoot) {
+          if (node.kind === 'vest1' || node.kind === 'armor') {
+            if ((actor.vestLevel ?? 0) < 1) actor.vestLevel = 1;
+            actor.armor = Math.max(actor.armor, 50);
+          } else if (node.kind === 'vest2') {
+            if ((actor.vestLevel ?? 0) < 2) actor.vestLevel = 2;
+            actor.armor = Math.max(actor.armor, 75);
+          } else if (node.kind === 'vest3') {
+            actor.vestLevel = 3;
+            actor.armor = 100;
+          } else if (node.kind === 'helmet1' || node.kind === 'helmet') {
+            if ((actor.helmetLevel ?? 0) < 1) actor.helmetLevel = 1;
+            actor.helmetHp = Math.max(actor.helmetHp ?? 0, 50);
+          } else if (node.kind === 'helmet2') {
+            if ((actor.helmetLevel ?? 0) < 2) actor.helmetLevel = 2;
+            actor.helmetHp = Math.max(actor.helmetHp ?? 0, 75);
+          } else if (node.kind === 'helmet3') {
+            actor.helmetLevel = 3;
+            actor.helmetHp = 100;
+          } else if (node.kind === 'medkit') {
+            actor.hp = Math.min(100, actor.hp + 45);
+          } else if (node.kind === 'firstaid') {
+            actor.hp = Math.min(100, Math.max(actor.hp, 75));
+          } else if (node.kind === 'death_box' && node.deathLoot) {
+            if ((actor.vestLevel ?? 0) < 2) actor.vestLevel = 2;
             actor.armor = Math.min(100, actor.armor + node.deathLoot.armorBoost);
+            if ((actor.helmetLevel ?? 0) < 2) {
+              actor.helmetLevel = 2;
+              actor.helmetHp = Math.max(actor.helmetHp ?? 0, 65);
+            }
             actor.hp = Math.min(100, actor.hp + 25);
           }
           broadcast(currentRoom, { type: 'loot:claimed', lootId, byId: actor.id });
@@ -1058,7 +1239,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         const drop = currentRoom.airdrops.get(dropId);
         if (drop && !drop.looted && drop.landed) {
           drop.looted = true;
+          actor.vestLevel = 3;
           actor.armor = 100;
+          actor.helmetLevel = 3;
+          actor.helmetHp = 100;
           broadcast(currentRoom, { type: 'airdrop:claimed', dropId, byId: actor.id });
         }
       } else if (msg.type === 'voice:pack' && actor.alive) {
@@ -1257,7 +1441,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                       'redzone',
                       target,
                       Math.round(45 * (1 - distShell / 14)),
-                      'Red Zone Artillery'
+                      'Red Zone Artillery',
+                      { bypassArmor: true }
                     );
                   }
                 }
@@ -1351,7 +1536,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             if (actor.knocked) {
               actor.bleedHp = Math.max(0, actor.bleedHp - 4.5 * dt);
               if (actor.bleedHp <= 0) {
-                eliminateActor(room, 'bleed', actor, 'Bleedout');
+                eliminateActor(
+                  room,
+                  actor.lastAttackerId ?? 'bleed',
+                  actor,
+                  actor.lastAttackerWeapon ?? 'Bleedout'
+                );
                 continue;
               }
             }
@@ -1362,7 +1552,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
               if (actor.zoneDmgAccum >= 1) {
                 const tickDmg = Math.floor(actor.zoneDmgAccum);
                 actor.zoneDmgAccum -= tickDmg;
-                applyDamage(room, 'zone', actor, tickDmg, `Zone ${zone.stage}`);
+                applyDamage(room, 'zone', actor, tickDmg, `Zone ${zone.stage}`, { bypassArmor: true });
                 if (!actor.alive) continue;
               }
             } else {
@@ -1485,13 +1675,53 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 actor.y = walkHeightAt(actor.x, actor.z, actor.y);
               }
 
-              // Bots loot nearby unclaimed Death Boxes!
+              // Bots loot nearby unclaimed armor, helmets, healing & Death Boxes!
               for (const node of room.loot.values()) {
-                if (node.kind === 'death_box' && !node.claimed && Math.hypot(node.x - actor.x, node.z - actor.z) < 2.6) {
-                  node.claimed = true;
+                if (node.claimed || Math.hypot(node.x - actor.x, node.z - actor.z) >= 2.6) continue;
+                let picked = false;
+                if (node.kind === 'death_box') {
+                  if ((actor.vestLevel ?? 0) < 2) actor.vestLevel = 2;
                   actor.armor = Math.min(100, actor.armor + 30);
+                  if ((actor.helmetLevel ?? 0) < 2) {
+                    actor.helmetLevel = 2;
+                    actor.helmetHp = Math.max(actor.helmetHp ?? 0, 65);
+                  }
                   actor.hp = Math.min(100, actor.hp + 25);
                   if (node.deathLoot?.weapon) actor.weapon = node.deathLoot.weapon;
+                  picked = true;
+                } else if (node.kind === 'vest1' && (actor.vestLevel ?? 0) < 1) {
+                  actor.vestLevel = 1;
+                  actor.armor = 50;
+                  picked = true;
+                } else if (node.kind === 'vest2' && (actor.vestLevel ?? 0) < 2) {
+                  actor.vestLevel = 2;
+                  actor.armor = 75;
+                  picked = true;
+                } else if (node.kind === 'vest3' && (actor.vestLevel ?? 0) < 3) {
+                  actor.vestLevel = 3;
+                  actor.armor = 100;
+                  picked = true;
+                } else if (node.kind === 'helmet1' && (actor.helmetLevel ?? 0) < 1) {
+                  actor.helmetLevel = 1;
+                  actor.helmetHp = 50;
+                  picked = true;
+                } else if (node.kind === 'helmet2' && (actor.helmetLevel ?? 0) < 2) {
+                  actor.helmetLevel = 2;
+                  actor.helmetHp = 75;
+                  picked = true;
+                } else if (node.kind === 'helmet3' && (actor.helmetLevel ?? 0) < 3) {
+                  actor.helmetLevel = 3;
+                  actor.helmetHp = 100;
+                  picked = true;
+                } else if (node.kind === 'medkit' && actor.hp < 85) {
+                  actor.hp = 100;
+                  picked = true;
+                } else if (node.kind === 'firstaid' && actor.hp < 70) {
+                  actor.hp = Math.min(75, actor.hp + 50);
+                  picked = true;
+                }
+                if (picked) {
+                  node.claimed = true;
                   broadcast(room, { type: 'loot:claimed', lootId: node.id, byId: actor.id });
                   break;
                 }
@@ -1534,7 +1764,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                   });
                   const hitProb = nearestEnemy.isBot ? Math.min(0.85, tier.botAccuracy * (endgameAggro ? 1.85 : 1.45)) : tier.botAccuracy;
                   if (Math.random() < hitProb) {
-                    applyDamage(room, actor.id, nearestEnemy, 10 + Math.floor(room.targetLevel / 18), WEAPON_SPECS[actor.weapon].name);
+                    const botSpec = WEAPON_SPECS[actor.weapon];
+                    applyDamage(room, actor.id, nearestEnemy, botSpec.damage, botSpec.name, {
+                      weaponId: actor.weapon,
+                      isHeadshot: Math.random() < 0.12,
+                      distanceM: nearestDist,
+                    });
                   }
                 }
               } else {
@@ -1543,6 +1778,15 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
           }
         }
+      }
+
+      if (now - room.lastWeatherRefreshMs > 90_000) {
+        room.lastWeatherRefreshMs = now;
+        void fetchLiveHimachalWeather(room.weatherDistrict).then((w) => {
+          room.weather = w;
+        });
+      } else {
+        room.weather = refreshWeatherClock(room.weather);
       }
 
       const aliveOnly = Array.from(room.actors.values()).filter((a) => a.alive);
@@ -1603,6 +1847,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           yaw: Math.round(a.yaw * 100) / 100,
           hp: Math.round(a.hp),
           armor: Math.round(a.armor),
+          vestLevel: a.vestLevel ?? 0,
+          helmetLevel: a.helmetLevel ?? 0,
+          helmetHp: Math.round(a.helmetHp ?? 0),
           alive: a.alive,
           knocked: a.knocked,
           bleedHp: Math.round(a.bleedHp),
@@ -1617,6 +1864,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         })),
         vehicles: Array.from(room.vehicles.values()),
         doors: Array.from(room.doors.values()),
+        weather: room.weather,
         winnerId: room.winnerId,
         winnerName: room.winnerName,
         mvpName: room.mvpName,

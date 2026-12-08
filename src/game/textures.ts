@@ -2,9 +2,12 @@ import * as THREE from 'three';
 
 export interface ProceduralTextureSet {
   terrainDetail: THREE.CanvasTexture;
+  terrainNormal: THREE.CanvasTexture;
   stoneMasonry: THREE.CanvasTexture;
+  stoneNormal: THREE.CanvasTexture;
   slateRoof: THREE.CanvasTexture;
   cedarTimber: THREE.CanvasTexture;
+  cedarNormal: THREE.CanvasTexture;
   pahadiWall: THREE.CanvasTexture;
   kulluWeave: THREE.CanvasTexture;
   crateWood: THREE.CanvasTexture;
@@ -12,11 +15,18 @@ export interface ProceduralTextureSet {
   grassBlade: THREE.CanvasTexture;
   snowSurface: THREE.CanvasTexture;
   pineBark: THREE.CanvasTexture;
+  pineBarkNormal: THREE.CanvasTexture;
   pineNeedles: THREE.CanvasTexture;
+  pineBranchAlpha: THREE.CanvasTexture;
   graniteRock: THREE.CanvasTexture;
+  rockNormal: THREE.CanvasTexture;
+  snowNormal: THREE.CanvasTexture;
   carvedDoor: THREE.CanvasTexture;
   aircraftHull: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
   tacticalFabricBump: THREE.CanvasTexture;
+  clothNormal: THREE.CanvasTexture;
+  skinDetailNormal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -24,16 +34,60 @@ function configureTexture(
   canvas: HTMLCanvasElement,
   repeatX: number,
   repeatY: number,
-  anisotropy: number
+  anisotropy: number,
+  isLinearData = false
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isLinearData ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
+}
+
+function createNormalMapFromHeight(
+  size: number,
+  repeatX: number,
+  repeatY: number,
+  anisotropy: number,
+  strength: number,
+  heightFn: (u: number, v: number) => number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const heights = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      heights[y * size + x] = heightFn(x / size, y / size);
+    }
+  }
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+      const invLen = 1 / Math.hypot(-dx, -dy, 1);
+      const nx = -dx * invLen;
+      const ny = -dy * invLen;
+      const nz = invLen;
+      const idx = (y * size + x) * 4;
+      d[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      d[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      d[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return configureTexture(canvas, repeatX, repeatY, anisotropy, true);
 }
 
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
@@ -105,27 +159,31 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const cedarTimber = configureTexture(woodCanvas, 2, 2, aniso);
 
-  // 5. Traditional Himachal Kath-Kuni House Wall (Alternating Stone & Cedar Beams + Windows)
+  // 5. Traditional Himachal Kath-Kuni House Wall (Aged Lime Plaster, Dressed Stone & Deodar Timber Courses)
   const pahadiCanvas = document.createElement('canvas');
   pahadiCanvas.width = 256;
   pahadiCanvas.height = 256;
   const pCtx = pahadiCanvas.getContext('2d')!;
-  pCtx.fillStyle = '#e7dfd3';
+  pCtx.fillStyle = '#ddd3c4';
   pCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const shade = 195 + Math.floor(Math.random() * 32);
+    pCtx.fillStyle = `rgba(${shade}, ${shade - 8}, ${shade - 18}, 0.28)`;
+    pCtx.fillRect(Math.random() * 256, Math.random() * 256, 3, 2);
+  }
   for (let y = 0; y < 256; y += 32) {
-    pCtx.fillStyle = '#5c3a21';
+    pCtx.fillStyle = '#533520';
     pCtx.fillRect(0, y, 256, 8);
-    pCtx.fillStyle = '#9b9286';
+    pCtx.fillStyle = '#3b2414';
+    pCtx.fillRect(0, y + 6, 256, 2);
     for (let x = 0; x < 256; x += 28) {
+      const st = 128 + ((x + y) % 3) * 11;
+      pCtx.fillStyle = `rgb(${st + 8}, ${st}, ${st - 10})`;
       pCtx.fillRect(x + 2, y + 10, 24, 20);
+      pCtx.strokeStyle = 'rgba(65, 55, 45, 0.35)';
+      pCtx.strokeRect(x + 2, y + 10, 24, 20);
     }
   }
-  pCtx.fillStyle = '#432818';
-  pCtx.fillRect(36, 72, 48, 64);
-  pCtx.fillRect(172, 72, 48, 64);
-  pCtx.fillStyle = '#93c5fd';
-  pCtx.fillRect(44, 80, 32, 48);
-  pCtx.fillRect(180, 80, 32, 48);
   const pahadiWall = configureTexture(pahadiCanvas, 1, 1, aniso);
 
   // 6. Kullu Patti Geometric Weave
@@ -186,24 +244,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   adCtx.fillText('SUPPLY', 128, 178);
   const airDropCrate = configureTexture(adCanvas, 1, 1, aniso);
 
-  // 8. Lush Natural Himachal Grass Tuft Alpha Cutout Texture
+  // 8. Natural Himalayan Alpine Grass Tuft Alpha Cutout Texture (olive, moss & dry alpine straw blades)
   const gCanvas = document.createElement('canvas');
-  gCanvas.width = 128;
-  gCanvas.height = 128;
+  gCanvas.width = 256;
+  gCanvas.height = 256;
   const gCtx = gCanvas.getContext('2d')!;
-  gCtx.clearRect(0, 0, 128, 128);
-  for (let i = 0; i < 22; i++) {
-    const bx = 6 + (i / 21) * 116 + (Math.random() - 0.5) * 4;
-    const bh = 62 + Math.random() * 62;
-    const lean = (Math.random() - 0.5) * 28;
-    const grad = gCtx.createLinearGradient(bx, 128, bx + lean, 128 - bh);
-    grad.addColorStop(0, '#2e5c1a');
-    grad.addColorStop(0.55, i % 2 === 0 ? '#4f8f24' : '#5ea82a');
-    grad.addColorStop(1, '#9be038');
+  gCtx.clearRect(0, 0, 256, 256);
+  for (let i = 0; i < 38; i++) {
+    const bx = 14 + (i / 37) * 228 + (Math.random() - 0.5) * 8;
+    const bh = 115 + Math.random() * 128;
+    const lean = (Math.random() - 0.5) * 64;
+    const grad = gCtx.createLinearGradient(bx, 256, bx + lean, 256 - bh);
+    const isDryBlade = i % 6 === 0;
+    grad.addColorStop(0, '#1e3514');
+    grad.addColorStop(0.55, isDryBlade ? '#6d6232' : i % 2 === 0 ? '#365821' : '#426928');
+    grad.addColorStop(1, isDryBlade ? '#9e8f53' : '#6f8e3d');
     gCtx.beginPath();
-    gCtx.moveTo(bx - 4.2, 128);
-    gCtx.quadraticCurveTo(bx + lean * 0.4, 128 - bh * 0.6, bx + lean, 128 - bh);
-    gCtx.lineTo(bx + 4.2, 128);
+    gCtx.moveTo(bx - 5.2, 256);
+    gCtx.quadraticCurveTo(bx + lean * 0.42, 256 - bh * 0.62, bx + lean, 256 - bh);
+    gCtx.lineTo(bx + 5.2, 256);
     gCtx.closePath();
     gCtx.fillStyle = grad;
     gCtx.fill();
@@ -242,18 +301,18 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const pineBark = configureTexture(barkCanvas, 2, 3, aniso);
 
-  // 11. Organic Conifer Pine Needles Foliage Texture
+  // 11. Organic Conifer Pine Needles Foliage Texture + Botanical Deodar Branch Alpha-Cutout Card
   const nCanvas = document.createElement('canvas');
   nCanvas.width = 256;
   nCanvas.height = 256;
   const nCtx = nCanvas.getContext('2d')!;
-  nCtx.fillStyle = '#1e3f20';
+  nCtx.fillStyle = '#1b3519';
   nCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 1800; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 256;
     const ang = (Math.random() - 0.5) * 1.6;
-    nCtx.strokeStyle = i % 4 === 0 ? '#3f6a2e' : i % 4 === 1 ? '#295427' : '#142f18';
+    nCtx.strokeStyle = i % 4 === 0 ? '#3a5d29' : i % 4 === 1 ? '#254a22' : '#122613';
     nCtx.lineWidth = 2;
     nCtx.beginPath();
     nCtx.moveTo(x, y);
@@ -261,6 +320,66 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     nCtx.stroke();
   }
   const pineNeedles = configureTexture(nCanvas, 3, 2, aniso);
+
+  const brCanvas = document.createElement('canvas');
+  brCanvas.width = 256;
+  brCanvas.height = 256;
+  const brCtx = brCanvas.getContext('2d')!;
+  brCtx.clearRect(0, 0, 256, 256);
+
+  // Helper to paint needle sprays along a curved twig segment
+  const paintTwigSpray = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    needleCount: number,
+    needleLen: number
+  ) => {
+    brCtx.strokeStyle = '#3b2819';
+    brCtx.lineWidth = 4;
+    brCtx.beginPath();
+    brCtx.moveTo(x0, y0);
+    brCtx.lineTo(x1, y1);
+    brCtx.stroke();
+
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const baseAng = Math.atan2(dy, dx);
+    for (let k = 0; k < needleCount; k++) {
+      const t = 0.08 + (k / needleCount) * 0.94;
+      const sx = x0 + dx * t;
+      const sy = y0 + dy * t;
+      for (const side of [-1, 1]) {
+        const fanAng = baseAng + side * (0.45 + ((k * 7) % 10) * 0.055);
+        const len = needleLen * (0.68 + ((k * 13) % 7) * 0.065) * (1.05 - t * 0.25);
+        const ex = sx + Math.cos(fanAng) * len;
+        const ey = sy + Math.sin(fanAng) * len;
+        const tone = k % 5 === 0 ? '#4d7335' : k % 3 === 0 ? '#325624' : k % 2 === 0 ? '#24421b' : '#172e14';
+        brCtx.strokeStyle = tone;
+        brCtx.lineWidth = 2.1;
+        brCtx.beginPath();
+        brCtx.moveTo(sx, sy);
+        brCtx.lineTo(ex, ey);
+        brCtx.stroke();
+      }
+    }
+  };
+
+  // Central woody stem + 6 radiating Deodar needle-cluster sub-branches (top = base near trunk, bottom = drooping tip)
+  paintTwigSpray(128, 8, 128, 224, 58, 36);
+  paintTwigSpray(128, 36, 48, 118, 40, 32);
+  paintTwigSpray(128, 36, 208, 118, 40, 32);
+  paintTwigSpray(128, 84, 34, 178, 44, 34);
+  paintTwigSpray(128, 84, 222, 178, 44, 34);
+  paintTwigSpray(128, 140, 62, 228, 36, 28);
+  paintTwigSpray(128, 140, 194, 228, 36, 28);
+  paintTwigSpray(128, 176, 128, 248, 28, 26);
+
+  const pineBranchAlpha = new THREE.CanvasTexture(brCanvas);
+  pineBranchAlpha.colorSpace = THREE.SRGBColorSpace;
+  pineBranchAlpha.anisotropy = aniso;
+  pineBranchAlpha.needsUpdate = true;
 
   // 12. Himalayan Craggy Granite Rock Texture
   const rCanvas = document.createElement('canvas');
@@ -382,11 +501,87 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   tacticalFabricBump.anisotropy = aniso;
   tacticalFabricBump.needsUpdate = true;
 
+  // 16. Linear Procedural Normal Maps (THREE.NoColorSpace for realistic PBR relief)
+  const terrainNormal = createNormalMapFromHeight(128, 42, 42, aniso, 2.2, (u, v) => {
+    const a = u * Math.PI * 2;
+    const b = v * Math.PI * 2;
+    return (
+      Math.sin(a * 4 + b * 2) * 0.35 +
+      Math.cos(b * 6 - a * 3) * 0.25 +
+      Math.sin((u + v) * Math.PI * 16) * 0.14
+    );
+  });
+
+  const stoneNormal = createNormalMapFromHeight(128, 3, 2, aniso, 3.2, (u, v) => {
+    const row = Math.floor(v * 8);
+    const uShift = (u + (row % 2) * 0.1) % 1;
+    const fy = (v * 8) % 1;
+    const fx = (uShift * 5) % 1;
+    const mortar = fy < 0.12 || fy > 0.88 || fx < 0.08 || fx > 0.92 ? -0.65 : 0.2;
+    return mortar + Math.sin(u * Math.PI * 18) * Math.cos(v * Math.PI * 14) * 0.18;
+  });
+
+  const cedarNormal = createNormalMapFromHeight(128, 2, 2, aniso, 2.4, (u, v) => {
+    const plank = Math.sin(v * Math.PI * 16) * 0.35;
+    const grain = Math.sin(u * Math.PI * 8 + v * Math.PI * 36) * 0.2;
+    return plank + grain;
+  });
+
+  const waterNormal = createNormalMapFromHeight(128, 36, 36, aniso, 1.8, (u, v) => {
+    const a = u * Math.PI * 2;
+    const b = v * Math.PI * 2;
+    return (
+      Math.sin(a * 2 + b * 3) * 0.4 +
+      Math.cos(a * 5 - b * 4) * 0.28 +
+      Math.sin(a * 9 + b * 7) * 0.12
+    );
+  });
+
+  const pineBarkNormal = createNormalMapFromHeight(128, 2, 3, aniso, 3.6, (u, v) => {
+    const a = u * Math.PI * 2;
+    const b = v * Math.PI * 2;
+    return Math.sin(a * 12 + Math.sin(b * 2) * 0.8) * 0.55 + Math.cos(a * 24 + b * 6) * 0.22;
+  });
+
+  const rockNormal = createNormalMapFromHeight(128, 2, 2, aniso, 3.4, (u, v) => {
+    const a = u * Math.PI * 2;
+    const b = v * Math.PI * 2;
+    return (
+      Math.sin(a * 5 + b * 3) * 0.42 +
+      Math.cos(a * 11 - b * 8) * 0.28 +
+      Math.sin(a * 19 + b * 17) * 0.16
+    );
+  });
+
+  const snowNormal = createNormalMapFromHeight(128, 3, 3, aniso, 1.4, (u, v) => {
+    const a = u * Math.PI * 2;
+    const b = v * Math.PI * 2;
+    return Math.sin(a * 3 + b * 2) * 0.35 + Math.cos(a * 9 - b * 7) * 0.14;
+  });
+
+  const clothNormal = createNormalMapFromHeight(128, 10, 10, aniso, 2.2, (u, v) => {
+    const a = u * Math.PI * 32;
+    const b = v * Math.PI * 32;
+    return Math.sin(a) * Math.cos(b) * 0.45 + Math.sin(a * 0.5 + b * 0.5) * 0.15;
+  });
+
+  const skinDetailNormal = createNormalMapFromHeight(128, 6, 6, aniso, 1.35, (u, v) => {
+    const a = u * Math.PI * 24;
+    const b = v * Math.PI * 24;
+    return (
+      Math.sin(a * 1.7 + b * 0.9) * Math.cos(b * 1.4 - a * 0.7) * 0.32 +
+      Math.sin(u * Math.PI * 48) * Math.cos(v * Math.PI * 48) * 0.14
+    );
+  });
+
   return {
     terrainDetail,
+    terrainNormal,
     stoneMasonry,
+    stoneNormal,
     slateRoof,
     cedarTimber,
+    cedarNormal,
     pahadiWall,
     kulluWeave,
     crateWood,
@@ -394,16 +589,26 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     grassBlade,
     snowSurface,
     pineBark,
+    pineBarkNormal,
     pineNeedles,
+    pineBranchAlpha,
     graniteRock,
+    rockNormal,
+    snowNormal,
     carvedDoor,
     aircraftHull,
+    waterNormal,
     tacticalFabricBump,
+    clothNormal,
+    skinDetailNormal,
     dispose: () => {
       terrainDetail.dispose();
+      terrainNormal.dispose();
       stoneMasonry.dispose();
+      stoneNormal.dispose();
       slateRoof.dispose();
       cedarTimber.dispose();
+      cedarNormal.dispose();
       pahadiWall.dispose();
       kulluWeave.dispose();
       crateWood.dispose();
@@ -411,11 +616,18 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       grassBlade.dispose();
       snowSurface.dispose();
       pineBark.dispose();
+      pineBarkNormal.dispose();
       pineNeedles.dispose();
+      pineBranchAlpha.dispose();
       graniteRock.dispose();
+      rockNormal.dispose();
+      snowNormal.dispose();
       carvedDoor.dispose();
       aircraftHull.dispose();
+      waterNormal.dispose();
       tacticalFabricBump.dispose();
+      clothNormal.dispose();
+      skinDetailNormal.dispose();
     },
   };
 }

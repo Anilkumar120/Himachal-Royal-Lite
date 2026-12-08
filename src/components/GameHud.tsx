@@ -3,28 +3,33 @@ import {
   AlertTriangle,
   Backpack,
   Car,
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
   DoorOpen,
   Flame,
   Hand,
   HeartHandshake,
-  HeartPulse,
+  LogOut,
   Map as MapIcon,
   Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   Minimize2,
+  Moon,
   PackageOpen,
   Plane,
   RotateCw,
   Settings,
-  Shield,
   Skull,
+  Sun,
   Volume2,
   VolumeX,
   Wind,
   X,
-  Zap,
 } from 'lucide-react';
 import type { HudSnapshot } from '../game/GameEngine.ts';
 import {
@@ -32,7 +37,9 @@ import {
   HIMACHAL_DROP_ZONES,
   VOICE_PACK_LINES,
   WEAPON_SPECS,
+  getAttachmentSpec,
   type ActiveWeaponSlot,
+  type AttachmentId,
   type GameSettings,
   type KillFeedItem,
   type LootKind,
@@ -44,6 +51,7 @@ import {
   type WeaponId,
 } from '../shared/types.ts';
 import { ControlButtonIcon } from './ControlIcons.tsx';
+import { MatchItemIcon } from './GameItemIcons.tsx';
 import { HimachalCrest } from './HimachalCrest.tsx';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 import { useFullscreenStatus } from '../utils/fullscreen.ts';
@@ -58,6 +66,7 @@ interface GameHudProps {
   isRotatedPortrait?: boolean;
   onToggleMute: () => void;
   onPause: () => void;
+  onRequestExit?: () => void;
   onOpenSettings: () => void;
   onOpenMap: () => void;
   onToggleMic: () => void;
@@ -143,8 +152,15 @@ function formatLootLabel(kind: LootKind, node?: LootNodeState | null): string {
       return 'Combat Helmet';
     case 'ammo':
       return 'Ammo Box (+60)';
-    default:
-      return WEAPON_SPECS[kind]?.name ?? kind;
+    case 'jerrycan':
+      return 'Fuel Jerrycan';
+    case 'repairkit':
+      return 'Vehicle Repair Kit';
+    default: {
+      const att = getAttachmentSpec(kind as AttachmentId);
+      if (att) return att.name;
+      return WEAPON_SPECS[kind as WeaponId]?.name ?? kind;
+    }
   }
 }
 
@@ -158,6 +174,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   isRotatedPortrait = false,
   onToggleMute,
   onPause,
+  onRequestExit,
   onOpenSettings,
   onOpenMap,
   onToggleMic,
@@ -667,18 +684,32 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Kill Confirmation Banner */}
+      {/* Kill / Knockdown Confirmation Banner */}
       {showKillBanner && hud.lastKillEvent && (
         <div className="pointer-events-none fixed left-1/2 top-24 z-20 -translate-x-1/2">
-          <div className="flex items-center gap-2.5 rounded-xl border-2 border-amber-400 bg-slate-950/95 px-4 py-2 shadow-2xl">
+          <div
+            className={`flex items-center gap-2.5 rounded-xl border-2 bg-slate-950/95 px-4 py-2 shadow-2xl ${
+              hud.lastKillEvent.knocked ? 'border-orange-400' : 'border-amber-400'
+            }`}
+          >
             <Skull
               className={`h-5 w-5 ${
-                hud.lastKillEvent.headshot ? 'text-rose-400' : 'text-amber-400'
+                hud.lastKillEvent.headshot
+                  ? 'text-rose-400'
+                  : hud.lastKillEvent.knocked
+                  ? 'text-orange-400'
+                  : 'text-amber-400'
               }`}
             />
             <div className="text-left">
-              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-300">
-                <span>ELIMINATED {hud.lastKillEvent.victim}</span>
+              <div
+                className={`flex items-center gap-2 text-xs font-black uppercase tracking-wider ${
+                  hud.lastKillEvent.knocked ? 'text-orange-300' : 'text-amber-300'
+                }`}
+              >
+                <span>
+                  {hud.lastKillEvent.knocked ? 'KNOCKED DOWN' : 'ELIMINATED'} {hud.lastKillEvent.victim}
+                </span>
                 {hud.lastKillEvent.headshot && (
                   <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[9px] font-black text-white">
                     HEADSHOT
@@ -807,12 +838,24 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 <Settings className="h-3.5 w-3.5" />
               </button>
+              {onRequestExit && (
+                <button
+                  type="button"
+                  onClick={onRequestExit}
+                  className="flex h-7 items-center gap-1 rounded border border-rose-500/70 bg-rose-950/85 px-1.5 text-[9.5px] font-black uppercase text-rose-200 hover:bg-rose-900"
+                  aria-label="Exit Match"
+                  title="Exit Match"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Exit</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onPause}
                 className="flex h-7 w-7 items-center justify-center rounded border border-slate-500/80 bg-slate-950/90 text-white hover:border-amber-400"
-                aria-label="Pause or Leave Match"
-                title="Pause / Exit Menu [Esc]"
+                aria-label="Pause Menu"
+                title="Pause Menu [Esc]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1082,6 +1125,27 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span className="font-mono text-emerald-300">{hud.fps}F</span>
                 )}
               </div>
+              <div className="flex items-center justify-between gap-1 rounded bg-slate-950/75 px-1 py-0.5 text-[7.5px] font-bold text-slate-200 sm:text-[8px]">
+                <span className="flex items-center gap-1 truncate">
+                  {hud.weather.condition === 'storm' ? (
+                    <CloudLightning className="h-2.5 w-2.5 shrink-0 text-sky-400" />
+                  ) : hud.weather.condition === 'rain' ? (
+                    <CloudRain className="h-2.5 w-2.5 shrink-0 text-sky-400" />
+                  ) : hud.weather.condition === 'snow' ? (
+                    <CloudSnow className="h-2.5 w-2.5 shrink-0 text-sky-200" />
+                  ) : hud.weather.condition === 'fog' ? (
+                    <CloudFog className="h-2.5 w-2.5 shrink-0 text-slate-300" />
+                  ) : hud.weather.condition === 'cloudy' ? (
+                    <Cloud className="h-2.5 w-2.5 shrink-0 text-slate-300" />
+                  ) : hud.weather.isNight ? (
+                    <Moon className="h-2.5 w-2.5 shrink-0 text-indigo-300" />
+                  ) : (
+                    <Sun className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+                  )}
+                  <span className="truncate">{hud.weather.label}</span>
+                </span>
+                <span className="shrink-0 font-mono text-sky-300">{hud.weather.temperatureC}°C</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1211,7 +1275,10 @@ export const GameHud: React.FC<GameHudProps> = ({
             type="button"
             disabled={hud.planeJumpUnlockSec > 0}
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={onPlaneJump}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPlaneJump();
+            }}
             className={`pointer-events-auto rounded-lg border-2 px-6 py-2.5 text-sm font-black uppercase tracking-widest shadow-2xl ${
               hud.planeJumpUnlockSec > 0
                 ? 'cursor-not-allowed border-slate-500 bg-slate-900/95 text-amber-300'
@@ -1235,7 +1302,10 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={onOpenParachute}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenParachute();
+            }}
             className="pointer-events-auto rounded-lg border-2 border-emerald-300 bg-emerald-500 px-6 py-2.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-emerald-400 active:scale-95"
           >
             {useMobileControls ? 'Open Parachute' : 'Open Parachute [Space]'}
@@ -1288,9 +1358,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           <button
             type="button"
-            onPointerDown={() => onReviveHold(true)}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onReviveHold(true);
+            }}
             onPointerUp={() => onReviveHold(false)}
             onPointerLeave={() => onReviveHold(false)}
+            onClick={(e) => e.currentTarget.blur()}
             className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-400 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-emerald-300 shadow-lg"
           >
             <HeartHandshake className="h-4 w-4" />
@@ -1311,7 +1385,10 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onInteract}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onInteract();
+          }}
           className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-amber-300 shadow-xl"
         >
           <PackageOpen className="h-4 w-4 text-rose-400" />
@@ -1323,7 +1400,10 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onToggleVehicle}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleVehicle();
+          }}
           className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-sky-300 shadow-lg"
         >
           <Car className="h-4 w-4" />
@@ -1335,7 +1415,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onToggleDoor}
+          onClick={(e) => {
+            e.stopPropagation();
+            e.currentTarget.blur();
+            onToggleDoor();
+          }}
           className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
         >
           <DoorOpen className="h-4 w-4" />
@@ -1351,19 +1435,44 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onInteract}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-amber-300 shadow-lg"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onInteract();
+          }}
+          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-3 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
         >
-          <PackageOpen className="h-4 w-4" />
-          {useMobileControls
-            ? `Loot ${formatLootLabel(hud.nearbyLoot.kind, hud.nearbyLoot)}`
-            : `Loot ${formatLootLabel(hud.nearbyLoot.kind, hud.nearbyLoot)} [F]`}
+          {WEAPON_SPECS[hud.nearbyLoot.kind as WeaponId] ? (
+            <WeaponSilhouette weaponId={hud.nearbyLoot.kind as WeaponId} className="h-5 w-12 shrink-0" />
+          ) : (
+            <MatchItemIcon kind={hud.nearbyLoot.kind} className="h-6 w-6 shrink-0" />
+          )}
+          <span className="truncate max-w-[160px]">{formatLootLabel(hud.nearbyLoot.kind, hud.nearbyLoot)}</span>
+          {!useMobileControls && (
+            <span className="rounded bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-black text-slate-950">
+              F
+            </span>
+          )}
+        </button>
+      ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.canVaultWindow ? (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onJump();
+          }}
+          onClick={(e) => e.currentTarget.blur()}
+          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-cyan-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200 shadow-lg active:scale-95"
+        >
+          <span>{useMobileControls ? 'Vault Through Window' : 'Vault Through Window [Space]'}</span>
         </button>
       ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.nearbyVehicle ? (
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={onToggleVehicle}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleVehicle();
+          }}
           className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-400 bg-slate-950/95 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-emerald-300 shadow-lg"
         >
           <Car className="h-4 w-4" />
@@ -1414,7 +1523,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
-          {/* Quick Medical & Boost Consumables Strip */}
+          {/* Quick Icon Medical & Boost Strip */}
           {(hud.medkits > 0 ||
             hud.firstAids > 0 ||
             hud.bandages > 0 ||
@@ -1425,49 +1534,55 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onUseConsumable('medkit')}
-                  className="flex items-center gap-1 rounded border border-emerald-500/70 bg-slate-950/90 px-2 py-0.5 text-[9px] font-extrabold text-emerald-300 hover:bg-emerald-950"
+                  title="Medkit"
+                  className="flex items-center gap-1 rounded border border-emerald-500/70 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 hover:bg-emerald-950"
                 >
-                  <HeartPulse className="h-3 w-3" />
-                  <span>Medkit {hud.medkits}</span>
+                  <MatchItemIcon kind="medkit" className="h-4 w-4" />
+                  <span className="font-mono">{hud.medkits}</span>
                 </button>
               )}
               {hud.firstAids > 0 && (
                 <button
                   type="button"
                   onClick={() => onUseConsumable('firstaid')}
-                  className="flex items-center gap-1 rounded border border-emerald-400/60 bg-slate-950/90 px-2 py-0.5 text-[9px] font-extrabold text-emerald-200 hover:bg-emerald-950"
+                  title="First Aid Kit"
+                  className="flex items-center gap-1 rounded border border-emerald-400/60 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-black text-emerald-200 hover:bg-emerald-950"
                 >
-                  <HeartPulse className="h-3 w-3" />
-                  <span>FirstAid {hud.firstAids}</span>
+                  <MatchItemIcon kind="firstaid" className="h-4 w-4" />
+                  <span className="font-mono">{hud.firstAids}</span>
                 </button>
               )}
               {hud.bandages > 0 && (
                 <button
                   type="button"
                   onClick={() => onUseConsumable('bandage')}
-                  className="flex items-center gap-1 rounded border border-teal-400/60 bg-slate-950/90 px-2 py-0.5 text-[9px] font-extrabold text-teal-200 hover:bg-teal-950"
+                  title="Bandage"
+                  className="flex items-center gap-1 rounded border border-teal-400/60 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-black text-teal-200 hover:bg-teal-950"
                 >
-                  <span>Bandage {hud.bandages}</span>
+                  <MatchItemIcon kind="bandage" className="h-4 w-4" />
+                  <span className="font-mono">{hud.bandages}</span>
                 </button>
               )}
               {hud.coolDrinks > 0 && (
                 <button
                   type="button"
                   onClick={() => onUseConsumable('cooldrink')}
-                  className="flex items-center gap-1 rounded border border-amber-400/60 bg-slate-950/90 px-2 py-0.5 text-[9px] font-extrabold text-amber-300 hover:bg-amber-950"
+                  title="Energy Drink"
+                  className="flex items-center gap-1 rounded border border-amber-400/60 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-black text-amber-300 hover:bg-amber-950"
                 >
-                  <Zap className="h-3 w-3" />
-                  <span>Drink {hud.coolDrinks}</span>
+                  <MatchItemIcon kind="cooldrink" className="h-4 w-4" />
+                  <span className="font-mono">{hud.coolDrinks}</span>
                 </button>
               )}
               {hud.painkillers > 0 && (
                 <button
                   type="button"
                   onClick={() => onUseConsumable('painkiller')}
-                  className="flex items-center gap-1 rounded border border-orange-400/60 bg-slate-950/90 px-2 py-0.5 text-[9px] font-extrabold text-orange-300 hover:bg-orange-950"
+                  title="Painkillers"
+                  className="flex items-center gap-1 rounded border border-orange-400/60 bg-slate-950/90 px-1.5 py-0.5 text-[10px] font-black text-orange-300 hover:bg-orange-950"
                 >
-                  <Zap className="h-3 w-3" />
-                  <span>Pills {hud.painkillers}</span>
+                  <MatchItemIcon kind="painkiller" className="h-4 w-4" />
+                  <span className="font-mono">{hud.painkillers}</span>
                 </button>
               )}
             </div>
@@ -1590,31 +1705,39 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Reference Tactical Bottom Bar: Gear Icons Left + Gold-Trimmed Active Weapon + Boost/HP Bar */}
           <div className="pointer-events-auto flex items-center gap-2.5 rounded border border-amber-400/50 bg-slate-950/90 px-2.5 py-1.5 shadow-xl">
-            {/* Gear Cluster */}
+            {/* Gear Icon Cluster (Backpack + Vest + Helmet) */}
             <div className="flex items-center gap-1.5 text-[9px] font-bold">
               <button
                 type="button"
                 onClick={() => setBagOpen((v) => !v)}
-                className="flex items-center gap-0.5 rounded bg-slate-800/90 px-1.5 py-0.5 text-amber-200 hover:bg-slate-700"
+                className="flex items-center gap-0.5 rounded bg-slate-800/90 px-1 py-0.5 text-amber-200 hover:bg-slate-700"
                 title="Open Backpack & Scope Attachments"
               >
-                <Backpack className="h-3 w-3 text-purple-300" />
-                <span>L{hud.bagLevel}</span>
+                <MatchItemIcon
+                  kind={hud.bagLevel >= 3 ? 'bag3' : hud.bagLevel === 2 ? 'bag2' : 'bag1'}
+                  className="h-4 w-4"
+                />
+                <span className="font-mono">L{hud.bagLevel}</span>
               </button>
               <span
                 className="flex items-center gap-0.5 text-sky-300"
                 title={`Vest Lv.${hud.vestLevel} (${hud.armor})`}
               >
-                <Shield className="h-3 w-3 text-sky-400" />
-                <span className="font-mono tabular-nums">
-                  V{hud.vestLevel}:{hud.armor}
-                </span>
+                <MatchItemIcon
+                  kind={hud.vestLevel >= 3 ? 'vest3' : hud.vestLevel === 2 ? 'vest2' : 'vest1'}
+                  className="h-4 w-4"
+                />
+                <span className="font-mono tabular-nums">{hud.armor}</span>
               </span>
               <span
-                className="hidden font-mono text-amber-300 sm:inline"
+                className="hidden items-center gap-0.5 font-mono text-amber-300 sm:flex"
                 title={`Helmet Lv.${hud.helmetLevel} (${hud.helmetHp})`}
               >
-                H{hud.helmetLevel}:{hud.helmetHp}
+                <MatchItemIcon
+                  kind={hud.helmetLevel >= 3 ? 'helmet3' : hud.helmetLevel === 2 ? 'helmet2' : 'helmet1'}
+                  className="h-4 w-4"
+                />
+                <span>{hud.helmetHp}</span>
               </span>
             </div>
 
@@ -2492,26 +2615,71 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
-                <div className="font-bold text-white">
-                  Active:{' '}
-                  {hud.armedWeapon
-                    ? `${WEAPON_SPECS[hud.armedWeapon].name} (${WEAPON_SPECS[hud.armedWeapon].caliber})`
-                    : 'Unarmed (Fists)'}
+              <div className="grid grid-cols-3 gap-2">
+                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+                  <MatchItemIcon
+                    kind={hud.bagLevel >= 3 ? 'bag3' : hud.bagLevel === 2 ? 'bag2' : 'bag1'}
+                    className="h-7 w-7 shrink-0"
+                  />
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Bag</div>
+                    <div className="font-mono font-black text-amber-300">Lv.{hud.bagLevel}</div>
+                  </div>
                 </div>
-                <div className="mt-1 text-[11px] text-slate-400">
-                  Vest Lv.{hud.vestLevel} ({hud.armor}) · Helmet Lv.{hud.helmetLevel} (
-                  {hud.helmetHp}) · Boost {hud.boost}%
+                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+                  <MatchItemIcon
+                    kind={hud.vestLevel >= 3 ? 'vest3' : hud.vestLevel === 2 ? 'vest2' : 'vest1'}
+                    className="h-7 w-7 shrink-0"
+                  />
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Vest L{hud.vestLevel}</div>
+                    <div className="font-mono font-black text-sky-300">{hud.armor}</div>
+                  </div>
                 </div>
-                <div className="mt-0.5 text-[11px] text-slate-400">
-                  Medkits: {hud.medkits} · FirstAid: {hud.firstAids} · Bandages: {hud.bandages} ·
-                  Drinks: {hud.coolDrinks} · Pills: {hud.painkillers}
+                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+                  <MatchItemIcon
+                    kind={hud.helmetLevel >= 3 ? 'helmet3' : hud.helmetLevel === 2 ? 'helmet2' : 'helmet1'}
+                    className="h-7 w-7 shrink-0"
+                  />
+                  <div>
+                    <div className="text-[9px] uppercase text-slate-400">Helm L{hud.helmetLevel}</div>
+                    <div className="font-mono font-black text-amber-200">{hud.helmetHp}</div>
+                  </div>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-5 gap-1.5">
+                {(
+                  [
+                    { kind: 'medkit', count: hud.medkits },
+                    { kind: 'firstaid', count: hud.firstAids },
+                    { kind: 'bandage', count: hud.bandages },
+                    { kind: 'cooldrink', count: hud.coolDrinks },
+                    { kind: 'painkiller', count: hud.painkillers },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    disabled={item.count <= 0}
+                    onClick={() => onUseConsumable(item.kind)}
+                    className={`flex flex-col items-center justify-center rounded-lg border p-1.5 ${
+                      item.count > 0
+                        ? 'border-slate-700 bg-slate-950 hover:border-amber-400'
+                        : 'border-slate-800/60 bg-slate-950/40 opacity-40'
+                    }`}
+                  >
+                    <MatchItemIcon kind={item.kind} className="h-6 w-6" />
+                    <span className="mt-0.5 font-mono text-[10px] font-black text-white">
+                      {item.count}
+                    </span>
+                  </button>
+                ))}
               </div>
 
               <div>
                 <div className="mb-1.5 text-[11px] font-black uppercase text-sky-300">
-                  Equip Optic Magnification
+                  Optics
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {SCOPE_MAGNIFICATIONS.map((sc) => (
@@ -2519,13 +2687,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={sc.id}
                       type="button"
                       onClick={() => onSelectScope(sc.id)}
-                      className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
+                      className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-black uppercase ${
                         hud.activeScope === sc.id && !hud.cantedActive
                           ? 'border-amber-400 bg-amber-500 text-slate-950'
                           : 'border-slate-700 bg-slate-950 text-slate-300'
                       }`}
                     >
-                      {sc.label}
+                      <MatchItemIcon kind="scope_4x" className="h-4 w-4" />
+                      <span>{sc.label}</span>
                     </button>
                   ))}
                   <button
@@ -2537,7 +2706,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                         : 'border-slate-700 bg-slate-950 text-cyan-300'
                     }`}
                   >
-                    Canted Sight
+                    Canted
                   </button>
                 </div>
               </div>

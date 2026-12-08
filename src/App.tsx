@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   Crown,
+  LogOut,
   Medal,
   RotateCcw,
   Shield,
@@ -33,6 +34,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { requestAppFullscreen } from './utils/fullscreen.ts';
 import {
   ALL_SKIN_CATALOG,
+  DEFAULT_EQUIPPED_ATTACHMENTS,
   DEFAULT_GAME_SETTINGS,
   getMatchTierForLevel,
   normalizeEquippedSkins,
@@ -60,6 +62,11 @@ import {
   type VoiceChatMessage,
   type WeaponId,
 } from './shared/types.ts';
+import {
+  buildFallbackWeather,
+  refreshWeatherClock,
+  type LiveWeatherState,
+} from './shared/weather.ts';
 
 const DEFAULT_UNLOCKED_SKINS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map(
   (s) => s.id
@@ -88,6 +95,7 @@ const INITIAL_HUD: HudSnapshot = {
   inPlane: false,
   freefalling: false,
   canOpenParachute: false,
+  canVaultWindow: false,
   posture: 'stand',
   planeX: -220,
   planeZ: 220,
@@ -136,6 +144,13 @@ const INITIAL_HUD: HudSnapshot = {
   nearbyVehicle: null,
   nearbyDoor: null,
   vehicleSpeedKmh: 0,
+  vehicleSeatIndex: 0,
+  nearFuelStation: false,
+  isSwimming: false,
+  jerryCans: 0,
+  repairKits: 0,
+  attachments: { ...DEFAULT_EQUIPPED_ATTACHMENTS },
+  availableAttachments: [],
   district: 'Sujanpur',
   matchMode: 'squad',
   playerLevel: 1,
@@ -164,6 +179,7 @@ const INITIAL_HUD: HudSnapshot = {
   pointerLocked: false,
   squadmates: [],
   actorsForMinimap: [],
+  weather: buildFallbackWeather('Shimla'),
 };
 
 const PROFILE_CACHE_KEY = 'himachal_profile_cache_v2';
@@ -186,12 +202,16 @@ interface QueuedMatchResult {
   kills: number;
   won: boolean;
   placement: number;
+  isRanked?: boolean;
+  earlyExit?: boolean;
+  inPlaneOrLater?: boolean;
 }
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const wsJoinedActorIdRef = useRef<string>('');
   const micStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
 
@@ -280,8 +300,13 @@ export default function App() {
   const [endCountdownSec, setEndCountdownSec] = useState(30);
 
   const [selectedZone, setSelectedZone] = useState<HimachalDistrict>('Shimla');
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherState>(() =>
+    buildFallbackWeather('Shimla')
+  );
+  const [mapPreviewUrls, setMapPreviewUrls] = useState<Partial<Record<GameModeVariant, string>>>({});
   const [selectedMode, setSelectedMode] = useState<MatchModeId>('squad');
   const [selectedModeVariant, setSelectedModeVariant] = useState<GameModeVariant>('classic');
+  const [isRankedMatch, setIsRankedMatch] = useState(true);
   const [roomCode, setRoomCode] = useState('HIMACHAL-1');
   const [offlineMode, setOfflineMode] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -304,6 +329,8 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [customHudModalOpen, setCustomHudModalOpen] = useState(false);
   const [communityModalOpen, setCommunityModalOpen] = useState(false);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [rankNotice, setRankNotice] = useState<string | null>(null);
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
@@ -379,6 +406,26 @@ export default function App() {
       setLobbyFocus('hero');
     }
   }, [entryStage, screenMode]);
+
+  useEffect(() => {
+    if (screenMode !== 'title') return;
+    const rafId = window.requestAnimationFrame(() => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const urls = engine.getMapPreviewUrls(selectedZone);
+      if (Object.keys(urls).length > 0) {
+        setMapPreviewUrls(urls);
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    screenMode,
+    entryStage,
+    selectedZone,
+    liveWeather.isNight,
+    liveWeather.condition,
+    modeModalOpen,
+  ]);
 
   useEffect(() => {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -530,6 +577,52 @@ export default function App() {
   }, [isOnline, authToken, lbFilter, fetchLeaderboard, syncOfflineQueue]);
 
   useEffect(() => {
+    let cancelled = false;
+    const syncWeather = async () => {
+      const localFallback = buildFallbackWeather(selectedZone);
+      if (!navigator.onLine) {
+        if (!cancelled) {
+          setLiveWeather(localFallback);
+          engineRef.current?.setWeather(localFallback);
+        }
+        return;
+      }
+      try {
+        const res = await fetch(`/api/weather?district=${encodeURIComponent(selectedZone)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) throw new Error('weather fetch failed');
+        const data = (await res.json()) as { weather?: LiveWeatherState };
+        if (data?.weather && !cancelled) {
+          const next = refreshWeatherClock(data.weather);
+          setLiveWeather(next);
+          engineRef.current?.setWeather(next);
+        }
+      } catch {
+        if (!cancelled) {
+          setLiveWeather((prev) => refreshWeatherClock({ ...prev, district: selectedZone }));
+        }
+      }
+    };
+    void syncWeather();
+    const fetchTimer = window.setInterval(() => {
+      void syncWeather();
+    }, 60_000);
+    const clockTimer = window.setInterval(() => {
+      setLiveWeather((prev) => {
+        const refreshed = refreshWeatherClock(prev);
+        engineRef.current?.setWeather(refreshed);
+        return refreshed;
+      });
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(fetchTimer);
+      window.clearInterval(clockTimer);
+    };
+  }, [selectedZone, isOnline]);
+
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const origin = event.origin;
       if (!origin.endsWith('.run.app') && !origin.includes('localhost') && origin !== window.location.origin) {
@@ -596,6 +689,7 @@ export default function App() {
         matches: activeUser.matches + 1,
       });
 
+      const isClassicRanked = selectedModeVariant === 'classic' && isRankedMatch && !res.isTdm;
       const payload: QueuedMatchResult = {
         playerId: activeUser.id,
         name: activeUser.name,
@@ -603,6 +697,7 @@ export default function App() {
         kills: res.kills,
         won: res.won,
         placement: res.placement,
+        isRanked: isClassicRanked,
       };
 
       if (navigator.onLine) {
@@ -618,12 +713,20 @@ export default function App() {
             const data = (await resp.json()) as {
               user?: PlayerProfile | null;
               entries?: LeaderboardEntry[];
-              progress?: { xpEarned: number; coinsEarned: number; leveledUp: boolean };
+              progress?: {
+                xpEarned: number;
+                coinsEarned: number;
+                leveledUp: boolean;
+                rankDelta?: number;
+                newRankPoints?: number;
+              };
             };
             if (data.user) {
               setUser(data.user);
               setMatchResult({
                 ...res,
+                isRanked: isClassicRanked,
+                rankDelta: data.progress?.rankDelta,
                 xpEarned: data.progress?.xpEarned,
                 coinsEarned: data.progress?.coinsEarned,
                 leveledUp: data.progress?.leveledUp ?? data.user.level > prevLevel,
@@ -646,7 +749,17 @@ export default function App() {
         // ignore
       }
     },
-    [authToken, equippedSkins, selectedCreature, selectedSkin, selectedWeapon, selectedZone, user]
+    [
+      authToken,
+      equippedSkins,
+      isRankedMatch,
+      selectedCreature,
+      selectedModeVariant,
+      selectedSkin,
+      selectedWeapon,
+      selectedZone,
+      user,
+    ]
   );
 
   const matchEndRef = useRef(handleMatchCompleted);
@@ -697,6 +810,7 @@ export default function App() {
       selectedWeapon
     );
     engine.setLobbyStage('splash');
+    engine.setWeather(refreshWeatherClock(liveWeather));
 
     return () => {
       wsRef.current?.close();
@@ -977,6 +1091,9 @@ export default function App() {
       try {
         const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
         if (msg.type === 'joined') {
+          if (typeof msg.actorId === 'string') {
+            wsJoinedActorIdRef.current = msg.actorId;
+          }
           engine.startMatch({
             offline: false,
             matchMode: (msg.mode as MatchModeId) ?? selectedMode,
@@ -1077,15 +1194,25 @@ export default function App() {
             audio.volume = Math.min(1, settingsRef.current.masterVolume);
             audio.play().catch(() => {});
           }
+        } else if (msg.type === 'knock') {
+          engine.triggerOnlineKnockEffect(
+            String(msg.victim ?? 'Enemy'),
+            String(msg.weapon ?? ''),
+            Boolean(msg.headshot)
+          );
         } else if (msg.type === 'kill') {
           const killerName = String(msg.killer);
           const victimName = String(msg.victim);
           const weaponName = String(msg.weapon);
-          if (killerName === (activeUser?.name ?? 'PahadiScout')) {
+          const isLocalKiller =
+            (typeof msg.attackerId === 'string' && msg.attackerId === wsJoinedActorIdRef.current) ||
+            killerName === (activeUser?.name ?? 'PahadiScout');
+          if (isLocalKiller) {
             engine.triggerOnlineKillEffect(
               victimName,
               weaponName,
-              typeof msg.victimId === 'string' ? msg.victimId : undefined
+              typeof msg.victimId === 'string' ? msg.victimId : undefined,
+              Boolean(msg.headshot)
             );
           }
           setKillFeed((prev) => [
@@ -1239,9 +1366,89 @@ export default function App() {
     wsRef.current?.close();
     wsRef.current = null;
     setInGameMapOpen(false);
+    setExitConfirmOpen(false);
     engineRef.current?.setMode('title');
     setScreenMode('title');
   }, [stopMicCapture]);
+
+  const handleConfirmEarlyExit = useCallback(async () => {
+    const isClassicRanked =
+      selectedModeVariant === 'classic' &&
+      isRankedMatch &&
+      !hud.modeVariant.startsWith('tdm_') &&
+      hud.modeVariant !== 'training';
+    const inPlaneOrLater = hud.matchPhase !== 'warmup';
+    const expectedPenalty = isClassicRanked && inPlaneOrLater ? -25 : 0;
+
+    returnToTitle();
+
+    if (!user) {
+      setRankNotice(
+        expectedPenalty < 0 ? `${expectedPenalty} RP (Ranked Match Left)` : 'Safe Exit · 0 RP Loss'
+      );
+      window.setTimeout(() => setRankNotice(null), 4000);
+      return;
+    }
+
+    const payload: QueuedMatchResult = {
+      playerId: user.id,
+      name: user.name,
+      district: user.district,
+      kills: hud.kills,
+      won: false,
+      placement: hud.aliveCount,
+      isRanked: isClassicRanked,
+      earlyExit: true,
+      inPlaneOrLater,
+    };
+
+    if (expectedPenalty < 0) {
+      setUser({
+        ...user,
+        rankPoints: Math.max(0, (user.rankPoints ?? 1200) + expectedPenalty),
+        matches: (user.matches ?? 0) + 1,
+      });
+    }
+
+    setRankNotice(
+      expectedPenalty < 0
+        ? `${expectedPenalty} RP (Exited Ranked After Plane)`
+        : 'Safe Exit · 0 RP Minus'
+    );
+    window.setTimeout(() => setRankNotice(null), 4200);
+
+    if (navigator.onLine) {
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (authToken) headers.Authorization = `Bearer ${authToken}`;
+        const resp = await fetch('/api/leaderboard/sync', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            user?: PlayerProfile | null;
+            entries?: LeaderboardEntry[];
+            progress?: { rankDelta?: number };
+          };
+          if (data.user) setUser(data.user);
+          if (data.entries) setLeaderboard(data.entries);
+          return;
+        }
+      } catch {
+        // fallback queue
+      }
+    }
+
+    try {
+      const existing = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) ?? '[]') as QueuedMatchResult[];
+      existing.push(payload);
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(existing));
+    } catch {
+      // ignore
+    }
+  }, [authToken, hud.aliveCount, hud.kills, hud.matchPhase, hud.modeVariant, isRankedMatch, returnToTitle, selectedModeVariant, user]);
 
   useEffect(() => {
     if (screenMode !== 'ended' || !matchResult) return;
@@ -1321,6 +1528,13 @@ export default function App() {
       <OfflineIndicator pendingSyncCount={pendingSyncCount} />
       <PWAUpdateBanner />
 
+      {rankNotice && (
+        <div className="fixed inset-x-3 top-14 z-[70] mx-auto flex max-w-md items-center justify-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-amber-200 shadow-2xl">
+          <Shield className="h-4 w-4 text-amber-400" />
+          <span>{rankNotice}</span>
+        </div>
+      )}
+
       {renderError && (
         <div className="fixed inset-x-3 top-3 z-[75] mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/80 bg-slate-950/95 px-4 py-3 text-xs text-rose-200 shadow-2xl">
           <div className="flex items-center gap-2">
@@ -1386,8 +1600,10 @@ export default function App() {
           onLogin={handlePasswordLogin}
           onRegister={handleRegister}
           onOAuthLogin={handleOAuthLogin}
+          onClearAuthError={() => setAuthError(null)}
           onOpenAuthModal={() => {
             setAuthPromptReason(null);
+            setAuthError(null);
             setAuthModalOpen(true);
           }}
         />
@@ -1400,7 +1616,10 @@ export default function App() {
           selectedModeVariant={selectedModeVariant}
           selectedMode={selectedMode}
           selectedZone={selectedZone}
+          isRankedMatch={selectedModeVariant === 'classic' && isRankedMatch}
+          mapPreviewUrls={mapPreviewUrls}
           selectedPet={selectedPet}
+          liveWeather={liveWeather}
           offlineMode={offlineMode}
           roomCode={roomCode}
           isOnline={isOnline}
@@ -1463,6 +1682,7 @@ export default function App() {
               engineRef.current?.setMode('paused');
               setScreenMode('paused');
             }}
+            onRequestExit={() => setExitConfirmOpen(true)}
             onOpenSettings={() => {
               setInGameMapOpen(false);
               engineRef.current?.setMode('paused');
@@ -1543,7 +1763,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={returnToTitle}
+                onClick={() => setExitConfirmOpen(true)}
                 className="w-full rounded-lg border border-rose-500/50 bg-rose-950/40 py-2.5 text-xs font-bold uppercase tracking-wider text-rose-300 hover:bg-rose-950"
               >
                 Leave Match
@@ -1552,6 +1772,67 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {exitConfirmOpen && (screenMode === 'playing' || screenMode === 'paused') && (() => {
+        const isClassicRanked =
+          selectedModeVariant === 'classic' &&
+          isRankedMatch &&
+          !hud.modeVariant.startsWith('tdm_') &&
+          hud.modeVariant !== 'training';
+        const inPlaneOrLater = hud.matchPhase !== 'warmup';
+        const willLoseRank = isClassicRanked && inPlaneOrLater;
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5 text-center shadow-2xl">
+              <div
+                className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full border ${
+                  willLoseRank
+                    ? 'border-rose-500/70 bg-rose-950/60 text-rose-400'
+                    : 'border-emerald-500/70 bg-emerald-950/60 text-emerald-400'
+                }`}
+              >
+                <LogOut className="h-5 w-5" />
+              </div>
+              <h3 className="mt-3 text-base font-black uppercase tracking-wider text-white">
+                Exit Match?
+              </h3>
+              <p
+                className={`mt-2 rounded-lg border px-3 py-2 text-xs font-bold ${
+                  willLoseRank
+                    ? 'border-rose-500/50 bg-rose-950/40 text-rose-200'
+                    : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                }`}
+              >
+                {willLoseRank
+                  ? 'Ranked Match Active (Plane / Combat): Exiting now deducts -25 RP!'
+                  : isClassicRanked
+                  ? 'Warmup Island (Before Boarding Plane): Safe Exit — 0 RP minus.'
+                  : 'Unranked / Arena Mode: Safe Exit — 0 RP minus.'}
+              </p>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExitConfirmOpen(false)}
+                  className="rounded-lg border border-slate-700 bg-slate-800 py-2.5 text-xs font-black uppercase text-slate-200 hover:bg-slate-700"
+                >
+                  Stay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmEarlyExit()}
+                  className={`rounded-lg py-2.5 text-xs font-black uppercase ${
+                    willLoseRank
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  }`}
+                >
+                  Exit Match
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {screenMode === 'ended' && matchResult && (
         <div
@@ -1660,6 +1941,15 @@ export default function App() {
                         +{matchResult.coinsEarned} Coins
                       </span>
                     )}
+                    {matchResult.rankDelta !== undefined && matchResult.rankDelta !== 0 && (
+                      <span
+                        className={`font-mono font-black ${
+                          matchResult.rankDelta > 0 ? 'text-emerald-300' : 'text-rose-400'
+                        }`}
+                      >
+                        {matchResult.rankDelta > 0 ? `+${matchResult.rankDelta}` : matchResult.rankDelta} RP
+                      </span>
+                    )}
                     {matchResult.leveledUp && (
                       <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black uppercase text-emerald-300">
                         Level {matchResult.newLevel ?? user?.level}!
@@ -1734,25 +2024,45 @@ export default function App() {
                     {matchResult.damageDealt ?? 0}
                   </div>
                 </div>
-                {(matchResult.xpEarned !== undefined || matchResult.coinsEarned !== undefined) && (
-                  <>
-                    <div className="col-span-1 border-t border-slate-800 pt-2">
-                      <div className="text-[10px] font-bold uppercase text-slate-400">XP</div>
-                      <div className="font-mono text-sm font-extrabold text-sky-300">
-                        +{matchResult.xpEarned ?? 0}
-                      </div>
-                    </div>
-                    <div className="col-span-2 border-t border-slate-800 pt-2">
-                      <div className="text-[10px] font-bold uppercase text-slate-400">
-                        Coins Earned
-                      </div>
-                      <div className="font-mono text-sm font-extrabold text-amber-300">
-                        +{matchResult.coinsEarned ?? 0} Coins
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
+                    {(matchResult.xpEarned !== undefined ||
+                      matchResult.coinsEarned !== undefined ||
+                      (matchResult.rankDelta !== undefined && matchResult.rankDelta !== 0)) && (
+                      <>
+                        <div className="col-span-1 border-t border-slate-800 pt-2">
+                          <div className="text-[10px] font-bold uppercase text-slate-400">XP</div>
+                          <div className="font-mono text-sm font-extrabold text-sky-300">
+                            +{matchResult.xpEarned ?? 0}
+                          </div>
+                        </div>
+                        <div className="col-span-1 border-t border-slate-800 pt-2">
+                          <div className="text-[10px] font-bold uppercase text-slate-400">
+                            Coins
+                          </div>
+                          <div className="font-mono text-sm font-extrabold text-amber-300">
+                            +{matchResult.coinsEarned ?? 0}
+                          </div>
+                        </div>
+                        <div className="col-span-1 border-t border-slate-800 pt-2">
+                          <div className="text-[10px] font-bold uppercase text-slate-400">
+                            Rank RP
+                          </div>
+                          <div
+                            className={`font-mono text-sm font-extrabold ${
+                              (matchResult.rankDelta ?? 0) > 0
+                                ? 'text-emerald-300'
+                                : (matchResult.rankDelta ?? 0) < 0
+                                ? 'text-rose-400'
+                                : 'text-slate-300'
+                            }`}
+                          >
+                            {(matchResult.rankDelta ?? 0) > 0
+                              ? `+${matchResult.rankDelta}`
+                              : matchResult.rankDelta ?? 0}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
 
               {matchResult.mvpName && (
                 <div className="mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/10 px-3 py-1.5 text-[11px] font-bold text-amber-200">
@@ -1829,6 +2139,7 @@ export default function App() {
         }}
         onOAuthLogin={handleOAuthLogin}
         authError={authError}
+        onClearAuthError={() => setAuthError(null)}
       />
 
       {shopModalOpen && user && (
@@ -1846,6 +2157,8 @@ export default function App() {
         selectedModeVariant={selectedModeVariant}
         selectedMode={selectedMode}
         selectedZone={selectedZone}
+        isRanked={isRankedMatch}
+        mapPreviewUrls={mapPreviewUrls}
         perspective={settings.hudExtras.viewPerspective}
         offlineMode={offlineMode}
         roomCode={roomCode}
@@ -1853,6 +2166,7 @@ export default function App() {
         onSelectVariant={setSelectedModeVariant}
         onSelectMode={setSelectedMode}
         onSelectZone={setSelectedZone}
+        onChangeRanked={setIsRankedMatch}
         onChangePerspective={(p) =>
           setSettings((prev) => ({
             ...prev,

@@ -94,6 +94,7 @@ function toPublicProfile(u: StoredUser): PlayerProfile {
     equippedSkins: normalizeEquippedSkins(rest.equippedSkins),
     equippedPet: pet,
     equippedPetVariant: sanitizePetVariant(pet, rest.equippedPetVariant),
+    rankPoints: Math.max(0, Math.floor(rest.rankPoints ?? 1200)),
   };
 }
 
@@ -114,6 +115,7 @@ function hydrateStoredUser(raw: StoredUser): StoredUser {
   if (!raw.equippedSkin) raw.equippedSkin = 'default';
   raw.equippedPet = sanitizePet(raw.equippedPet);
   raw.equippedPetVariant = sanitizePetVariant(raw.equippedPet, raw.equippedPetVariant);
+  raw.rankPoints = Math.max(0, Math.floor(raw.rankPoints ?? 1200));
   return raw;
 }
 
@@ -281,6 +283,7 @@ export function registerUser(params: {
     wins: 0,
     kills: 0,
     matches: 0,
+    rankPoints: 1200,
     passwordHash: hashPassword(params.password),
   };
   data.users[id] = user;
@@ -342,6 +345,7 @@ export function createOrUpdateUser(params: {
     wins: 0,
     kills: 0,
     matches: 0,
+    rankPoints: 1200,
   };
   data.users[params.id] = profile;
   saveStore();
@@ -571,6 +575,8 @@ export interface MatchProgressDelta {
   previousLevel: number;
   newLevel: number;
   unlockedSkins: string[];
+  rankDelta: number;
+  newRankPoints: number;
 }
 
 export function recordMatchResult(params: {
@@ -581,51 +587,83 @@ export function recordMatchResult(params: {
   kills: number;
   won: boolean;
   placement: number;
+  isRanked?: boolean;
+  earlyExit?: boolean;
+  inPlaneOrLater?: boolean;
 }): { entry: LeaderboardEntry; user: PlayerProfile | null; progress: MatchProgressDelta } {
   const data = ensureStore();
   const kills = Math.max(0, Math.min(99, Math.floor(params.kills)));
   const placement = Math.max(1, Math.min(100, Math.floor(params.placement)));
-  const matchScore = kills * 120 + (params.won ? 600 : Math.max(20, 260 - placement * 2));
+  const isEarlyExit = Boolean(params.earlyExit);
+  const isRanked = Boolean(params.isRanked);
+  const inPlaneOrLater = Boolean(params.inPlaneOrLater);
 
-  // Challenging XP & Coins calculation
-  const xpEarned = Math.round(kills * 55 + (params.won ? 280 : Math.max(25, 160 - placement * 1.4)));
-  let coinsEarned = Math.round(kills * 22 + (params.won ? 180 : Math.max(15, 95 - placement * 0.8)));
+  const matchScore = isEarlyExit
+    ? 0
+    : kills * 120 + (params.won ? 600 : Math.max(20, 260 - placement * 2));
+
+  // Exact BGMI Ranked leave rule:
+  // - Early exit BEFORE plane (warmup) or in Unranked/TDM -> 0 RP minus
+  // - Early exit ON plane or after landing in Ranked -> -25 RP minus
+  let rankDelta = 0;
+  if (isEarlyExit) {
+    rankDelta = isRanked && inPlaneOrLater ? -25 : 0;
+  } else if (isRanked) {
+    rankDelta = params.won
+      ? 35 + Math.min(25, kills * 3)
+      : Math.max(-18, Math.round((28 - placement) * 0.45) + kills * 3);
+  }
+
+  const xpEarned = isEarlyExit
+    ? 0
+    : Math.round(kills * 55 + (params.won ? 280 : Math.max(25, 160 - placement * 1.4)));
+  let coinsEarned = isEarlyExit
+    ? 0
+    : Math.round(kills * 22 + (params.won ? 180 : Math.max(15, 95 - placement * 0.8)));
 
   const stored = data.users[params.playerId];
   let previousLevel = 1;
   let newLevel = 1;
+  let newRankPoints = 1200;
   const newlyUnlocked: string[] = [];
 
   if (stored) {
     hydrateStoredUser(stored);
     previousLevel = stored.level;
-    stored.kills += kills;
     stored.matches += 1;
-    if (params.won) stored.wins += 1;
-    stored.xp += xpEarned;
+    stored.rankPoints = Math.max(0, (stored.rankPoints ?? 1200) + rankDelta);
+    newRankPoints = stored.rankPoints;
 
-    const prog = computeLevelProgress(stored.xp);
-    stored.level = prog.level;
-    stored.xpIntoLevel = prog.xpIntoLevel;
-    stored.xpForNextLevel = prog.xpForNextLevel;
-    newLevel = prog.level;
+    if (!isEarlyExit) {
+      stored.kills += kills;
+      if (params.won) stored.wins += 1;
+      stored.xp += xpEarned;
 
-    for (let lv = previousLevel + 1; lv <= Math.min(MAX_LEVEL, newLevel); lv++) {
-      const rew = getLevelMilestoneReward(lv);
-      coinsEarned += rew.coins;
-      if (rew.skinId && !stored.unlockedSkins.includes(rew.skinId)) {
-        stored.unlockedSkins.push(rew.skinId);
-        newlyUnlocked.push(rew.skinId);
-      }
-      if (stored.royalPassUnlocked) {
-        coinsEarned += rew.passBonusCoins;
-        if (rew.passSkinId && !stored.unlockedSkins.includes(rew.passSkinId)) {
-          stored.unlockedSkins.push(rew.passSkinId);
-          newlyUnlocked.push(rew.passSkinId);
+      const prog = computeLevelProgress(stored.xp);
+      stored.level = prog.level;
+      stored.xpIntoLevel = prog.xpIntoLevel;
+      stored.xpForNextLevel = prog.xpForNextLevel;
+      newLevel = prog.level;
+
+      for (let lv = previousLevel + 1; lv <= Math.min(MAX_LEVEL, newLevel); lv++) {
+        const rew = getLevelMilestoneReward(lv);
+        coinsEarned += rew.coins;
+        if (rew.skinId && !stored.unlockedSkins.includes(rew.skinId)) {
+          stored.unlockedSkins.push(rew.skinId);
+          newlyUnlocked.push(rew.skinId);
+        }
+        if (stored.royalPassUnlocked) {
+          coinsEarned += rew.passBonusCoins;
+          if (rew.passSkinId && !stored.unlockedSkins.includes(rew.passSkinId)) {
+            stored.unlockedSkins.push(rew.passSkinId);
+            newlyUnlocked.push(rew.passSkinId);
+          }
         }
       }
+      stored.coins += coinsEarned;
+    } else {
+      newLevel = stored.level;
     }
-    stored.coins += coinsEarned;
   }
 
   let entry = data.leaderboard.find((e) => e.playerId === params.playerId);
@@ -633,9 +671,11 @@ export function recordMatchResult(params: {
     entry.name = sanitizeName(params.name);
     entry.district = sanitizeDistrict(params.district);
     entry.level = newLevel;
-    entry.score += matchScore;
-    entry.kills += kills;
-    entry.wins += params.won ? 1 : 0;
+    entry.score = Math.max(0, entry.score + matchScore + (rankDelta < 0 ? rankDelta : 0));
+    if (!isEarlyExit) {
+      entry.kills += kills;
+      entry.wins += params.won ? 1 : 0;
+    }
     entry.matches += 1;
     entry.updatedAt = new Date().toISOString();
   } else {
@@ -646,9 +686,9 @@ export function recordMatchResult(params: {
       district: sanitizeDistrict(params.district),
       provider: params.provider,
       level: newLevel,
-      score: matchScore,
-      kills,
-      wins: params.won ? 1 : 0,
+      score: Math.max(0, matchScore),
+      kills: isEarlyExit ? 0 : kills,
+      wins: !isEarlyExit && params.won ? 1 : 0,
       matches: 1,
       updatedAt: new Date().toISOString(),
     };
@@ -669,6 +709,8 @@ export function recordMatchResult(params: {
       previousLevel,
       newLevel,
       unlockedSkins: newlyUnlocked,
+      rankDelta,
+      newRankPoints,
     },
   };
 }

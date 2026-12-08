@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { groundHeightAt, riverCenterXAtZ } from '../shared/terrainMath.ts';
 import {
   buildWorldCollisionData,
+  FUEL_STATIONS,
   getFloorPadHeightAt,
   type ColliderBox,
   type WalkableFloorPad,
@@ -55,23 +56,71 @@ function createSculptedGraniteRockGeometry(): THREE.BufferGeometry {
 
 function createLayeredBoughGeometry(
   radius: number,
-  height: number,
-  yOffset: number
+  droopHeight: number,
+  yOffset: number,
+  maxCards?: number
 ): THREE.BufferGeometry {
-  const geo = new THREE.ConeGeometry(radius, height, 11, 2);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    if (r > 0.25) {
-      const ang = Math.atan2(z, x);
-      const wave = 1.0 + Math.sin(ang * 5) * 0.14 + Math.cos(ang * 3 + y) * 0.09;
-      pos.setXYZ(i, x * wave, y - Math.abs(Math.sin(ang * 5)) * 0.22, z * wave);
+  // Multi-whorl botanical Deodar pine branch-fan cards radiating at staggered azimuths & natural gravity droop
+  const baseCards = radius > 2.4 ? 10 : radius > 1.7 ? 8 : 6;
+  const cardCount = maxCards ? Math.min(baseCards, maxCards) : baseCards;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < cardCount; i++) {
+    const az = (i / cardCount) * Math.PI * 2 + (i % 2) * 0.24;
+    const cosA = Math.cos(az);
+    const sinA = Math.sin(az);
+    const perpX = -sinA;
+    const perpZ = cosA;
+
+    const len = radius * (0.94 + ((i * 7) % 5) * 0.045);
+    const halfW = len * 0.62;
+    const baseH = yOffset + ((i % 3) - 1) * 0.26;
+    const midH = baseH - droopHeight * 0.34;
+    const tipH = baseH - droopHeight * 0.88;
+    const roll = ((i % 2) === 0 ? 1 : -1) * 0.22 * halfW;
+
+    const rInner = 0.06;
+    const rMid = len * 0.54;
+    const rTip = len;
+
+    // 3x2 bent quad strip per branch spray (horizontal fan + secondary crossed V-plane for 3D silhouette from all angles)
+    for (let plane = 0; plane < 2; plane++) {
+      const tiltY = plane === 0 ? 0 : 0.42;
+      const wScale = plane === 0 ? 1.0 : 0.68;
+      const hw = halfW * wScale;
+      const base = positions.length / 3;
+
+      const pushVert = (rad: number, side: number, y: number, u: number, v: number) => {
+        const vx = cosA * rad + perpX * side * hw;
+        const vz = sinA * rad + perpZ * side * hw;
+        const vy = y + Math.abs(side) * tiltY + side * roll;
+        positions.push(vx, vy, vz);
+        normals.push(cosA * 0.28, 0.92, sinA * 0.28);
+        uvs.push(u, v);
+      };
+
+      pushVert(rInner, -0.35, baseH, 0.25, 1.0);
+      pushVert(rInner, 0.35, baseH, 0.75, 1.0);
+      pushVert(rMid, -1.0, midH, 0.0, 0.5);
+      pushVert(rMid, 1.0, midH, 1.0, 0.5);
+      pushVert(rTip, -0.82, tipH, 0.08, 0.0);
+      pushVert(rTip, 0.82, tipH, 0.92, 0.0);
+
+      indices.push(base, base + 2, base + 1);
+      indices.push(base + 1, base + 2, base + 3);
+      indices.push(base + 2, base + 4, base + 3);
+      indices.push(base + 3, base + 4, base + 5);
     }
   }
-  geo.translate(0, yOffset, 0);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
@@ -105,22 +154,61 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65, metalness: 0.05 })
   );
   const stoneMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.stoneMasonry, roughness: 0.88, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({
+      map: textures.stoneMasonry,
+      normalMap: textures.stoneNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.9,
+      metalness: 0.04,
+    })
   );
   const slateMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.slateRoof, roughness: 0.78, metalness: 0.12 })
+    new THREE.MeshStandardMaterial({
+      map: textures.slateRoof,
+      normalMap: textures.stoneNormal,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.8,
+      metalness: 0.1,
+    })
   );
   const cedarMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.cedarTimber, roughness: 0.84, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({
+      map: textures.cedarTimber,
+      normalMap: textures.cedarNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.82,
+      metalness: 0.04,
+    })
   );
   const pahadiHouseMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.pahadiWall, roughness: 0.82, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({
+      map: textures.pahadiWall,
+      normalMap: textures.stoneNormal,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.84,
+      metalness: 0.04,
+    })
   );
   const doorMat = trackMat(
     new THREE.MeshStandardMaterial({ map: textures.carvedDoor, roughness: 0.68, metalness: 0.08 })
   );
   const snowMat = trackMat(
-    new THREE.MeshStandardMaterial({ map: textures.snowSurface, roughness: 0.72, metalness: 0.06 })
+    new THREE.MeshStandardMaterial({
+      map: textures.snowSurface,
+      normalMap: textures.snowNormal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.72,
+      metalness: 0.06,
+    })
+  );
+  const windowGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.14,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.26,
+    })
   );
   const steelMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.78 })
@@ -169,12 +257,18 @@ export function buildHimachalLandmarks(
     const hdrH = Math.max(0.3, floorH - 2.38);
     const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.06, hdrH, wallT)), wallMat);
     header.position.set(centerX, baseY + 2.38 + hdrH / 2, localZ);
-    // Window frame trim sill + vertical mullion
-    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.1, wallT + 0.12)), trimMat);
-    sillTrim.position.set(centerX, baseY + 1.06, localZ);
-    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.1, wallT + 0.12)), trimMat);
+    // Window frame trim sill + side jambs + slender top corner glass accent (center remains wide open for vaulting & firing)
+    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.11, wallT + 0.14)), trimMat);
+    sillTrim.position.set(centerX, baseY + 1.05, localZ);
+    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.11, wallT + 0.14)), trimMat);
     topTrim.position.set(centerX, baseY + 2.36, localZ);
-    parent.add(sill, header, sillTrim, topTrim);
+    const jambL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 1.32, wallT + 0.08)), trimMat);
+    jambL.position.set(centerX - winW / 2 + 0.04, baseY + 1.71, localZ);
+    const jambR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 1.32, wallT + 0.08)), trimMat);
+    jambR.position.set(centerX + winW / 2 - 0.04, baseY + 1.71, localZ);
+    const glassTransom = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW - 0.14, 0.22, 0.04)), windowGlassMat);
+    glassTransom.position.set(centerX, baseY + 2.22, localZ);
+    parent.add(sill, header, sillTrim, topTrim, jambL, jambR, glassTransom);
   };
 
   const addWindowedWallZ = (
@@ -208,11 +302,17 @@ export function buildHimachalLandmarks(
     const hdrH = Math.max(0.3, floorH - 2.38);
     const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, hdrH, winD + 0.06)), wallMat);
     header.position.set(localX, baseY + 2.38 + hdrH / 2, centerZ);
-    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.12, 0.1, winD + 0.14)), trimMat);
-    sillTrim.position.set(localX, baseY + 1.06, centerZ);
-    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.12, 0.1, winD + 0.14)), trimMat);
+    const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.14, 0.11, winD + 0.14)), trimMat);
+    sillTrim.position.set(localX, baseY + 1.05, centerZ);
+    const topTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.14, 0.11, winD + 0.14)), trimMat);
     topTrim.position.set(localX, baseY + 2.36, centerZ);
-    parent.add(sill, header, sillTrim, topTrim);
+    const jambF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.08, 1.32, 0.09)), trimMat);
+    jambF.position.set(localX, baseY + 1.71, centerZ + winD / 2 - 0.04);
+    const jambB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.08, 1.32, 0.09)), trimMat);
+    jambB.position.set(localX, baseY + 1.71, centerZ - winD / 2 + 0.04);
+    const glassTransom = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.04, 0.22, winD - 0.14)), windowGlassMat);
+    glassTransom.position.set(localX, baseY + 2.22, centerZ);
+    parent.add(sill, header, sillTrim, topTrim, jambF, jambB, glassTransom);
   };
 
   // =========================================================================
@@ -274,6 +374,58 @@ export function buildHimachalLandmarks(
       roof.position.set(i * 16, 7.5, 6);
       roof.rotation.y = Math.PI / 4;
       shimlaGroup.add(shop, roof);
+    }
+
+    // Shimla Alpine Open-Bay Steel Hangar (+15.5, -10.5)
+    {
+      const hx = 15.5;
+      const hz = -10.5;
+      const hangarFloor = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(10.8, 0.14, 10.6)),
+        warehouseWallMat
+      );
+      hangarFloor.position.set(hx, 0.94, hz);
+      hangarFloor.receiveShadow = true;
+      shimlaGroup.add(hangarFloor);
+
+      const postGeo = trackGeo(new THREE.BoxGeometry(0.55, 6.4, 0.55));
+      for (const px of [-4.9, 4.9]) {
+        for (const pz of [-4.7, 4.7]) {
+          const post = new THREE.Mesh(postGeo, steelMat);
+          post.position.set(hx + px, 4.1, hz + pz);
+          post.castShadow = castShadow;
+          shimlaGroup.add(post);
+        }
+      }
+      for (const pz of [-4.7, 0, 4.7]) {
+        const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.6, 0.42, 0.48)), steelMat);
+        beam.position.set(hx, 7.25, hz + pz);
+        shimlaGroup.add(beam);
+      }
+      const canopyDeck = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(11.2, 0.34, 11.2)),
+        slateMat
+      );
+      canopyDeck.position.set(hx, 7.62, hz);
+      canopyDeck.castShadow = castShadow;
+      const snowCap = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(10.9, 0.16, 10.9)),
+        snowMat
+      );
+      snowCap.position.set(hx, 7.86, hz);
+      const trimStripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(11.3, 0.22, 0.25)),
+        brassMat
+      );
+      trimStripe.position.set(hx, 7.45, hz + 5.58);
+      const centerCover = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(3.2, 1.4, 1.25)),
+        cedarMat
+      );
+      centerCover.position.set(hx, 1.68, hz);
+      centerCover.castShadow = castShadow;
+      centerCover.receiveShadow = true;
+      shimlaGroup.add(canopyDeck, snowCap, trimStripe, centerCover);
     }
     scene.add(shimlaGroup);
   }
@@ -365,20 +517,47 @@ export function buildHimachalLandmarks(
     const keep = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8, 9.5, 8)), stoneMat);
     keep.position.set(0, 4.75, -2);
     keep.castShadow = castShadow;
-    kangraGroup.add(keep);
+    const keepRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.6, 0.55, 8.6)), slateMat);
+    keepRoof.position.set(0, 9.65, -2);
+    kangraGroup.add(keep, keepRoof);
 
+    // Overhead steel warehouse gantry framing the TDM Fort courtyard
+    const gantryPostGeo = trackGeo(new THREE.BoxGeometry(0.42, 6.2, 0.42));
+    for (const gx of [-11.5, 11.5]) {
+      const gPost = new THREE.Mesh(gantryPostGeo, steelMat);
+      gPost.position.set(gx, 3.1, 10.5);
+      kangraGroup.add(gPost);
+    }
+    const gantryBeam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(23.8, 0.65, 0.72)), steelMat);
+    gantryBeam.position.set(0, 6.3, 10.5);
+    const gantryBanner = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(7.2, 0.85, 0.82)), brassMat);
+    gantryBanner.position.set(0, 6.3, 10.5);
+    kangraGroup.add(gantryBeam, gantryBanner);
+
+    const containerColors = [0x1e3a5f, 0x3f4d36, 0x7c2d12, 0x334155];
     const crateOffsets = [
       { x: -8.5, z: 6.5, h: 2.1 },
       { x: 8.5, z: 6.5, h: 2.1 },
       { x: -8.5, z: -9.5, h: 2.1 },
       { x: 8.5, z: -9.5, h: 2.1 },
     ];
-    crateOffsets.forEach((co) => {
-      const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, co.h, 2.2)), cedarMat);
-      crate.position.set(co.x, co.h / 2, co.z);
-      crate.castShadow = castShadow;
-      crate.receiveShadow = true;
-      kangraGroup.add(crate);
+    crateOffsets.forEach((co, idx) => {
+      const contMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: containerColors[idx % containerColors.length],
+          roughness: 0.55,
+          metalness: 0.42,
+        })
+      );
+      const container = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.12, co.h, 2.12)), contMat);
+      container.position.set(co.x, co.h / 2, co.z);
+      container.castShadow = castShadow;
+      container.receiveShadow = true;
+      const topFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.22, 0.14, 2.22)), steelMat);
+      topFrame.position.set(co.x, co.h - 0.05, co.z);
+      const ribBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.16, 0.24, 2.16)), brassMat);
+      ribBand.position.set(co.x, co.h * 0.54, co.z);
+      kangraGroup.add(container, topFrame, ribBand);
     });
     scene.add(kangraGroup);
   }
@@ -411,17 +590,51 @@ export function buildHimachalLandmarks(
     scene.add(tiraGroup);
 
     const cy = groundHeightAt(0, -12);
+    const mossyStoneMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.stoneMasonry,
+        color: 0x9ca38f,
+        roughness: 0.94,
+        metalness: 0.03,
+      })
+    );
+    const ruinRing = new THREE.Mesh(
+      trackGeo(new THREE.RingGeometry(13.5, 17.8, 32)),
+      mossyStoneMat
+    );
+    ruinRing.rotation.x = -Math.PI / 2;
+    ruinRing.position.set(0, cy + 0.04, -12);
+    ruinRing.receiveShadow = true;
+    scene.add(ruinRing);
+
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       const bx = Math.cos(a) * 16;
       const bz = -12 + Math.sin(a) * 16;
       const rot = a + Math.PI / 2;
-      const cover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 2.2, 1.4)), stoneMat);
-      cover.position.set(bx, cy + 1.1, bz);
-      cover.rotation.y = rot;
-      cover.castShadow = castShadow;
-      cover.receiveShadow = true;
-      scene.add(cover);
+      const ruinCluster = new THREE.Group();
+      ruinCluster.position.set(bx, cy, bz);
+      ruinCluster.rotation.y = rot;
+
+      const plinthBlock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 1.35, 1.4)), stoneMat);
+      plinthBlock.position.set(0, 0.675, 0);
+      plinthBlock.castShadow = castShadow;
+      plinthBlock.receiveShadow = true;
+
+      const leftPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 2.25, 1.2)), mossyStoneMat);
+      leftPillar.position.set(-1.55, 1.125, 0);
+      leftPillar.castShadow = castShadow;
+
+      const rightPillar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 1.85, 1.2)), stoneMat);
+      rightPillar.position.set(1.55, 0.925, 0);
+      rightPillar.castShadow = castShadow;
+
+      const brokenLintel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, 0.42, 1.05)), creamTrimMat);
+      brokenLintel.position.set(-0.7, 2.15, 0);
+      brokenLintel.rotation.z = -0.14;
+
+      ruinCluster.add(plinthBlock, leftPillar, rightPillar, brokenLintel);
+      scene.add(ruinCluster);
     }
   }
 
@@ -523,15 +736,26 @@ export function buildHimachalLandmarks(
       house.position.set(hs.hx, hs.hy, hs.hz);
       house.rotation.y = hs.rotY;
 
-      // Deep Stone Plinth + Front Stoop Steps
-      const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 2.4, D)), stoneMat);
-      floor.position.set(0, -0.84, 0);
+      // Deep Stone Plinth (14m deep down into mountain slopes) + 6-tier Front Stone Staircase matching colliders 1:1
+      const floor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 14.0, D)), stoneMat);
+      floor.position.set(0, y1Local - 7.0, 0);
       floor.receiveShadow = true;
+      house.add(floor);
 
-      const doorStep = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW + 0.8, 1.35, 1.25)), stoneMat);
-      doorStep.position.set(doorLocalX, -0.45, D / 2 + 0.52);
-      doorStep.receiveShadow = true;
-      house.add(floor, doorStep);
+      const doorStoop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(doorW + 0.65, 14.0, 0.90)), stoneMat);
+      doorStoop.position.set(doorLocalX, y1Local - 7.0, D / 2 + 0.24);
+      doorStoop.receiveShadow = true;
+      house.add(doorStoop);
+
+      for (let st = 1; st <= 5; st++) {
+        const stepZ = D / 2 + 0.25 + st * 0.60;
+        const stepY = y1Local - st * 0.32;
+        const stepW = doorW + 0.70 + st * 0.14;
+        const stepMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(stepW, 12.0, 0.80)), stoneMat);
+        stepMesh.position.set(doorLocalX, stepY - 6.0, stepZ);
+        stepMesh.receiveShadow = true;
+        house.add(stepMesh);
+      }
 
       // 1F Front Wall (+Z) split around door at doorLocalX = -2.1
       const leftFrontW = doorLocalX - doorW / 2 - (-W / 2);
@@ -610,46 +834,61 @@ export function buildHimachalLandmarks(
       });
 
       if (hs.stories === 2) {
-        // 10-Step Interior Staircase with Brass Anti-Slip Nosing & Warm Stairwell Sconce
-        const stairSteps = 10;
-        const stairStartZ = 1.3;
-        const stairEndZ = -2.3;
+        // 12-Step Interior Staircase + entry step + compact rear under-stair soffit + Brass Nosing (1:1 with colliders)
+        const stairSteps = 12;
+        const stairStartZ = 1.70;
+        const stairEndZ = -2.35;
         const stepSpan = (stairStartZ - stairEndZ) / stairSteps;
-        const stepGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.34, stepSpan + 0.2));
-        const nosingGeo = trackGeo(new THREE.BoxGeometry(1.85, 0.05, 0.09));
+        const entryTread = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, 0.24, 0.85)), cedarMat);
+        entryTread.position.set(-3.45, y1Local + 0.04, 1.90);
+        entryTread.receiveShadow = true;
+        house.add(entryTread);
+
+        const stepGeo = trackGeo(new THREE.BoxGeometry(2.25, 0.30, stepSpan + 0.20));
+        const nosingGeo = trackGeo(new THREE.BoxGeometry(2.25, 0.05, 0.09));
         for (let st = 1; st <= stairSteps; st++) {
           const frac = st / stairSteps;
           const sz = stairStartZ - (st - 0.5) * stepSpan;
           const sy = y1Local + frac * floorH;
           const tread = new THREE.Mesh(stepGeo, cedarMat);
-          tread.position.set(-3.45, sy - 0.17, sz);
+          tread.position.set(-3.45, sy - 0.15, sz);
           tread.castShadow = castShadow;
           tread.receiveShadow = true;
           const nosing = new THREE.Mesh(nosingGeo, creamTrimMat);
           nosing.position.set(-3.45, sy - 0.01, sz + stepSpan * 0.42);
           house.add(tread, nosing);
         }
-        // Stairwell Handrail & Warm Lantern
-        const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.12, 4.8)), brassMat);
-        rail.position.set(-2.5, y1Local + floorH * 0.55 + 0.65, -0.5);
+        // Under-stair 1F enclosed bulkhead matching worldColliders
+        const soffit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.25, 1.95, 0.80)), stoneMat);
+        soffit.position.set(-3.45, y1Local + 0.975, -2.05);
+        soffit.castShadow = castShadow;
+        soffit.receiveShadow = true;
+        house.add(soffit);
+
+        // Stairwell Handrail + 2F Balustrade & Warm Lantern
+        const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.12, 5.2)), brassMat);
+        rail.position.set(-2.22, y1Local + floorH * 0.55 + 0.65, -0.35);
         rail.rotation.x = Math.atan2(floorH, stairStartZ - stairEndZ);
+        const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.96, 3.6)), cedarMat);
+        topRail.position.set(-2.22, y2Local + 0.48, -0.25);
         const stairLamp = new THREE.Mesh(
           trackGeo(new THREE.SphereGeometry(0.16, 8, 8)),
           trackMat(new THREE.MeshBasicMaterial({ color: 0xfde68a }))
         );
         stairLamp.position.set(-4.35, y1Local + floorH - 0.45, -0.6);
-        house.add(rail, stairLamp);
+        house.add(rail, topRail, stairLamp);
 
-        // 2nd Floor Walkable Slabs (leaving stairwell opening clean!)
-        const rightHalfW = W / 2 - -2.25;
+        // 2nd Floor Walkable Slabs (aligned 1:1 with staircase opening!)
+        const slabStartX = -2.22;
+        const rightHalfW = W / 2 - slabStartX;
         const slabR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rightHalfW, 0.28, D - 0.2)), cedarMat);
-        slabR.position.set(-2.25 + rightHalfW / 2, y2Local - 0.14, 0);
+        slabR.position.set(slabStartX + rightHalfW / 2, y2Local - 0.14, 0);
         slabR.receiveShadow = true;
-        const slabBackL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 0.28, 2.1)), cedarMat);
-        slabBackL.position.set(-3.7, y2Local - 0.14, -3.15);
+        const slabBackL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.10, 0.28, 2.25)), cedarMat);
+        slabBackL.position.set(-3.70, y2Local - 0.14, -3.18);
         slabBackL.receiveShadow = true;
-        const slabFrontL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 0.28, 2.6)), cedarMat);
-        slabFrontL.position.set(-3.7, y2Local - 0.14, 2.85);
+        const slabFrontL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.10, 0.28, 2.65)), cedarMat);
+        slabFrontL.position.set(-3.70, y2Local - 0.14, 2.88);
         slabFrontL.receiveShadow = true;
         house.add(slabR, slabBackL, slabFrontL);
 
@@ -714,10 +953,27 @@ export function buildHimachalLandmarks(
       whGroup.position.set(wh.wx, wh.wy, wh.wz);
       whGroup.rotation.y = wh.rotY;
 
-      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 2.4, D)), stoneMat);
-      plinth.position.set(0, -0.84, 0);
+      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(W, 14.0, D)), stoneMat);
+      plinth.position.set(0, y1Local - 7.0, 0);
       plinth.receiveShadow = true;
       whGroup.add(plinth);
+
+      // Front & Back 4-step stone entry stairs matching worldColliders 1:1
+      for (const zSign of [1, -1]) {
+        const stoop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(whDoorW + 0.65, 14.0, 0.88)), stoneMat);
+        stoop.position.set(0, y1Local - 7.0, zSign * (D / 2 + 0.24));
+        stoop.receiveShadow = true;
+        whGroup.add(stoop);
+        for (let st = 1; st <= 4; st++) {
+          const stepZ = zSign * (D / 2 + 0.25 + st * 0.58);
+          const stepY = y1Local - st * 0.32;
+          const stepW = whDoorW + 0.70 + st * 0.14;
+          const stepMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(stepW, 12.0, 0.78)), stoneMat);
+          stepMesh.position.set(0, stepY - 6.0, stepZ);
+          stepMesh.receiveShadow = true;
+          whGroup.add(stepMesh);
+        }
+      }
 
       // Side walls with high window openings
       addWindowedWallZ(whGroup, -W / 2 + 0.25, 0, D, 0.52, 3.0, y1Local, H, warehouseWallMat, steelMat);
@@ -891,39 +1147,64 @@ export function buildHimachalLandmarks(
   }
 
   // =========================================================================
-  // 8. REALISTIC 4-TIER SCULPTED DEODAR PINE TREES (Fixed 250 count = 1:1 parity)
+  // 8. REALISTIC BOTANICAL DEODAR PINE TREES (Branch-Fan Alpha Cutout Clusters + Wind Sway)
   // =========================================================================
   const treeCount = trees.length;
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.72, 4.6, 8));
-  trunkGeo.translate(0, 2.3, 0);
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.76, 10.6, 10));
+  trunkGeo.translate(0, 5.3, 0);
   const trunkMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.pineBark,
+      normalMap: textures.pineBarkNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughness: 0.94,
       metalness: 0.02,
     })
   );
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
 
-  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.2, 3.4, 4.3));
-  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.6, 3.2, 6.2));
-  const bough3Geo = trackGeo(createLayeredBoughGeometry(2.0, 2.9, 8.0));
-  const bough4Geo = trackGeo(createLayeredBoughGeometry(1.3, 2.4, 9.7));
+  const boughCards = isLite ? 7 : 10;
+  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.5, 2.2, 4.6, boughCards));
+  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.9, 1.9, 6.5, boughCards));
+  const bough3Geo = trackGeo(createLayeredBoughGeometry(2.2, 1.6, 8.3, boughCards));
+  const bough4Geo = trackGeo(createLayeredBoughGeometry(1.4, 1.2, 10.1, boughCards));
 
+  const windUniforms = { uWindTime: { value: 0 } };
   const foliageMat = trackMat(
     new THREE.MeshStandardMaterial({
-      map: textures.pineNeedles,
+      map: textures.pineBranchAlpha,
+      alphaTest: 0.34,
+      side: THREE.DoubleSide,
       color: 0xffffff,
       roughness: 0.88,
       metalness: 0.01,
     })
   );
+  foliageMat.customProgramCacheKey = () => 'deodar_wind_v1';
+  foliageMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.vertexShader = `uniform float uWindTime;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float wPhase = 0.0;
+      #ifdef USE_INSTANCING
+        wPhase = instanceMatrix[3][0] * 0.37 + instanceMatrix[3][2] * 0.29;
+      #endif
+      float wMask = max(0.0, transformed.y - 1.5);
+      transformed.x += sin(uWindTime * 1.35 + wPhase + transformed.y * 0.42) * (wMask * 0.016);
+      transformed.z += cos(uWindTime * 1.05 + wPhase * 0.8) * (wMask * 0.012);`
+    );
+  };
+
   const bough1Inst = new THREE.InstancedMesh(bough1Geo, foliageMat, treeCount);
   const bough2Inst = new THREE.InstancedMesh(bough2Geo, foliageMat, treeCount);
   const bough3Inst = new THREE.InstancedMesh(bough3Geo, foliageMat, treeCount);
   const bough4Inst = new THREE.InstancedMesh(bough4Geo, foliageMat, treeCount);
   bough1Inst.castShadow = castShadow;
   bough2Inst.castShadow = castShadow;
+  bough1Inst.onBeforeRender = () => {
+    windUniforms.uWindTime.value = performance.now() * 0.001;
+  };
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
@@ -942,16 +1223,16 @@ export function buildHimachalLandmarks(
     bough4Inst.setMatrixAt(i, dummy.matrix);
 
     const isSnowTree = tr.z < -95 && tr.y > 14.8;
-    tint.setHSL(0.32 + (tr.seed % 4) * 0.014, 0.42, 0.36 + (tr.seed % 3) * 0.04);
+    tint.setHSL(0.30 + (tr.seed % 4) * 0.01, 0.24, 0.72 + (tr.seed % 3) * 0.08);
     bough1Inst.setColorAt(i, tint);
     bough2Inst.setColorAt(i, tint);
 
     if (isSnowTree) {
-      tint.setRGB(0.84, 0.9, 0.96);
+      tint.setRGB(0.86, 0.91, 0.97);
     }
     bough3Inst.setColorAt(i, tint);
     if (isSnowTree) {
-      tint.setRGB(0.95, 0.98, 1.0);
+      tint.setRGB(0.96, 0.99, 1.0);
     }
     bough4Inst.setColorAt(i, tint);
   }
@@ -964,7 +1245,7 @@ export function buildHimachalLandmarks(
   scene.add(trunkInst, bough1Inst, bough2Inst, bough3Inst, bough4Inst);
 
   // =========================================================================
-  // 9. LUSH 3D CROSSED-PLANE GRASS TUFTS ACROSS HIMACHAL VALLEYS
+  // 9. LUSH 3D CROSSED-PLANE GRASS TUFTS ACROSS HIMACHAL VALLEYS (WITH WIND SWAY)
   // =========================================================================
   const createCrossedGrassGeometry = (): THREE.BufferGeometry => {
     const w = 1.55;
@@ -995,7 +1276,7 @@ export function buildHimachalLandmarks(
     return geo;
   };
 
-  const grassCount = isLite ? 1600 : 3400;
+  const grassCount = isLite ? 1100 : 2800;
   const grassGeo = trackGeo(createCrossedGrassGeometry());
   const grassMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1006,7 +1287,25 @@ export function buildHimachalLandmarks(
       metalness: 0,
     })
   );
+  grassMat.customProgramCacheKey = () => 'grass_wind_v1';
+  grassMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniforms.uWindTime;
+    shader.vertexShader = `uniform float uWindTime;\n${shader.vertexShader}`.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      float gPhase = 0.0;
+      #ifdef USE_INSTANCING
+        gPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.41;
+      #endif
+      float gMask = clamp(transformed.y, 0.0, 1.2);
+      transformed.x += sin(uWindTime * 2.1 + gPhase) * (gMask * gMask * 0.085);
+      transformed.z += cos(uWindTime * 1.65 + gPhase * 1.3) * (gMask * gMask * 0.06);`
+    );
+  };
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+  grassInst.onBeforeRender = () => {
+    windUniforms.uWindTime.value = performance.now() * 0.001;
+  };
   let placedGrass = 0;
   let gAttempt = 0;
   while (placedGrass < grassCount && gAttempt < 12000) {
@@ -1025,7 +1324,7 @@ export function buildHimachalLandmarks(
     dummy.scale.set(sc, sc * (0.9 + (gAttempt % 3) * 0.12), sc);
     dummy.updateMatrix();
     grassInst.setMatrixAt(placedGrass, dummy.matrix);
-    tint.setHSL(0.24 + (gAttempt % 6) * 0.014, 0.64, 0.4 + (gAttempt % 4) * 0.04);
+    tint.setHSL(0.22 + (gAttempt % 6) * 0.015, 0.25, 0.65 + (gAttempt % 4) * 0.08);
     grassInst.setColorAt(placedGrass, tint);
     placedGrass++;
   }
@@ -1043,6 +1342,8 @@ export function buildHimachalLandmarks(
   const rockMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.graniteRock,
+      normalMap: textures.rockNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       color: 0xffffff,
       roughness: 0.92,
       metalness: 0.06,
@@ -1072,13 +1373,7 @@ export function buildHimachalLandmarks(
   // =========================================================================
   // 11. 3D HIMACHAL PETROL / FUEL STATIONS (5 Road Hubs)
   // =========================================================================
-  const fuelStations: Array<{ x: number; z: number }> = [
-    { x: 186, z: -136 },
-    { x: 70, z: -38 },
-    { x: -158, z: 54 },
-    { x: 24, z: 172 },
-    { x: -28, z: -26 },
-  ];
+  const fuelStations: Array<{ x: number; z: number }> = FUEL_STATIONS.map((f) => ({ ...f }));
   {
     const canopyMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.38, metalness: 0.35 }));
     const stationWhiteMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.15 }));

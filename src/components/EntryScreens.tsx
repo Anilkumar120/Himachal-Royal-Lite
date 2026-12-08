@@ -117,6 +117,7 @@ interface FullScreenLoginProps {
   onGuestContinue: () => Promise<void>;
   onOAuthLogin: (provider: 'google' | 'facebook', district: HimachalDistrict) => Promise<void>;
   onOpenAuthModal: () => void;
+  onClearAuthError?: () => void;
 }
 
 export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
@@ -130,6 +131,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   onRegister,
   onGuestContinue,
   onOAuthLogin,
+  onClearAuthError,
 }) => {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [username, setUsername] = useState('PahadiScout');
@@ -177,8 +179,9 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!checkConsent()) return;
-    if (!username.trim() || username.trim().length < 2) {
-      setPolicyWarning('Enter a warrior username (at least 2 characters).');
+    const cleanName = username.trim();
+    if (!cleanName || cleanName.length < 3) {
+      setPolicyWarning('Enter a warrior username (at least 3 letters or numbers).');
       return;
     }
     if (!password || password.length < 4) {
@@ -312,11 +315,15 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
               <User className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                minLength={2}
+                minLength={3}
                 maxLength={18}
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Username"
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  setPolicyWarning(null);
+                  onClearAuthError?.();
+                }}
+                placeholder="Username (min 3 chars)"
                 aria-label="Username"
                 className="w-full rounded-md border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs font-semibold text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
               />
@@ -372,6 +379,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
               onClick={() => {
                 setMode((m) => (m === 'login' ? 'signup' : 'login'));
                 setPolicyWarning(null);
+                onClearAuthError?.();
               }}
               className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 hover:text-amber-200"
             >

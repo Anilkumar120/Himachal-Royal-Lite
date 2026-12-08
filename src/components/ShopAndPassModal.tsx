@@ -16,6 +16,7 @@ import {
   type SkinCategory,
   type SkinItem,
 } from '../shared/types.ts';
+import { SkinItemIcon } from './GameItemIcons.tsx';
 
 interface ShopAndPassModalProps {
   user: PlayerProfile;
@@ -40,7 +41,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [crateResult, setCrateResult] = useState<{ skin: SkinItem; bonusCoins: number } | null>(null);
   const [spinResults, setSpinResults] = useState<
-    Array<{ kind: 'skin' | 'coins'; skin?: SkinItem; coins?: number }>
+    Array<{ kind: 'skin' | 'coins'; skin?: SkinItem; coinsWon?: number; coins?: number }>
   >([]);
 
   const unlockedSet = useMemo(() => new Set(user.unlockedSkins ?? []), [user.unlockedSkins]);
@@ -105,8 +106,10 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
         setErrorMsg(data.error ?? 'Crate opening failed.');
       } else {
         if (data.user) onUpdateUser(data.user);
-        if (data.reward) {
-          setCrateResult({ skin: data.reward, bonusCoins: data.bonusCoins ?? 0 });
+        const crateItem = data.item ?? data.reward;
+        const bonus = data.coinRefund ?? data.bonusCoins ?? 0;
+        if (crateItem) {
+          setCrateResult({ skin: crateItem, bonusCoins: bonus });
         }
       }
     } catch {
@@ -138,7 +141,12 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
         setErrorMsg(data.error ?? 'Spin failed.');
       } else {
         if (data.user) onUpdateUser(data.user);
-        if (Array.isArray(data.results)) setSpinResults(data.results);
+        const spinList = Array.isArray(data.spins)
+          ? data.spins
+          : Array.isArray(data.results)
+          ? data.results
+          : [];
+        setSpinResults(spinList);
       }
     } catch {
       setErrorMsg('Network unavailable.');
@@ -152,13 +160,9 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
     const item = ALL_SKIN_CATALOG.find((s) => s.id === id);
     if (!item) return null;
     return (
-      <div className="mt-1 flex items-center gap-1.5 text-[11px]">
-        <span
-          className="inline-block h-2.5 w-2.5 rounded-full border border-white/30"
-          style={{ backgroundColor: item.cssColor }}
-        />
+      <div className="mt-1 flex items-center gap-2 text-[11px]">
+        <SkinItemIcon skin={item} className="h-8 w-8 shrink-0" />
         <span className="truncate font-semibold text-white">{item.name}</span>
-        <span className="text-[10px] text-amber-300">({SKIN_CATEGORY_LABELS[item.category]})</span>
       </div>
     );
   };
@@ -350,21 +354,18 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                 const owned = unlockedSet.has(skin.id);
                 const isEq = equipped[skin.category] === skin.id;
                 return (
-                  <div key={skin.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-4 w-4 rounded-full border border-white/30"
-                        style={{ backgroundColor: skin.cssColor }}
-                      />
-                      <span className="text-xs font-bold text-white">{skin.name}</span>
-                    </div>
-                    <div className="mt-1 text-[11px] text-slate-400">
-                      {SKIN_CATEGORY_LABELS[skin.category]} · Unlock Lv.{skin.unlockLevel ?? 1}
+                  <div key={skin.id} className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <SkinItemIcon skin={skin} className="h-11 w-11 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-white">{skin.name}</div>
+                        <div className="text-[10px] text-slate-400">Lv.{skin.unlockLevel ?? 1}</div>
+                      </div>
                     </div>
                     {owned && (
                       <button
                         onClick={() => onEquipSlotSkin(skin.category, skin.id)}
-                        className={`mt-2 w-full rounded-lg py-1 text-[11px] font-bold uppercase ${
+                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase ${
                           isEq ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-amber-300'
                         }`}
                       >
@@ -418,30 +419,28 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
             </div>
 
             {crateResult && (
-              <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div className="text-[11px] font-bold uppercase text-emerald-300">
-                    Crate Reward Unlocked!
-                  </div>
-                  <div className="mt-1 flex items-center gap-2 text-base font-black text-white">
-                    <span
-                      className="h-4 w-4 rounded-full border border-white/40"
-                      style={{ backgroundColor: crateResult.skin.cssColor }}
-                    />
-                    {crateResult.skin.name}
-                    <span className="text-xs text-amber-300">({crateResult.skin.rarity})</span>
-                  </div>
-                  {crateResult.bonusCoins > 0 && (
-                    <div className="text-xs text-amber-300">
-                      Duplicate converted to +{crateResult.bonusCoins} Coins!
+              <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <SkinItemIcon skin={crateResult.skin} className="h-14 w-14 shrink-0" />
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-emerald-300">
+                      {crateResult.skin.rarity}
                     </div>
-                  )}
+                    <div className="text-base font-black text-white">
+                      {crateResult.skin.name}
+                    </div>
+                    {crateResult.bonusCoins > 0 && (
+                      <div className="text-xs text-amber-300">
+                        +{crateResult.bonusCoins} Coins
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <button
                   onClick={() => onEquipSlotSkin(crateResult.skin.category, crateResult.skin.id)}
                   className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-black uppercase text-slate-950 hover:bg-emerald-400"
                 >
-                  Equip Now
+                  Equip
                 </button>
               </div>
             )}
@@ -502,28 +501,25 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                 {spinResults.map((res, i) => (
                   <div
                     key={i}
-                    className="rounded-xl border border-slate-700 bg-slate-950/80 p-2.5 text-center"
+                    className="flex flex-col items-center justify-between rounded-xl border border-slate-700 bg-slate-950/80 p-2 text-center"
                   >
-                    <div className="text-[10px] font-bold text-slate-400">Spin #{i + 1}</div>
+                    <div className="text-[9px] font-bold text-slate-400">#{i + 1}</div>
                     {res.kind === 'skin' && res.skin ? (
                       <>
-                        <div className="mt-1 flex items-center justify-center gap-1.5 text-xs font-bold text-white">
-                          <span
-                            className="h-3 w-3 rounded-full"
-                            style={{ backgroundColor: res.skin.cssColor }}
-                          />
-                          <span className="truncate">{res.skin.name}</span>
+                        <SkinItemIcon skin={res.skin} className="my-1 h-12 w-12" />
+                        <div className="w-full truncate text-[10px] font-bold text-white">
+                          {res.skin.name}
                         </div>
                         <button
                           onClick={() => res.skin && onEquipSlotSkin(res.skin.category, res.skin.id)}
-                          className="mt-2 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white"
+                          className="mt-1.5 rounded bg-emerald-600 px-2.5 py-0.5 text-[10px] font-bold text-white"
                         >
                           Equip
                         </button>
                       </>
                     ) : (
-                      <div className="mt-2 text-sm font-black text-amber-300">
-                        +{res.coins ?? 50} Coins
+                      <div className="my-3 text-sm font-black text-amber-300">
+                        +{res.coinsWon ?? res.coins ?? 60}
                       </div>
                     )}
                   </div>

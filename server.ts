@@ -20,6 +20,7 @@ import {
   type MatchModeId,
 } from './src/shared/types.ts';
 import { attachMultiplayerServer } from './server/multiplayer.ts';
+import { fetchLiveHimachalWeather } from './server/weatherService.ts';
 import {
   buyRoyalPass,
   createOrUpdateUser,
@@ -106,6 +107,13 @@ async function startServer() {
   app.get('/api/app/version', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ version: APP_VERSION, buildId: APP_BUILD_ID });
+  });
+
+  app.get('/api/weather', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const district = sanitizeDistrict(req.query.district);
+    const weather = await fetchLiveHimachalWeather(district);
+    res.json({ weather });
   });
 
   app.get('/api/auth/providers', (req: Request, res: Response) => {
@@ -331,6 +339,9 @@ async function startServer() {
       const kills = Number((item as Record<string, unknown>).kills ?? 0);
       const won = Boolean((item as Record<string, unknown>).won);
       const placement = Number((item as Record<string, unknown>).placement ?? 50);
+      const isRanked = Boolean((item as Record<string, unknown>).isRanked);
+      const earlyExit = Boolean((item as Record<string, unknown>).earlyExit);
+      const inPlaneOrLater = Boolean((item as Record<string, unknown>).inPlaneOrLater);
       const playerId = authUser
         ? authUser.id
         : typeof (item as Record<string, unknown>).playerId === 'string'
@@ -345,6 +356,9 @@ async function startServer() {
         kills: Number.isFinite(kills) ? kills : 0,
         won,
         placement: Number.isFinite(placement) ? placement : 50,
+        isRanked,
+        earlyExit,
+        inPlaneOrLater,
       });
       if (result.user) latestUser = result.user;
       latestProgress = result.progress;

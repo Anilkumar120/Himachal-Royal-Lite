@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -14,6 +13,11 @@ import {
   riverCenterXAtZ,
   surfaceHeightAt,
 } from '../shared/terrainMath.ts';
+import {
+  buildFallbackWeather,
+  refreshWeatherClock,
+  type LiveWeatherState,
+} from '../shared/weather.ts';
 import {
   ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
@@ -75,6 +79,7 @@ import {
   type VehicleState,
   type VibrationSettings,
   type WeaponId,
+  type WeaponSpec,
 } from '../shared/types.ts';
 import { gameAudio } from './audio.ts';
 import {
@@ -105,6 +110,7 @@ import {
   raycastWorldObstacle as sharedRaycastWorldObstacle,
   resolveEntityCollisions as sharedResolveEntityCollisions,
 } from '../shared/worldColliders.ts';
+import { resolveCombatDamage } from '../shared/combat.ts';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures.ts';
 
 export interface HudSnapshot {
@@ -177,6 +183,7 @@ export interface HudSnapshot {
   inVehicle: VehicleState | null;
   nearbyVehicle: VehicleState | null;
   nearbyDoor: { id: string; open: boolean } | null;
+  canVaultWindow: boolean;
   vehicleSpeedKmh: number;
   vehicleSeatIndex: number;
   nearFuelStation: boolean;
@@ -228,6 +235,7 @@ export interface HudSnapshot {
     knocked: boolean;
     squadNumber?: number;
   }>;
+  weather: LiveWeatherState;
 }
 
 export interface EngineCallbacks {
@@ -277,6 +285,9 @@ interface LocalBotState extends RemoteActorState {
   damageDealt?: number;
   campSpot?: IndoorSpot | null;
   campTimerSec?: number;
+  lastAttackerWeapon?: string;
+  lastAttackerIsPlayer?: boolean;
+  lastAttackerBot?: LocalBotState;
 }
 
 interface PooledRigSlot {
@@ -303,16 +314,15 @@ const _rayOrig = new THREE.Vector3();
 const _lobbyRaycaster = new THREE.Raycaster();
 const _lobbyPointerNdc = new THREE.Vector2();
 
-function detectSoftwareGl(): boolean {
+function isSoftwareRendererContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    const gpu = String(gl.getParameter(param) || '');
+    if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render|Subzero/i.test(gpu)) {
+      return true;
+    }
+    return typeof navigator !== 'undefined' && Boolean(navigator.webdriver);
   } catch {
     return false;
   }
@@ -321,7 +331,8 @@ function detectSoftwareGl(): boolean {
 export class GameEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
-  private isSoftwareGl: boolean;
+  private isSoftwareGl = false;
+  private contextLost = false;
   private settings: GameSettings;
 
   private renderer!: THREE.WebGLRenderer;
@@ -338,9 +349,13 @@ export class GameEngine {
   private doors: InteractiveDoor[] = [];
   private doorMap = new Map<string, InteractiveDoor>();
   private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private muzzlePointLight: THREE.PointLight | null = null;
 
   private cargoPlaneGroup!: THREE.Group;
   private cargoPropellers: THREE.Object3D[] = [];
+  private skyDomeMesh: THREE.Mesh | null = null;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private terrainMesh!: THREE.Mesh;
   private terrainHeights: Float32Array | null = null;
   private terrainSegs = 128;
@@ -352,6 +367,17 @@ export class GameEngine {
   private muzzleFlash!: THREE.Mesh;
   private snowPoints!: THREE.Points;
   private snowPositions!: Float32Array;
+  private rainLines: THREE.LineSegments | null = null;
+  private rainPositions!: Float32Array;
+  private liveWeather: LiveWeatherState = buildFallbackWeather('Shimla');
+  private nightMixCur = this.liveWeather.isNight ? 1 : 0;
+  private overcastCur = 0;
+  private fogDensityCur = 0.00095;
+  private fogColorCur = new THREE.Color(this.liveWeather.isNight ? 0x0b1526 : 0xb8cad8);
+  private lightningFlash = 0;
+  private nextLightningSec = 8;
+  private weatherClockAccum = 0;
+  private skyDirVec = new THREE.Vector3(0.45, 0.72, 0.45).normalize();
 
   private localRig!: CharacterRig;
   private lobbyGarageRig: VehicleRig | null = null;
@@ -446,6 +472,10 @@ export class GameEngine {
     moving: boolean;
     phase: number;
   }> = [];
+  private trainingProps: THREE.Group[] = [];
+  private previewRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private previewCamera: THREE.PerspectiveCamera | null = null;
+  private mapPreviewCache = new Map<string, string>();
   private slideTimerSec = 0;
   private autoSprinting = false;
   private boostHeld = false;
@@ -468,13 +498,14 @@ export class GameEngine {
   private planeEndX = 220;
   private planeEndZ = -220;
   private planeX = -220;
-  private planeY = 98;
+  private planeY = 112;
   private planeZ = 220;
   private planeYaw = 0;
   private playersInPlane = 0;
   private inPlane = false;
   private localJumpedFromPlane = false;
   private planeEnteredAtSec = -10;
+  private lastPlaneJumpMs = 0;
   private freefalling = false;
 
   private isOffline = true;
@@ -487,6 +518,7 @@ export class GameEngine {
   // Player & Vehicle Physics State
   private px = 0;
   private py = 8;
+  private visualPy = 8;
   private pz = -12;
   private vy = 0;
   private yaw = 0;
@@ -526,6 +558,7 @@ export class GameEngine {
   private painkillers = 0;
   private boost = 0;
   private boostHealAccum = 0;
+  private lastLocalHealMs = 0;
   private vestLevel = 0;
   private helmetLevel = 0;
   private helmetHp = 0;
@@ -580,6 +613,26 @@ export class GameEngine {
     };
   }
 
+  private syncScopeAndModsFromAttachments(): void {
+    const optic = this.attachments.optic;
+    const opticSpec = getAttachmentSpec(optic);
+    if (opticSpec?.scopeMag) {
+      this.activeScope = opticSpec.scopeMag;
+    }
+    this.hasScope4x =
+      optic === 'scope_4x' ||
+      optic === 'scope_6x' ||
+      optic === 'scope_8x' ||
+      optic === 'scope_15x';
+    this.hasComp =
+      this.attachments.muzzle === 'compensator' ||
+      this.attachments.muzzle === 'flash_hider' ||
+      this.attachments.muzzle === 'suppressor';
+    this.hasExtMag =
+      this.attachments.magazine === 'ext_mag' ||
+      this.attachments.magazine === 'ext_quickdraw_mag';
+  }
+
   private reloadTimerMs = 0;
   private fireCooldownMs = 0;
   private scoped = false;
@@ -587,6 +640,8 @@ export class GameEngine {
   private hitmarkerTimer = 0;
   private muzzleTimer = 0;
   private autoOpenedDoors = new Set<string>();
+  private lastDoorToggleMs = 0;
+  private pendingDoorLocks = new Map<string, { open: boolean; untilMs: number }>();
   private vaultState: {
     startX: number;
     startY: number;
@@ -644,7 +699,6 @@ export class GameEngine {
     this.container = container;
     this.settings = { ...DEFAULT_GAME_SETTINGS, ...settings };
     this.callbacks = callbacks;
-    this.isSoftwareGl = detectSoftwareGl();
 
     try {
       this.initScene();
@@ -658,17 +712,20 @@ export class GameEngine {
   }
 
   private initScene(): void {
-    const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
+    const preferLite = this.settings.quality === 'lite';
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isLite,
+      antialias: !preferLite,
       powerPreference: 'high-performance',
     });
+    this.isSoftwareGl = isSoftwareRendererContext(this.renderer.getContext());
+    const isLite = preferLite || this.isSoftwareGl;
+
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.toneMappingExposure = 0.98;
     this.renderer.setSize(width, height);
     this.applyQualitySettings();
 
@@ -676,23 +733,195 @@ export class GameEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const skyColor = new THREE.Color(0x5fa4e2);
-    this.scene.background = skyColor;
-    this.scene.fog = new THREE.FogExp2(0x7ab8ea, isLite ? 0.0013 : 0.00075);
+    const initialMist = this.liveWeather.isNight ? 0x0b1526 : 0xb8cad8;
+    const mistColor = new THREE.Color(initialMist);
+    this.fogColorCur.copy(mistColor);
+    this.fogDensityCur = isLite ? 0.0014 : 0.00095;
+    this.scene.background = mistColor;
+    this.scene.fog = new THREE.FogExp2(initialMist, this.fogDensityCur);
 
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, isLite ? 380 : 560);
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, isLite ? 420 : 620);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // Atmospheric Sky Dome (Day/Night IST cycle, Stars, Moon, Golden Hour & Dynamic Weather Clouds)
+    const skyGeo = new THREE.SphereGeometry(520, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(120, 155, 95).normalize() },
+        uNightMix: { value: this.nightMixCur },
+        uCloudCoverage: { value: 0.28 },
+        uOvercast: { value: 0.0 },
+        uTwilight: { value: 0.0 },
+        uLightning: { value: 0.0 },
+      },
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform float uNightMix;
+        uniform float uCloudCoverage;
+        uniform float uOvercast;
+        uniform float uTwilight;
+        uniform float uLightning;
+        varying vec3 vWorldDir;
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        vec2 hash2(vec2 p) {
+          return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 3; i++) {
+            v += a * noise(p);
+            p = rot * p * 2.04 + vec2(11.3, 7.1);
+            a *= 0.5;
+          }
+          return v;
+        }
+        void main() {
+          vec3 d = normalize(vWorldDir);
+          float h = clamp(d.y, 0.0, 1.0);
 
-    const hemi = new THREE.HemisphereLight(0xbce0fd, 0x2d4a20, 0.56);
-    this.scene.add(hemi);
+          // Rayleigh atmospheric gradient + alpine humidity belt near horizon
+          vec3 dayZenith = mix(vec3(0.09, 0.25, 0.52), vec3(0.24, 0.31, 0.40), uOvercast);
+          vec3 dayMid = mix(vec3(0.32, 0.54, 0.78), vec3(0.41, 0.48, 0.56), uOvercast);
+          vec3 dayHorizon = mix(vec3(0.74, 0.81, 0.87), vec3(0.49, 0.55, 0.61), uOvercast);
+          dayHorizon = mix(dayHorizon, vec3(0.93, 0.59, 0.36), uTwilight * (1.0 - uOvercast * 0.72));
+          dayMid = mix(dayMid, vec3(0.58, 0.44, 0.54), uTwilight * 0.48 * (1.0 - uOvercast * 0.7));
 
-    this.sunLight = new THREE.DirectionalLight(0xfff2dc, 1.15);
+          vec3 nightZenith = mix(vec3(0.012, 0.025, 0.068), vec3(0.026, 0.04, 0.062), uOvercast);
+          vec3 nightMid = mix(vec3(0.032, 0.068, 0.145), vec3(0.046, 0.064, 0.098), uOvercast);
+          vec3 nightHorizon = mix(vec3(0.072, 0.125, 0.225), vec3(0.075, 0.098, 0.135), uOvercast);
+
+          vec3 zenith = mix(dayZenith, nightZenith, uNightMix);
+          vec3 midSky = mix(dayMid, nightMid, uNightMix);
+          vec3 horizon = mix(dayHorizon, nightHorizon, uNightMix);
+
+          vec3 col = mix(horizon, midSky, pow(smoothstep(0.0, 0.32, h), 0.78));
+          col = mix(col, zenith, smoothstep(0.24, 0.92, h));
+
+          // Mie forward atmospheric scattering + crisp solar corona
+          float sunDot = max(dot(d, uSunDir), 0.0);
+          float daySunScale = (1.0 - uNightMix) * (1.0 - uOvercast * 0.84);
+          col += vec3(1.0, 0.84, 0.60) * pow(sunDot, 5.0) * 0.18 * daySunScale;
+          col += vec3(1.0, 0.90, 0.72) * pow(sunDot, 28.0) * 0.28 * daySunScale;
+          col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9975, 0.9996, sunDot) * 1.15 * daySunScale;
+
+          // Sub-pixel pinpoint twinkling starfield & crisp moon at Night (7 PM - 6:59 AM IST)
+          if (uNightMix > 0.05 && d.y > 0.01) {
+            float clearNight = uNightMix * (1.0 - uOvercast * 0.88);
+            vec2 starUv = (d.xz / (d.y + 0.42)) * 96.0;
+            vec2 sCell = floor(starUv);
+            vec2 sLocal = fract(starUv) - 0.5;
+            vec2 sJitter = (hash2(sCell) - 0.5) * 0.65;
+            float sSeed = hash(sCell + vec2(3.7, 9.2));
+            if (sSeed > 0.955) {
+              float distToStar = length(sLocal - sJitter);
+              float starPoint = smoothstep(0.09, 0.015, distToStar);
+              float twinkle = 0.68 + 0.32 * sin(uTime * 2.3 + sSeed * 120.0);
+              vec3 starTint = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.94, 0.84), fract(sSeed * 37.0));
+              col += starTint * starPoint * smoothstep(0.02, 0.25, d.y) * twinkle * clearNight * 0.92;
+            }
+            float moonHalo = pow(sunDot, 22.0) * 0.16 * clearNight;
+            float moonDisc = smoothstep(0.9986, 0.9993, dot(d, uSunDir)) * clearNight;
+            col += vec3(0.58, 0.74, 0.96) * moonHalo + vec3(0.94, 0.97, 1.0) * moonDisc * 1.15;
+          }
+
+          // Multi-layered shadowed alpine clouds with silver-lining rim scattering
+          if (d.y > 0.015) {
+            vec2 projUv = d.xz / (d.y + 0.18);
+            vec2 windUv = projUv * 0.92 + vec2(uTime * 0.0075, uTime * 0.0028);
+            float baseFbm = fbm(windUv * 1.8);
+            float detailFbm = noise(windUv * 4.4 + vec2(baseFbm * 0.8, -uTime * 0.003));
+            float cloudShape = baseFbm * 0.72 + detailFbm * 0.28;
+            float thresh = mix(0.60, 0.30, clamp(uCloudCoverage, 0.0, 1.0));
+            float cloudMask = smoothstep(thresh, thresh + 0.18, cloudShape) * smoothstep(0.015, 0.17, d.y);
+
+            // Directional lighting estimate along sun direction for realistic self-shadowed cloud bellies
+            float sunOffset = fbm((windUv + uSunDir.xz * 0.045) * 1.8);
+            float litEdge = clamp((cloudShape - sunOffset) * 3.8 + 0.55, 0.0, 1.0);
+            vec3 dayCloudDark = mix(vec3(0.56, 0.62, 0.70), vec3(0.32, 0.36, 0.43), uOvercast);
+            vec3 dayCloudLit = mix(vec3(0.95, 0.96, 0.98), vec3(0.54, 0.59, 0.66), uOvercast);
+            vec3 dayCloud = mix(dayCloudDark, dayCloudLit, litEdge);
+            dayCloud += vec3(0.24, 0.15, 0.07) * (pow(sunDot, 4.0) * 0.65 + uTwilight * 0.38) * (1.0 - uOvercast * 0.7);
+            vec3 nightCloud = mix(vec3(0.08, 0.12, 0.21), vec3(0.06, 0.08, 0.12), uOvercast);
+            vec3 cloudCol = mix(dayCloud, nightCloud, uNightMix);
+            float cloudAlpha = mix(0.62, 0.88, uOvercast);
+            col = mix(col, cloudCol, cloudMask * cloudAlpha);
+          }
+
+          col += vec3(0.76, 0.86, 1.0) * uLightning * 0.65;
+          if (d.y < 0.0) {
+            vec3 groundFade = mix(vec3(0.45, 0.5, 0.54), vec3(0.04, 0.07, 0.13), uNightMix);
+            col = mix(horizon, groundFade, clamp(-d.y * 4.0, 0.0, 1.0));
+          }
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.skyDomeMesh = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDomeMesh.frustumCulled = false;
+    this.scene.add(this.skyDomeMesh);
+
+    // Procedural Atmospheric PMREM IBL on hardware WebGL (natural sky+ground bounce)
+    if (!this.isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      const envSphere = new THREE.Mesh(
+        new THREE.SphereGeometry(20, 16, 12),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          vertexShader: `varying vec3 vPos; void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+          fragmentShader: `
+            varying vec3 vPos;
+            void main() {
+              float y = normalize(vPos).y;
+              vec3 sky = mix(vec3(0.7, 0.78, 0.86), vec3(0.24, 0.48, 0.78), clamp(y, 0.0, 1.0));
+              vec3 ground = vec3(0.22, 0.24, 0.18);
+              vec3 col = y >= 0.0 ? sky : mix(vec3(0.55, 0.6, 0.62), ground, clamp(-y * 1.4, 0.0, 1.0));
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `,
+        })
+      );
+      envScene.add(envSphere);
+      this.envRenderTarget = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      envSphere.geometry.dispose();
+      (envSphere.material as THREE.Material).dispose();
+      pmrem.dispose();
+    }
+
+    this.hemiLight = new THREE.HemisphereLight(0xb2d4f4, 0x3f3829, 0.68);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff0d6, 1.55);
     this.sunLight.position.set(120, 175, 95);
     this.sunLight.castShadow = !isLite && this.settings.shadowsEnabled;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = isLite ? 1024 : 1536;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 420;
     const d = 140;
@@ -704,6 +933,11 @@ export class GameEngine {
     this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    if (!isLite) {
+      this.muzzlePointLight = new THREE.PointLight(0xffb44c, 0, 16, 2);
+      this.scene.add(this.muzzlePointLight);
+    }
 
     this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.buildTerrain(isLite);
@@ -720,6 +954,8 @@ export class GameEngine {
     this.doors.forEach((door) => this.doorMap.set(door.id, door));
 
     this.initSnowSystem(isLite);
+    this.initRainSystem(isLite);
+    this.updateWeatherAtmosphere(10);
     this.initWildlife();
 
     const planeRig = createCargoPlaneGroup(!isLite, this.textures);
@@ -800,12 +1036,12 @@ export class GameEngine {
     );
     goldEdge.rotation.x = -Math.PI / 2;
     goldEdge.position.y = 0.092;
-    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 1.05, 11, 1.6);
+    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 0.95, 11, 1.6);
     sunsetRimLight.position.set(1.6, 2.3, 2.4);
-    const frontKeyLight = new THREE.PointLight(0xfff1de, 0.95, 12, 1.5);
-    frontKeyLight.position.set(-1.6, 2.45, -2.9);
-    const sideFillLight = new THREE.PointLight(0xcbe4ff, 0.52, 11, 1.5);
-    sideFillLight.position.set(2.0, 1.85, -2.4);
+    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.12, 12, 1.5);
+    frontKeyLight.position.set(-1.55, 2.42, -2.95);
+    const sideFillLight = new THREE.PointLight(0xcbe4ff, 0.62, 11, 1.5);
+    sideFillLight.position.set(2.05, 1.85, -2.45);
     pedGroup.add(roadPad, roadInner, goldEdge, sunsetRimLight, frontKeyLight, sideFillLight);
     pedGroup.visible = false;
     this.scene.add(pedGroup);
@@ -847,7 +1083,7 @@ export class GameEngine {
       this.tracers.push({ line, life: 0, active: false });
     }
 
-    const sparkGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+    const sparkGeo = new THREE.SphereGeometry(0.055, 6, 5);
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
     for (let i = 0; i < 24; i++) {
       const mesh = new THREE.Mesh(sparkGeo, sparkMat);
@@ -856,8 +1092,8 @@ export class GameEngine {
       this.sparks.push({ mesh, vel: new THREE.Vector3(), life: 0, active: false });
     }
 
-    const bloodGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
-    const bloodMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+    const bloodGeo = new THREE.SphereGeometry(0.06, 6, 5);
+    const bloodMat = new THREE.MeshBasicMaterial({ color: 0x991b1b });
     for (let i = 0; i < 28; i++) {
       const mesh = new THREE.Mesh(bloodGeo, bloodMat);
       mesh.visible = false;
@@ -866,7 +1102,6 @@ export class GameEngine {
     }
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
       this.initPostProcessing(width, height);
     }
   }
@@ -909,6 +1144,176 @@ export class GameEngine {
     });
     this.snowPoints = new THREE.Points(geo, mat);
     this.scene.add(this.snowPoints);
+  }
+
+  private initRainSystem(isLite: boolean): void {
+    const count = isLite ? 380 : 820;
+    this.rainPositions = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const rx = (Math.random() - 0.5) * 66;
+      const ry = Math.random() * 32;
+      const rz = (Math.random() - 0.5) * 66;
+      const b = i * 6;
+      this.rainPositions[b] = rx;
+      this.rainPositions[b + 1] = ry;
+      this.rainPositions[b + 2] = rz;
+      this.rainPositions[b + 3] = rx - 0.09;
+      this.rainPositions[b + 4] = ry - 1.05;
+      this.rainPositions[b + 5] = rz - 0.05;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xc8dff5,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(geo, mat);
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.scene.add(this.rainLines);
+  }
+
+  public setWeather(next: LiveWeatherState): void {
+    const wasNight = this.liveWeather.isNight;
+    this.liveWeather = refreshWeatherClock(next);
+    if (!wasNight && this.liveWeather.isNight && this.activeVehicleId) {
+      const veh = this.vehicleMeshes.get(this.activeVehicleId);
+      if (veh) veh.state.headlightsOn = true;
+    }
+  }
+
+  public getWeather(): LiveWeatherState {
+    return this.liveWeather;
+  }
+
+  private updateWeatherAtmosphere(dt: number): void {
+    this.weatherClockAccum += dt;
+    if (this.weatherClockAccum >= 5) {
+      this.weatherClockAccum = 0;
+      this.liveWeather = refreshWeatherClock(this.liveWeather);
+    }
+
+    const w = this.liveWeather;
+    const isNight = w.isNight;
+    const isStorm = w.condition === 'storm';
+    const isRain = w.condition === 'rain' || isStorm;
+    const isCloudy = w.condition === 'cloudy' || w.condition === 'snow' || isRain;
+    const isFog = w.condition === 'fog';
+
+    const targetNight = isNight ? 1.0 : 0.0;
+    const targetOvercast = isStorm ? 0.96 : isRain ? 0.82 : w.condition === 'snow' ? 0.72 : isCloudy ? 0.58 : isFog ? 0.45 : 0.0;
+    const hourF = w.istHour + w.istMinute / 60;
+    const targetTwilight = !isNight && (hourF < 8.2 || hourF >= 17.3) ? 0.62 : 0.0;
+
+    this.nightMixCur = THREE.MathUtils.damp(this.nightMixCur, targetNight, 1.8, dt);
+    this.overcastCur = THREE.MathUtils.damp(this.overcastCur, targetOvercast, 1.8, dt);
+
+    if (isStorm) {
+      this.nextLightningSec -= dt;
+      if (this.nextLightningSec <= 0) {
+        this.lightningFlash = 1.0;
+        this.nextLightningSec = 6 + Math.random() * 11;
+        gameAudio.playThunder(0.7);
+      }
+    }
+    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+
+    // Sun / Moon trajectory from real IST clock
+    let elev = 0.82;
+    let az = 0.65;
+    if (isNight) {
+      const nHours = hourF >= 19 ? hourF - 19 : hourF + 5;
+      const np = THREE.MathUtils.clamp(nHours / 12, 0.03, 0.97);
+      elev = Math.sin(np * Math.PI) * 0.78 + 0.28;
+      az = (np - 0.5) * 2.1;
+    } else {
+      const dp = THREE.MathUtils.clamp((hourF - 7) / 12, 0.03, 0.97);
+      elev = Math.sin(dp * Math.PI) * 1.1 + 0.18;
+      az = (dp - 0.5) * 2.3;
+    }
+    this.skyDirVec
+      .set(Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev))
+      .normalize();
+
+    // Target Fog Color & Density
+    const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
+    const dayFog = isStorm
+      ? new THREE.Color(0x556474)
+      : isRain
+      ? new THREE.Color(0x6d7f91)
+      : isFog
+      ? new THREE.Color(0xb6c4d0)
+      : isCloudy
+      ? new THREE.Color(0x97a8b8)
+      : new THREE.Color(0xb8cad8);
+    const nightFog = isRain
+      ? new THREE.Color(0x08101d)
+      : isFog
+      ? new THREE.Color(0x132033)
+      : new THREE.Color(0x0b1526);
+    const targetFogColor = dayFog.lerp(nightFog, this.nightMixCur);
+    this.fogColorCur.lerp(targetFogColor, Math.min(1, dt * 2.2));
+
+    const targetDensity = isFog
+      ? isLite
+        ? 0.0042
+        : 0.0038
+      : isRain
+      ? isLite
+        ? 0.0024
+        : 0.0021
+      : isCloudy
+      ? isLite
+        ? 0.0016
+        : 0.0014
+      : isNight
+      ? isLite
+        ? 0.00165
+        : 0.0014
+      : isLite
+      ? 0.00135
+      : 0.00095;
+    this.fogDensityCur = THREE.MathUtils.damp(this.fogDensityCur, targetDensity, 2.0, dt);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.fogColorCur);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.fogColorCur);
+      this.scene.fog.density = this.fogDensityCur;
+    }
+
+    // Light colors & intensities (keeping Night clearly visible for competitive gameplay)
+    const daySunCol = targetTwilight > 0.2 ? new THREE.Color(0xffd09b) : new THREE.Color(0xfff0d6);
+    const nightMoonCol = new THREE.Color(0x9ec0ff);
+    const targetLightCol = daySunCol.lerp(nightMoonCol, this.nightMixCur);
+    this.sunLight.color.lerp(targetLightCol, Math.min(1, dt * 2.5));
+
+    const daySunInt = isStorm ? 0.56 : isRain ? 0.68 : isCloudy ? 0.98 : isFog ? 0.82 : 1.56;
+    const nightMoonInt = isRain ? 0.36 : 0.50;
+    const targetSunInt = THREE.MathUtils.lerp(daySunInt, nightMoonInt, this.nightMixCur) + this.lightningFlash * 1.4;
+    this.sunLight.intensity = THREE.MathUtils.damp(this.sunLight.intensity, targetSunInt, 4.0, dt);
+
+    const dayHemiSky = isRain ? new THREE.Color(0x738599) : isCloudy ? new THREE.Color(0x9fb2c7) : new THREE.Color(0xb2d4f4);
+    const nightHemiSky = new THREE.Color(0x2d4878);
+    this.hemiLight.color.lerp(dayHemiSky.lerp(nightHemiSky, this.nightMixCur), Math.min(1, dt * 2.5));
+    const dayHemiGround = new THREE.Color(0x3f3829);
+    const nightHemiGround = new THREE.Color(0x141a24);
+    this.hemiLight.groundColor.lerp(dayHemiGround.lerp(nightHemiGround, this.nightMixCur), Math.min(1, dt * 2.5));
+    const targetHemiInt = THREE.MathUtils.lerp(isRain ? 0.74 : 0.68, 0.48, this.nightMixCur) + this.lightningFlash * 0.45;
+    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemiInt, 4.0, dt);
+
+    if (this.skyDomeMesh) {
+      const u = (this.skyDomeMesh.material as THREE.ShaderMaterial).uniforms;
+      u.uSunDir.value.copy(this.skyDirVec);
+      u.uNightMix.value = this.nightMixCur;
+      u.uOvercast.value = this.overcastCur;
+      u.uCloudCoverage.value = THREE.MathUtils.clamp(w.cloudCoverPct / 100, isCloudy ? 0.58 : 0.16, 0.98);
+      u.uTwilight.value = THREE.MathUtils.damp(u.uTwilight.value, targetTwilight, 1.8, dt);
+      u.uLightning.value = this.lightningFlash;
+    }
   }
 
   private initWildlife(): void {
@@ -956,17 +1361,17 @@ export class GameEngine {
       this.terrainHeights[i] = y;
 
       if (y < 0.8) {
-        col.setRGB(0.58, 0.54, 0.44);
+        col.setRGB(0.45, 0.42, 0.35);
       } else if (y > 27 || (z < -115 && y > 18.2)) {
-        col.setRGB(0.94, 0.97, 1.0);
+        col.setRGB(0.86, 0.89, 0.93);
       } else if (y > 22) {
-        col.setRGB(0.44, 0.46, 0.48);
+        col.setRGB(0.36, 0.38, 0.4);
       } else if (z > 135 && y < 6) {
-        col.setRGB(0.36, 0.62, 0.21);
+        col.setRGB(0.26, 0.39, 0.19);
       } else if (z < -80) {
-        col.setRGB(0.21, 0.46, 0.19);
+        col.setRGB(0.16, 0.31, 0.15);
       } else {
-        col.setRGB(0.24, 0.56, 0.20);
+        col.setRGB(0.18, 0.36, 0.16);
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -979,9 +1384,40 @@ export class GameEngine {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: this.textures.terrainDetail,
-      roughness: 0.9,
+      normalMap: this.textures.terrainNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.92,
       metalness: 0.02,
     });
+    mat.customProgramCacheKey = () => 'himachal_terrain_v2';
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = `varying vec3 vTerPos;\nvarying vec3 vTerNorm;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vTerPos = position;
+        vTerNorm = normal;`
+      );
+      shader.fragmentShader = `varying vec3 vTerPos;\nvarying vec3 vTerNorm;
+      float terHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float terNoise(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(terHash(i), terHash(i + vec2(1.0, 0.0)), f.x), mix(terHash(i + vec2(0.0, 1.0)), terHash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      ${shader.fragmentShader}`.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float macroA = terNoise(vTerPos.xz * 0.045);
+        float macroB = terNoise(vTerPos.xz * 0.16);
+        float strata = terNoise(vec2(vTerPos.y * 1.4, (vTerPos.x + vTerPos.z) * 0.18));
+        // Break up ground detail tiling naturally with earth & moss variance
+        vec3 soilTone = mix(vec3(0.84, 0.80, 0.72), vec3(1.08, 1.06, 0.98), macroA * 0.65 + macroB * 0.35);
+        diffuseColor.rgb *= soilTone;
+        // Exposed granite cliff faces on steep slopes (eliminates stretched green hills!)
+        float slopeRock = smoothstep(0.84, 0.56, vTerNorm.y);
+        vec3 cliffCol = mix(vec3(0.26, 0.25, 0.24), vec3(0.42, 0.40, 0.38), strata);
+        diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeRock * 0.86);`
+      );
+    };
     this.terrainMesh = new THREE.Mesh(geo, mat);
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
@@ -989,12 +1425,29 @@ export class GameEngine {
     const waterGeo = new THREE.PlaneGeometry(700, 700, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      roughness: 0.14,
-      metalness: 0.35,
+      color: 0x165363,
+      normalMap: this.textures.waterNormal,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.10,
+      metalness: 0.48,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.86,
     });
+    waterMat.customProgramCacheKey = () => 'beas_water_v2';
+    waterMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaterTime = { value: 0 };
+      waterMat.userData.uWaterTime = shader.uniforms.uWaterTime;
+      shader.vertexShader = `varying vec3 vWaterPos;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>\nvWaterPos = position;`
+      );
+      shader.fragmentShader = `uniform float uWaterTime;\nvarying vec3 vWaterPos;\n${shader.fragmentShader}`.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float waveShad = sin(vWaterPos.x * 0.42 + uWaterTime * 1.9) * cos(vWaterPos.z * 0.36 - uWaterTime * 1.4);
+        diffuseColor.rgb = mix(vec3(0.05, 0.24, 0.31), vec3(0.11, 0.37, 0.44), 0.5 + 0.5 * waveShad);`
+      );
+    };
     this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.waterMesh.position.y = WATER_LEVEL;
     this.scene.add(this.waterMesh);
@@ -1010,7 +1463,7 @@ export class GameEngine {
     this.activeScope = next.hudExtras.activeScope;
     if (this.renderer) {
       const bright = THREE.MathUtils.clamp(next.graphics.brightness / 100, 0.5, 1.5);
-      this.renderer.toneMappingExposure = 0.72 + bright * 0.22;
+      this.renderer.toneMappingExposure = 0.76 + bright * 0.22;
     }
     this.applyQualitySettings();
     if (!this.settings.peekEnabled) {
@@ -1036,7 +1489,7 @@ export class GameEngine {
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (this.scene) {
-      this.scene.fog = new THREE.FogExp2(0x7ab8ea, isLite ? 0.0013 : 0.00075);
+      this.scene.fog = new THREE.FogExp2(this.fogColorCur.getHex(), this.fogDensityCur);
     }
     if (this.sunLight) {
       this.sunLight.castShadow = shadowsOn;
@@ -1151,7 +1604,7 @@ export class GameEngine {
       focus === 'face'
         ? { dist: 1.55, height: 1.65, camXOff: 0.02, lookXOff: 0.0, lookYOff: 1.54, fov: 44 }
         : focus === 'weapon'
-        ? { dist: 2.05, height: 1.24, camXOff: -0.32, lookXOff: 0.08, lookYOff: 1.12, fov: 48 }
+        ? { dist: 1.85, height: 1.24, camXOff: -0.18, lookXOff: 0.04, lookYOff: 1.15, fov: 46 }
         : focus === 'pet'
         ? { dist: 2.1, height: 0.88, camXOff: 0.62, lookXOff: 0.78, lookYOff: 0.44, fov: 48 }
         : focus === 'wide'
@@ -1560,7 +2013,7 @@ export class GameEngine {
     this.planeYaw = route.yaw;
     this.planeProgress = isTdm || isTraining ? 1 : 0;
     this.planeX = route.startX;
-    this.planeY = 98;
+    this.planeY = 112;
     this.planeZ = route.startZ;
 
     this.tdmBlueScore = 0;
@@ -1618,10 +2071,14 @@ export class GameEngine {
       this.py = this.walkSurfaceHeightAt(this.px, this.pz);
       this.yaw = 0;
     }
+    this.visualPy = this.py;
 
     this.inPlane = !isTdm && !isTraining && this.matchPhase === 'plane';
     this.localJumpedFromPlane = false;
     this.planeEnteredAtSec = this.inPlane ? this.elapsedSec : -10;
+    this.lastPlaneJumpMs = 0;
+    this.lastDoorToggleMs = 0;
+    this.pendingDoorLocks.clear();
     this.freefalling = false;
     this.parachuting = false;
     this.posture = 'stand';
@@ -1682,11 +2139,13 @@ export class GameEngine {
       this.weaponSlots = { slot1: primary1, slot2: primary2, slot3: 'p92' };
       this.activeSlot = 1;
       this.weapon = primary1;
-      this.armor = 100;
-      this.vestLevel = 3;
-      this.helmetLevel = 3;
-      this.helmetHp = 100;
-      this.bagLevel = 3;
+      const gearLvl = isTraining ? 3 : 2;
+      const gearHp = isTraining ? 100 : 75;
+      this.armor = gearHp;
+      this.vestLevel = gearLvl;
+      this.helmetLevel = gearLvl;
+      this.helmetHp = gearHp;
+      this.bagLevel = gearLvl;
       this.availableAttachments = new Set(ATTACHMENT_CATALOG.map((a) => a.id));
       this.attachments = {
         optic: params.attachments?.optic ?? 'red_dot',
@@ -1710,7 +2169,7 @@ export class GameEngine {
       this.reserveAmmo = isTraining ? 999 : 400;
       this.localRig.setUnarmed(false);
       this.localRig.setWeaponVisual(primary1, this.attachments);
-      this.localRig.setGearLevels(3, 3, 3, true);
+      this.localRig.setGearLevels(gearLvl, gearLvl, gearLvl, true);
     }
     this.localRig.setKnockState(false);
     this.localRig.setPosture('stand');
@@ -1738,6 +2197,7 @@ export class GameEngine {
     this.nearbyFootprints = [];
     this.lastKillEvent = null;
     this.damageFlashSec = 0;
+    this.lastLocalHealMs = 0;
     this.matchElapsedSec = 0;
     this.autoOpenedDoors.clear();
 
@@ -1935,15 +2395,17 @@ export class GameEngine {
       const choices = landKindsByZone[dz.id] ?? ['thar', 'uaz_closed', 'buggy'];
       for (let k = 0; k < 2; k++) {
         const kind = choices[k % choices.length];
-        const x = dz.x + (k === 0 ? 24 : -22);
-        const z = dz.z + (k === 0 ? -20 : 22);
+        const rawX = dz.x + (k === 0 ? 18 : -16);
+        const rawZ = dz.z + (k === 0 ? -14 : 16);
+        const safePos = this.resolveEntityCollisions(rawX, rawZ, surfaceHeightAt(rawX, rawZ), 2.3);
+        const y = this.walkSurfaceHeightAt(safePos.x, safePos.z);
         this.upsertVehicle(
           this.buildDefaultVehicleState(
             `off_veh_${idx++}`,
             kind,
-            x,
-            surfaceHeightAt(x, z),
-            z,
+            safePos.x,
+            y,
+            safePos.z,
             ((zi + k) * 0.9) % (Math.PI * 2)
           )
         );
@@ -2355,9 +2817,22 @@ export class GameEngine {
 
   public syncDoorFromServer(doorId: string, open: boolean): void {
     const door = this.doorMap.get(doorId);
-    if (door) {
-      door.open = open;
+    if (!door) return;
+    const now = performance.now();
+    const lock = this.pendingDoorLocks.get(doorId);
+    if (lock) {
+      if (open === lock.open || now >= lock.untilMs) {
+        this.pendingDoorLocks.delete(doorId);
+      } else {
+        // Ignore stale in-flight snapshot that disagrees with our recent toggle
+        return;
+      }
     }
+    if (!door.open && open) {
+      const dot = (this.px - door.doorX) * door.localPlusZX + (this.pz - door.doorZ) * door.localPlusZZ;
+      door.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
+    }
+    door.open = open;
   }
 
   private clearTrainingDummies(): void {
@@ -2365,9 +2840,86 @@ export class GameEngine {
       this.scene.remove(d.group);
     }
     this.trainingDummies = [];
+    for (const p of this.trainingProps) {
+      this.scene.remove(p);
+    }
+    this.trainingProps = [];
+  }
+
+  private buildTrainingTargetStand(moving: boolean): THREE.Group {
+    const group = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62, metalness: 0.5 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.65), steelMat);
+    base.position.y = 0.04;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.45, 8), steelMat);
+    post.position.y = 0.74;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.74, 0.92, 0.14),
+      new THREE.MeshStandardMaterial({ color: moving ? 0xd97706 : 0xe2e8f0, roughness: 0.55 })
+    );
+    body.position.y = 1.24;
+    const ringOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.24, 0.16, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 })
+    );
+    ringOuter.rotation.x = Math.PI / 2;
+    ringOuter.position.set(0, 1.28, 0.01);
+    const ringInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.17, 14),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
+    );
+    ringInner.rotation.x = Math.PI / 2;
+    ringInner.position.set(0, 1.28, 0.012);
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.34, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 })
+    );
+    head.position.y = 1.88;
+    group.add(base, post, body, ringOuter, ringInner, head);
+    return group;
+  }
+
+  private buildTrainingRangeBayProps(): THREE.Group {
+    const bay = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.82 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.62 });
+    const laneMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0x857458, roughness: 0.92 });
+    const anchorY = this.walkSurfaceHeightAt(0, -14);
+
+    // Firing line shelter canopy just behind/above player spawn at (0, -14)
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(16, 0.24, 4.2), canopyMat);
+    roof.position.set(0, anchorY + 3.4, -15.5);
+    bay.add(roof);
+    for (const px of [-7.4, 0, 7.4]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.4, 0.28), woodMat);
+      p.position.set(px, anchorY + 1.7, -17.2);
+      bay.add(p);
+    }
+
+    // Firing benches & tactical lane distance posts
+    for (const bx of [-4.5, 0, 4.5]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.95, 0.8), sandMat);
+      bench.position.set(bx, anchorY + 0.48, -19.5);
+      bay.add(bench);
+    }
+    for (const dz of [-28, -42, -56, -72]) {
+      const ly = this.walkSurfaceHeightAt(-13.5, dz);
+      const ry = this.walkSurfaceHeightAt(13.5, dz);
+      const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.35, 8), laneMat);
+      lPost.position.set(-13.5, ly + 0.68, dz);
+      const rPost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 1.35, 8), laneMat);
+      rPost.position.set(13.5, ry + 0.68, dz);
+      bay.add(lPost, rPost);
+    }
+    return bay;
   }
 
   private spawnTrainingTargets(): void {
+    const bayProps = this.buildTrainingRangeBayProps();
+    this.scene.add(bayProps);
+    this.trainingProps.push(bayProps);
+
     const specs = [
       { id: 'td_1', x: -6, z: -28, moving: false },
       { id: 'td_2', x: 6, z: -28, moving: false },
@@ -2379,23 +2931,7 @@ export class GameEngine {
       { id: 'td_8', x: 14, z: -64, moving: true },
     ];
     for (const sp of specs) {
-      const group = new THREE.Group();
-      const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.1, 0.1, 1.3, 8),
-        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
-      );
-      post.position.y = 0.65;
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 0.9, 0.25),
-        new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 })
-      );
-      body.position.y = 1.25;
-      const head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
-      );
-      head.position.y = 1.9;
-      group.add(post, body, head);
+      const group = this.buildTrainingTargetStand(sp.moving);
       const y = this.walkSurfaceHeightAt(sp.x, sp.z);
       group.position.set(sp.x, y, sp.z);
       this.scene.add(group);
@@ -2408,6 +2944,150 @@ export class GameEngine {
         phase: Math.random() * Math.PI * 2,
       });
     }
+  }
+
+  public getMapPreviewUrls(district: HimachalDistrict): Record<GameModeVariant, string> {
+    const out = {} as Record<GameModeVariant, string>;
+    if (!this.renderer || !this.scene) return out;
+
+    const width = 384;
+    const height = 216;
+    if (!this.previewRenderTarget) {
+      this.previewRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+      });
+    }
+    if (!this.previewCamera) {
+      this.previewCamera = new THREE.PerspectiveCamera(48, width / height, 0.5, 900);
+    }
+
+    const prevLocalVis = this.localRig?.root.visible ?? false;
+    const prevShowcaseVis = this.lobbyShowcaseGroup?.visible ?? false;
+    const prevPetVis = this.lobbyPetRig?.root.visible ?? false;
+    const prevGarageVis = this.lobbyGarageRig?.root.visible ?? false;
+    const prevSkyPos = this.skyDomeMesh ? this.skyDomeMesh.position.clone() : null;
+    const prevRenderTarget = this.renderer.getRenderTarget();
+
+    let tempTrainingGroup: THREE.Group | null = null;
+    const variants: GameModeVariant[] = ['classic', 'tdm_warehouse', 'tdm_hangar', 'tdm_ruins', 'training'];
+    const weatherTag = `${this.liveWeather.isNight ? 'n' : 'd'}_${this.liveWeather.condition}`;
+
+    try {
+      if (this.localRig) this.localRig.root.visible = false;
+      if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
+      if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+      if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return out;
+
+      const pixels = new Uint8Array(width * height * 4);
+      const imageData = ctx.createImageData(width, height);
+      const gammaLut = new Uint8Array(256);
+      for (let i = 0; i < 256; i++) {
+        gammaLut[i] = Math.min(255, Math.round(Math.pow(i / 255, 1 / 2.12) * 255));
+      }
+
+      for (const variant of variants) {
+        const cacheKey = `${variant}_${variant === 'classic' ? district : 'arena'}_${weatherTag}`;
+        const cached = this.mapPreviewCache.get(cacheKey);
+        if (cached) {
+          out[variant] = cached;
+          continue;
+        }
+
+        if (variant === 'classic') {
+          const dz = HIMACHAL_DROP_ZONES.find((d) => d.id === district) ?? HIMACHAL_DROP_ZONES[0];
+          const cy = groundHeightAt(dz.x, dz.z);
+          this.previewCamera.position.set(dz.x + 28, cy + 25, dz.z + 34);
+          this.previewCamera.lookAt(dz.x, cy + 3.5, dz.z);
+        } else if (variant === 'tdm_warehouse') {
+          const cy = groundHeightAt(-176, 36);
+          this.previewCamera.position.set(-176 + 22, cy + 16.5, 36 + 26);
+          this.previewCamera.lookAt(-176, cy + 3.2, 36);
+        } else if (variant === 'tdm_hangar') {
+          const cy = groundHeightAt(168, -152);
+          this.previewCamera.position.set(168 + 31, cy + 14.5, -152 - 22);
+          this.previewCamera.lookAt(168 + 6, cy + 4.2, -152 - 6);
+        } else if (variant === 'tdm_ruins') {
+          const cy = groundHeightAt(0, -12);
+          this.previewCamera.position.set(19, cy + 12.5, -12 + 23);
+          this.previewCamera.lookAt(0, cy + 2.0, -12 - 8);
+        } else {
+          if (this.trainingDummies.length === 0) {
+            tempTrainingGroup = new THREE.Group();
+            tempTrainingGroup.add(this.buildTrainingRangeBayProps());
+            const previewTargets = [
+              { x: -6, z: -28, moving: false },
+              { x: 6, z: -28, moving: false },
+              { x: -10, z: -40, moving: true },
+              { x: 10, z: -40, moving: true },
+              { x: -4, z: -56, moving: false },
+              { x: 4, z: -56, moving: true },
+            ];
+            for (const pt of previewTargets) {
+              const t = this.buildTrainingTargetStand(pt.moving);
+              t.position.set(pt.x, this.walkSurfaceHeightAt(pt.x, pt.z), pt.z);
+              tempTrainingGroup.add(t);
+            }
+            this.scene.add(tempTrainingGroup);
+          }
+          const cy = groundHeightAt(0, -14);
+          this.previewCamera.position.set(8.5, cy + 6.2, -8);
+          this.previewCamera.lookAt(0, cy + 1.4, -42);
+        }
+
+        if (this.skyDomeMesh) {
+          this.skyDomeMesh.position.set(this.previewCamera.position.x, 0, this.previewCamera.position.z);
+        }
+        this.renderer.setRenderTarget(this.previewRenderTarget);
+        this.renderer.clear();
+        this.renderer.render(this.scene, this.previewCamera);
+        this.renderer.readRenderTargetPixels(this.previewRenderTarget, 0, 0, width, height, pixels);
+
+        if (tempTrainingGroup) {
+          this.scene.remove(tempTrainingGroup);
+          tempTrainingGroup = null;
+        }
+
+        const dst = imageData.data;
+        const rowStride = width * 4;
+        for (let y = 0; y < height; y++) {
+          const srcRow = (height - 1 - y) * rowStride;
+          const dstRow = y * rowStride;
+          for (let x = 0; x < width; x++) {
+            const si = srcRow + x * 4;
+            const di = dstRow + x * 4;
+            dst[di] = gammaLut[pixels[si]];
+            dst[di + 1] = gammaLut[pixels[si + 1]];
+            dst[di + 2] = gammaLut[pixels[si + 2]];
+            dst[di + 3] = 255;
+          }
+        }
+        ctx.putImageData(imageData, 0, 0);
+        const url = canvas.toDataURL('image/jpeg', 0.85);
+        this.mapPreviewCache.set(cacheKey, url);
+        out[variant] = url;
+      }
+    } catch {
+      // Fallback safely if offscreen readback fails
+    } finally {
+      if (tempTrainingGroup) this.scene.remove(tempTrainingGroup);
+      if (this.localRig) this.localRig.root.visible = prevLocalVis;
+      if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = prevShowcaseVis;
+      if (this.lobbyPetRig) this.lobbyPetRig.root.visible = prevPetVis;
+      if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = prevGarageVis;
+      if (this.skyDomeMesh && prevSkyPos) this.skyDomeMesh.position.copy(prevSkyPos);
+      this.renderer.setRenderTarget(prevRenderTarget);
+    }
+
+    return out;
   }
 
   private spawnTdmBots(cx: number, cz: number): void {
@@ -2432,7 +3112,10 @@ export class GameEngine {
         z: bz,
         yaw: -Math.PI / 2,
         hp: 100,
-        armor: 50,
+        armor: 75,
+        vestLevel: 2,
+        helmetLevel: 2,
+        helmetHp: 75,
         alive: true,
         knocked: false,
         bleedHp: 100,
@@ -2469,7 +3152,10 @@ export class GameEngine {
         z: rz,
         yaw: Math.PI / 2,
         hp: 100,
-        armor: 50,
+        armor: 75,
+        vestLevel: 2,
+        helmetLevel: 2,
+        helmetHp: 75,
         alive: true,
         knocked: false,
         bleedHp: 100,
@@ -2508,7 +3194,7 @@ export class GameEngine {
         const pool = ALL_SKIN_CATALOG.filter(
           (s) => s.category === cat && ((s.unlockLevel ?? 1) <= Math.max(8, this.localLevel + 10) || this.localLevel >= 36)
         );
-        return pool.length > 0 ? pool[(seed + offset) % pool.length].id : DEFAULT_EQUIPPED_SKINS[cat];
+        return pool.length > 0 ? pool[(seed + offset) % pool.length].id : DEFAULT_EQUIPPED_SKINS[cat] ?? 'veh_factory';
       };
       return {
         outfit: pick('outfit', 1),
@@ -2552,7 +3238,10 @@ export class GameEngine {
         z: safeWarm.z,
         yaw: warmAng,
         hp: 100,
-        armor: tier.botArmor,
+        armor: 0,
+        vestLevel: 0,
+        helmetLevel: 0,
+        helmetHp: 0,
         alive: true,
         knocked: false,
         bleedHp: 100,
@@ -2612,6 +3301,9 @@ export class GameEngine {
     if (snapshot.airdrops) {
       this.syncAirDropsFromServer(snapshot.airdrops);
     }
+    if (snapshot.weather) {
+      this.setWeather(snapshot.weather);
+    }
     this.matchElapsedSec = snapshot.elapsedSec;
     this.aliveCount = snapshot.aliveCount;
     this.totalCount = snapshot.totalCount;
@@ -2637,7 +3329,12 @@ export class GameEngine {
       return;
     }
     if (me) {
-      this.hp = me.knocked ? me.hp : Math.min(this.hp, me.hp);
+      const recentLocalHeal = performance.now() - this.lastLocalHealMs < 650;
+      this.hp = me.knocked
+        ? me.hp
+        : recentLocalHeal
+        ? Math.max(this.hp, me.hp)
+        : Math.min(this.hp, me.hp);
       this.knocked = me.knocked;
       this.bleedHp = me.bleedHp;
       this.localRig.setKnockState(this.knocked);
@@ -2662,7 +3359,11 @@ export class GameEngine {
         this.posture = 'stand';
         this.localRig.setPosture('stand');
       }
-      if (this.inPlane && !me.inPlane && snapshot.matchPhase === 'plane') {
+      const serverPastLock = snapshot.planeProgress * PLANE_DURATION_SEC >= PLANE_JUMP_LOCK_SEC;
+      const shouldAutoEject =
+        snapshot.planeProgress >= 0.99 ||
+        (this.elapsedSec - this.planeEnteredAtSec > 2.5 && serverPastLock);
+      if (this.inPlane && !me.inPlane && snapshot.matchPhase === 'plane' && shouldAutoEject) {
         // Auto-ejected at 1400m end of route
         this.inPlane = false;
         this.localJumpedFromPlane = true;
@@ -2670,6 +3371,7 @@ export class GameEngine {
         this.parachuting = true;
         this.px = THREE.MathUtils.clamp(this.planeX, -255, 255);
         this.py = this.planeY - 4;
+        this.visualPy = this.py;
         this.pz = THREE.MathUtils.clamp(this.planeZ, -255, 255);
         this.localRig.root.visible = true;
         this.localRig.setParachuteOpen(true);
@@ -2696,6 +3398,7 @@ export class GameEngine {
     bleedHp = 100,
     fromId?: string
   ): void {
+    this.lastLocalHealMs = 0;
     this.hp = hp;
     this.armor = armor;
     this.knocked = knocked;
@@ -2723,12 +3426,13 @@ export class GameEngine {
     this.cameraShake = Math.max(this.cameraShake, 0.35);
   }
 
-  public triggerOnlineKillEffect(victim: string, weapon: string, victimId?: string): void {
+  public triggerOnlineKillEffect(victim: string, weapon: string, victimId?: string, headshot?: boolean): void {
     this.lastKillEvent = {
       id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       victim,
       weapon,
-      headshot: this.hitmarkerState === 'head',
+      headshot: headshot ?? this.hitmarkerState === 'head',
+      knocked: false,
       timestamp: Date.now(),
     };
     gameAudio.playKillConfirm();
@@ -2741,6 +3445,18 @@ export class GameEngine {
         this.spawnGroundBloodPool(target.x, target.z);
       }
     }
+  }
+
+  public triggerOnlineKnockEffect(victim: string, weapon: string, headshot?: boolean): void {
+    this.lastKillEvent = {
+      id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      victim,
+      weapon,
+      headshot: Boolean(headshot),
+      knocked: true,
+      timestamp: Date.now(),
+    };
+    gameAudio.playHitmarker(Boolean(headshot));
   }
 
   public spawnArtilleryVisual(x: number, y: number, z: number): void {
@@ -3119,7 +3835,7 @@ export class GameEngine {
     this.activeSlot = slot;
     this.weapon = slotWep;
     this.localRig.setUnarmed(false);
-    this.localRig.setWeaponVisual(slotWep);
+    this.localRig.setWeaponVisual(slotWep, this.attachments);
     this.reloadTimerMs = 0;
     this.scoped = false;
     gsap.fromTo(
@@ -3179,10 +3895,13 @@ export class GameEngine {
     if (!force && this.planeProgress * PLANE_SEC < PLANE_JUMP_LOCK_SEC) return;
     this.inPlane = false;
     this.localJumpedFromPlane = true;
+    this.lastPlaneJumpMs = performance.now();
+    this.heldKeys.delete('Space');
     this.freefalling = true;
     this.parachuting = false;
     this.px = this.planeX;
     this.py = this.planeY - 3.5;
+    this.visualPy = this.py;
     this.pz = this.planeZ;
     this.vy = -10;
     this.posture = 'stand';
@@ -3198,6 +3917,7 @@ export class GameEngine {
 
   public openParachute(): void {
     if (this.mode !== 'playing' || !this.freefalling || this.parachuting) return;
+    if (performance.now() - this.lastPlaneJumpMs < 380) return;
     this.freefalling = false;
     this.parachuting = true;
     this.vy = -6;
@@ -3318,6 +4038,10 @@ export class GameEngine {
       this.painkillers -= 1;
       this.boost = Math.min(100, this.boost + 60);
     }
+    if (!this.isOffline) {
+      this.lastLocalHealMs = performance.now();
+      this.callbacks.sendWsMessage?.({ type: 'heal', hp: Math.round(this.hp) });
+    }
     gameAudio.playPickup();
     this.emitHudNow();
   }
@@ -3401,7 +4125,10 @@ export class GameEngine {
       for (const [ox, oz] of candidates) {
         const res = this.moveWithCollisions(this.px, this.pz, ox, oz, this.py, 0.58);
         const disp = Math.hypot(res.x - this.px, res.z - this.pz);
-        if (disp > bestScore && disp >= Math.hypot(ox, oz) * 0.72) {
+        const clearPath =
+          disp < 0.25 ||
+          this.hasLineOfSight(this.px, this.py + 1.1, this.pz, res.x, this.py + 1.1, res.z);
+        if (clearPath && disp > bestScore && disp >= Math.hypot(ox, oz) * 0.72) {
           bestScore = disp;
           bestPos = res;
           break;
@@ -3429,23 +4156,45 @@ export class GameEngine {
       this.pz = nearby.z;
       this.yaw = nearby.yaw + Math.PI;
       this.localRig.root.visible = false;
+      if (this.liveWeather.isNight) {
+        nearby.headlightsOn = true;
+      }
       gameAudio.playPickup();
     }
   }
 
-  public toggleNearbyDoor(doorOverride?: InteractiveDoor, openerX = this.px, openerZ = this.pz): boolean {
+  public toggleNearbyDoor(
+    doorOverride?: InteractiveDoor,
+    openerX = this.px,
+    openerZ = this.pz,
+    fromAuto = false
+  ): boolean {
+    const now = performance.now();
+    if (!fromAuto && now - this.lastDoorToggleMs < 220) return false;
     const door = doorOverride ?? this.findNearestDoor();
     if (!door) return false;
+    if (!fromAuto) {
+      this.lastDoorToggleMs = now;
+      // Prevent autoOpenDoors from fighting manual door toggles while standing in range
+      this.autoOpenedDoors.add(door.id);
+    }
     door.open = !door.open;
     if (door.open) {
       // 2-way smart hinge: always swing AWAY from whoever opens it (inside or outside)
       const dot = (openerX - door.doorX) * door.localPlusZX + (openerZ - door.doorZ) * door.localPlusZZ;
       door.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
+    } else if (Math.hypot(this.px - door.doorX, this.pz - door.doorZ) < 1.35) {
+      // Safely push player just clear of the closing door leaf so they never get wedged inside
+      const safe = this.resolveEntityCollisions(this.px, this.pz, this.py, 0.58);
+      this.px = safe.x;
+      this.pz = safe.z;
     }
+    this.pendingDoorLocks.set(door.id, { open: door.open, untilMs: now + 1200 });
     gameAudio.playDoorToggle(door.open);
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'door:toggle', doorId: door.id, open: door.open });
     }
+    this.emitHudNow();
     return true;
   }
 
@@ -3519,6 +4268,7 @@ export class GameEngine {
 
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'airdrop:claim', dropId: drop.id });
+      this.syncOnlineGear();
     }
   }
 
@@ -3535,7 +4285,7 @@ export class GameEngine {
     let bestD = 4.5;
     for (const d of this.doors) {
       const dist = Math.hypot(d.doorX - this.px, d.doorZ - this.pz);
-      if (dist < bestD && Math.abs(this.py - (d.doorY - 1.2)) < 3.4) {
+      if (dist < bestD && Math.abs(this.py - (d.doorY - 1.2)) < 2.15) {
         bestD = dist;
         best = d;
       }
@@ -3620,6 +4370,7 @@ export class GameEngine {
         this.vestLevel = lvl;
         this.armor = Math.max(this.armor, maxArm);
         this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+        this.syncOnlineGear();
       }
     } else if (k === 'helmet1' || k === 'helmet2' || k === 'helmet3' || k === 'helmet') {
       const lvl = k === 'helmet3' ? 3 : k === 'helmet2' ? 2 : k === 'helmet1' ? 1 : Math.max(this.helmetLevel, 2);
@@ -3628,6 +4379,7 @@ export class GameEngine {
         this.helmetLevel = lvl;
         this.helmetHp = Math.max(this.helmetHp, maxH);
         this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+        this.syncOnlineGear();
       }
     } else if (k === 'ammo') {
       this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + 60);
@@ -3646,14 +4398,27 @@ export class GameEngine {
       this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
     } else if (k === 'scope4x') {
       this.hasScope4x = true;
+      this.availableAttachments.add('scope_4x');
+      this.attachments.optic = 'scope_4x';
+      this.syncScopeAndModsFromAttachments();
       this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, true);
     } else if (k === 'comp') {
       this.hasComp = true;
+      this.availableAttachments.add('compensator');
+      this.attachments.muzzle = 'compensator';
+      this.syncScopeAndModsFromAttachments();
     } else if (k === 'extmag') {
       this.hasExtMag = true;
+      this.availableAttachments.add('ext_mag');
+      this.attachments.magazine = 'ext_mag';
+      this.syncScopeAndModsFromAttachments();
       if (this.getArmedWeapon()) {
         this.mags[this.weapon] = this.getEffectiveMagSize(this.weapon);
       }
+    } else if (k === 'jerrycan') {
+      this.jerryCans = Math.min(4, this.jerryCans + 1);
+    } else if (k === 'repairkit') {
+      this.repairKits = Math.min(4, this.repairKits + 1);
     } else if (k === 'death_box') {
       const dl = node.deathLoot;
       if (dl) {
@@ -3665,6 +4430,7 @@ export class GameEngine {
           this.bagLevel = Math.min(3, dl.bagLevel);
         }
         this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+        this.syncOnlineGear();
         if (dl.weapon) {
           this.equipPickedUpWeapon(dl.weapon);
         }
@@ -3674,6 +4440,17 @@ export class GameEngine {
       this.equipPickedUpWeapon(picked);
       if (picked !== 'knife') {
         this.reserveAmmo = Math.min(caps.maxAmmo, this.reserveAmmo + 45);
+      }
+    } else {
+      const attSpec = getAttachmentSpec(k as AttachmentId);
+      if (attSpec) {
+        this.availableAttachments.add(attSpec.id);
+        this.attachments[attSpec.slot] = attSpec.id;
+        this.syncScopeAndModsFromAttachments();
+        const armed = this.getArmedWeapon();
+        if (armed) {
+          this.localRig.setWeaponVisual(armed, this.attachments);
+        }
       }
     }
   }
@@ -3873,19 +4650,17 @@ export class GameEngine {
     const postureMult = this.posture === 'prone' ? 0.48 : this.posture === 'crouch' ? 0.72 : 1.0;
     this.cameraShake = Math.max(
       this.cameraShake,
-      (spec.category === 'Sniper' ? 0.36 : spec.category === 'Shotgun' ? 0.28 : 0.1) * recoilMult * postureMult
+      (isSniperCategory(spec.category) ? 0.36 : isShotgunCategory(spec.category) ? 0.28 : 0.1) * recoilMult * postureMult
     );
     this.muzzleTimer = 0.05;
-    const kick = spec.category === 'Sniper' ? 0.08 : spec.category === 'Shotgun' ? 0.065 : 0.032;
+    const kick = isSniperCategory(spec.category) ? 0.08 : isShotgunCategory(spec.category) ? 0.065 : 0.032;
     gsap.fromTo(
       this.weaponSpringState,
       { recoilZ: -kick, recoilPitch: -kick * 2.4 },
       { recoilZ: 0, recoilPitch: 0, duration: 0.16, ease: 'power2.out', overwrite: 'auto' }
     );
-    this.triggerHaptic(spec.category === 'Sniper' ? 45 : 18, 'shooting');
-    gameAudio.playGunshot(
-      spec.category === 'Sniper' ? 'kar98k' : armed === 'akm47' ? 'akm47' : 'm416lite'
-    );
+    this.triggerHaptic(isSniperCategory(spec.category) ? 45 : 18, 'shooting');
+    gameAudio.playGunshot(armed, this.attachments.muzzle === 'suppressor');
 
     const pellets = spec.pellets ?? 1;
     this.camera.getWorldPosition(_rayOrig);
@@ -3895,10 +4670,6 @@ export class GameEngine {
       !this.freefalling &&
       !this.parachuting &&
       !this.activeVehicleId;
-    const minRayT =
-      !isFppGround && !this.scoped
-        ? Math.max(0.15, Math.hypot(this.px - _rayOrig.x, this.pz - _rayOrig.z) - 0.65)
-        : 0.08;
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const playerEyeX = this.px + cosY * (this.peekLean * 0.52);
@@ -3914,6 +4685,15 @@ export class GameEngine {
       _rayDir.z += (Math.random() - 0.5) * spread;
       _rayDir.normalize();
 
+      const camPlayerT = Math.max(
+        0,
+        (playerEyeX - _rayOrig.x) * _rayDir.x +
+          (playerEyeY - _rayOrig.y) * _rayDir.y +
+          (playerEyeZ - _rayOrig.z) * _rayDir.z
+      );
+      const obstacleMinT = isFppGround || this.scoped ? 0.08 : Math.max(0.08, camPlayerT + 0.12);
+      const targetMinT = isFppGround || this.scoped ? 0.08 : Math.max(0.08, camPlayerT - 0.65);
+
       const obstacleDist = this.raycastWorldObstacle(
         _rayOrig.x,
         _rayOrig.y,
@@ -3921,8 +4701,8 @@ export class GameEngine {
         _rayDir.x,
         _rayDir.y,
         _rayDir.z,
-        spec.range,
-        minRayT
+        spec.range + obstacleMinT,
+        obstacleMinT
       );
 
       let hitId: string | null = null;
@@ -3932,8 +4712,8 @@ export class GameEngine {
       let hitDummy = false;
 
       const enemyList = this.isOffline ? this.offlineBots : this.remoteActors;
-      const bodyRadius = this.settings.basic.aimAssist ? 0.86 : 0.7;
-      const headRadius = this.settings.basic.aimAssist ? 0.54 : 0.44;
+      const bodyRadius = this.settings.basic.aimAssist ? 0.88 : 0.72;
+      const headRadius = this.settings.basic.aimAssist ? 0.54 : 0.45;
       const bodyConeSq = bodyRadius * bodyRadius;
       const headConeSq = headRadius * headRadius;
 
@@ -3942,19 +4722,19 @@ export class GameEngine {
         const sphereHeights: Array<{ h: number; isHead: boolean }> =
           a.knocked || a.posture === 'prone'
             ? [
-                { h: 0.32, isHead: false },
-                { h: 0.58, isHead: true },
+                { h: 0.28, isHead: false },
+                { h: 0.56, isHead: true },
               ]
             : a.posture === 'crouch'
             ? [
-                { h: 0.52, isHead: false },
-                { h: 0.92, isHead: false },
+                { h: 0.46, isHead: false },
+                { h: 0.9, isHead: false },
                 { h: 1.24, isHead: true },
               ]
             : [
-                { h: 0.48, isHead: false },
-                { h: 0.98, isHead: false },
-                { h: 1.35, isHead: false },
+                { h: 0.44, isHead: false },
+                { h: 0.92, isHead: false },
+                { h: 1.32, isHead: false },
                 { h: 1.64, isHead: true },
               ];
 
@@ -3962,16 +4742,22 @@ export class GameEngine {
           _v3.set(a.x, a.y + sh.h, a.z);
           const toTarget = _v1.copy(_v3).sub(_rayOrig);
           const proj = toTarget.dot(_rayDir);
-          if (proj < minRayT || proj > hitDist) continue;
+          if (proj < targetMinT || proj > hitDist) continue;
           const closestSq = toTarget.lengthSq() - proj * proj;
           const maxSq = sh.isHead ? headConeSq : bodyConeSq;
           if (closestSq < maxSq) {
-            if (proj < 24 && !this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, a.x, a.y + sh.h, a.z)) {
+            const candX = _rayOrig.x + _rayDir.x * proj;
+            const candY = _rayOrig.y + _rayDir.y * proj;
+            const candZ = _rayOrig.z + _rayDir.z * proj;
+            const hasEyeLos =
+              this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, a.x, a.y + sh.h, a.z) ||
+              this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, candX, candY, candZ);
+            if (!hasEyeLos) {
               continue;
             }
             hitDist = proj;
             hitId = a.id;
-            hitPoint.copy(_rayOrig).addScaledVector(_rayDir, proj);
+            hitPoint.set(candX, candY, candZ);
             isHeadshot = sh.isHead;
           }
         }
@@ -3982,7 +4768,7 @@ export class GameEngine {
           _v3.set(td.group.position.x, td.group.position.y + 1.25, td.group.position.z);
           const toTarget = _v1.copy(_v3).sub(_rayOrig);
           const proj = toTarget.dot(_rayDir);
-          if (proj < minRayT || proj > hitDist) continue;
+          if (proj < targetMinT || proj > hitDist) continue;
           const closestSq = toTarget.lengthSq() - proj * proj;
           if (closestSq < 0.72 * 0.72) {
             hitDist = proj;
@@ -3995,14 +4781,26 @@ export class GameEngine {
       }
 
       this.localRig.muzzlePoint.getWorldPosition(_v1);
-      const tracerMax = hitId ? Math.min(hitDist, spec.range) : Math.min(obstacleDist, 65);
-      this.spawnTracer(_v1.x, _v1.y, _v1.z, _rayDir.x, _rayDir.y, _rayDir.z, tracerMax);
+      if (hitId) {
+        const tx = hitPoint.x - _v1.x;
+        const ty = hitPoint.y - _v1.y;
+        const tz = hitPoint.z - _v1.z;
+        const tLen = Math.hypot(tx, ty, tz) || 1;
+        this.spawnTracer(_v1.x, _v1.y, _v1.z, tx / tLen, ty / tLen, tz / tLen, tLen);
+      } else {
+        const aimT = Math.min(obstacleDist, 65);
+        const ax = _rayOrig.x + _rayDir.x * aimT - _v1.x;
+        const ay = _rayOrig.y + _rayDir.y * aimT - _v1.y;
+        const az = _rayOrig.z + _rayDir.z * aimT - _v1.z;
+        const aLen = Math.hypot(ax, ay, az) || 1;
+        this.spawnTracer(_v1.x, _v1.y, _v1.z, ax / aLen, ay / aLen, az / aLen, aLen);
+      }
 
-      if (!this.isOffline && p === 0 && this.matchPhase !== 'warmup') {
+      if (!this.isOffline && p === 0 && this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding') {
         this.callbacks.sendWsMessage?.({ type: 'fire', dx: _rayDir.x, dy: _rayDir.y, dz: _rayDir.z });
       }
 
-      if (!hitId && obstacleDist < spec.range) {
+      if (!hitId && obstacleDist < spec.range + obstacleMinT) {
         this.spawnSparks(
           _rayOrig.x + _rayDir.x * obstacleDist,
           _rayOrig.y + _rayDir.y * obstacleDist,
@@ -4012,19 +4810,20 @@ export class GameEngine {
       }
 
       if (hitId) {
-        if (obstacleDist < hitDist - 0.15) {
-          this.spawnSparks(
-            _rayOrig.x + _rayDir.x * obstacleDist,
-            _rayOrig.y + _rayDir.y * obstacleDist,
-            _rayOrig.z + _rayDir.z * obstacleDist,
-            4
-          );
-          continue;
-        }
-
-        if (this.modeVariant === 'training' || this.matchPhase !== 'warmup') {
+        if (this.modeVariant === 'training' || (this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding')) {
           if (hitDummy) {
-            const dmg = Math.round(isHeadshot ? spec.damage * 1.75 : spec.damage);
+            const dmg = resolveCombatDamage({
+              weaponDamage: spec.damage,
+              category: spec.category,
+              isHeadshot,
+              distanceM: hitDist,
+              weaponRange: spec.range,
+              knocked: false,
+              vestLevel: 0,
+              vestHp: 0,
+              helmetLevel: 0,
+              helmetHp: 0,
+            }).hpDamage;
             this.lastTrainingHitDmg = dmg;
             this.spawnSparks(hitPoint.x, hitPoint.y, hitPoint.z, 8);
             this.hitmarkerState = isHeadshot ? 'head' : 'body';
@@ -4039,26 +4838,56 @@ export class GameEngine {
           gameAudio.playHitmarker(isHeadshot && this.settings.advanced.headshotSound);
           gameAudio.playEnemyHitCry();
           this.triggerHaptic(28, 'damage');
-          if (spec.category === 'Sniper' || isHeadshot) {
+          if (isSniperCategory(spec.category) || isHeadshot) {
             this.hitstopSec = 0.03;
           }
 
           if (this.isOffline) {
             const bot = this.offlineBots.find((b) => b.id === hitId);
             if (bot && bot.alive) {
-              const dmg = isHeadshot ? spec.damage * 1.75 : spec.damage;
-              this.damageOfflineBot(bot, Math.round(dmg), spec.name, isHeadshot, true);
+              const targetDist = Math.hypot(bot.x - this.px, bot.z - this.pz);
+              const res = resolveCombatDamage({
+                weaponDamage: spec.damage,
+                category: spec.category,
+                isHeadshot,
+                distanceM: targetDist,
+                weaponRange: spec.range,
+                knocked: bot.knocked,
+                vestLevel: bot.vestLevel ?? 0,
+                vestHp: bot.armor,
+                helmetLevel: bot.helmetLevel ?? 0,
+                helmetHp: bot.helmetHp ?? 0,
+              });
+              bot.vestLevel = res.nextVestLevel;
+              bot.armor = res.nextVestHp;
+              bot.helmetLevel = res.nextHelmetLevel;
+              bot.helmetHp = res.nextHelmetHp;
+              this.damageOfflineBot(bot, res.hpDamage, spec.name, isHeadshot, true);
             }
           } else {
+            const ra = this.remoteActors.find((a) => a.id === hitId);
+            const targetDist = ra ? Math.hypot(ra.x - this.px, ra.z - this.pz) : hitDist;
             this.callbacks.sendWsMessage?.({
               type: 'hit',
               targetId: hitId,
               headshot: isHeadshot,
+              distanceM: Math.round(targetDist),
             });
           }
         }
       }
     }
+  }
+
+  private syncOnlineGear(): void {
+    if (this.isOffline) return;
+    this.callbacks.sendWsMessage?.({
+      type: 'gear',
+      armor: Math.round(this.armor),
+      vestLevel: this.vestLevel,
+      helmetLevel: this.helmetLevel,
+      helmetHp: Math.round(this.helmetHp),
+    });
   }
 
   private damageOfflineBot(
@@ -4070,21 +4899,25 @@ export class GameEngine {
     attackerBot?: LocalBotState
   ): void {
     if (!bot.alive) return;
+    const dealt = Math.max(1, Math.round(dmg));
+    bot.lastAttackerWeapon = weaponName;
+    bot.lastAttackerIsPlayer = byLocalPlayer;
+    bot.lastAttackerBot = attackerBot;
     if (byLocalPlayer) {
-      this.localDamageDealt += Math.max(0, Math.round(dmg));
+      this.localDamageDealt += dealt;
     } else if (attackerBot) {
-      attackerBot.damageDealt = (attackerBot.damageDealt ?? 0) + Math.max(0, Math.round(dmg));
+      attackerBot.damageDealt = (attackerBot.damageDealt ?? 0) + dealt;
     }
-    this.spawnBloodSplatter(bot.x, bot.y + 1.1, bot.z, 8);
+    this.spawnBloodSplatter(bot.x, bot.y + (bot.knocked ? 0.55 : 1.1), bot.z, 8);
     if (bot.knocked) {
-      bot.bleedHp = Math.max(0, bot.bleedHp - dmg);
+      bot.bleedHp = Math.max(0, bot.bleedHp - dealt);
       if (bot.bleedHp <= 0) {
         this.eliminateOfflineBot(bot, weaponName, isHeadshot, byLocalPlayer, attackerBot);
       }
       return;
     }
 
-    bot.hp -= dmg;
+    bot.hp -= dealt;
     if (bot.hp <= 0) {
       if (!this.modeVariant.startsWith('tdm_')) {
         const hasStandingMate = this.offlineBots.some(
@@ -4094,6 +4927,16 @@ export class GameEngine {
           bot.knocked = true;
           bot.hp = 100;
           bot.bleedHp = 100;
+          if (byLocalPlayer) {
+            this.lastKillEvent = {
+              id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              victim: bot.name,
+              weapon: weaponName,
+              headshot: isHeadshot,
+              knocked: true,
+              timestamp: Date.now(),
+            };
+          }
           return;
         }
       }
@@ -4554,8 +5397,13 @@ export class GameEngine {
   }
 
   private updateSnowAndWildlife(dt: number): void {
+    const cond = this.liveWeather.condition;
+    const isRaining = cond === 'rain' || cond === 'storm';
+    const isSnowWeather = cond === 'snow';
     const snowAllowed = this.settings.snowEnabled;
-    const snowActive = snowAllowed && (this.camera.position.z < 10 || this.mode === 'title');
+    const snowActive =
+      !isRaining &&
+      (isSnowWeather || (snowAllowed && (this.camera.position.z < 10 || this.mode === 'title')));
     this.snowPoints.visible = snowActive;
     if (snowActive) {
       const cx = this.camera.position.x;
@@ -4563,7 +5411,7 @@ export class GameEngine {
       const cz = this.camera.position.z;
       const arr = this.snowPositions;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i + 1] -= 6.5 * dt;
+        arr[i + 1] -= (isSnowWeather ? 8.5 : 6.5) * dt;
         arr[i] += Math.sin(this.elapsedSec + i) * 1.2 * dt;
         if (arr[i + 1] < cy - 18 || Math.abs(arr[i] - cx) > 48 || Math.abs(arr[i + 2] - cz) > 48) {
           arr[i] = cx + (Math.random() - 0.5) * 86;
@@ -4572,6 +5420,39 @@ export class GameEngine {
         }
       }
       this.snowPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
+    if (this.rainLines) {
+      const rainActive = isRaining && !this.inPlane;
+      this.rainLines.visible = rainActive;
+      if (rainActive) {
+        const cx = this.camera.position.x;
+        const cy = this.camera.position.y;
+        const cz = this.camera.position.z;
+        const arr = this.rainPositions;
+        const fallSpeed = cond === 'storm' ? 29 : 23;
+        const windDrift = Math.min(6, Math.max(1.2, this.liveWeather.windKmh * 0.14));
+        for (let i = 0; i < arr.length; i += 6) {
+          arr[i] -= windDrift * dt;
+          arr[i + 1] -= fallSpeed * dt;
+          arr[i + 2] -= windDrift * 0.4 * dt;
+          arr[i + 3] = arr[i] - windDrift * 0.045;
+          arr[i + 4] = arr[i + 1] - 1.15;
+          arr[i + 5] = arr[i + 2] - windDrift * 0.018;
+          if (arr[i + 1] < cy - 12 || Math.abs(arr[i] - cx) > 35 || Math.abs(arr[i + 2] - cz) > 35) {
+            const nx = cx + (Math.random() - 0.5) * 66;
+            const ny = cy + 12 + Math.random() * 20;
+            const nz = cz + (Math.random() - 0.5) * 66;
+            arr[i] = nx;
+            arr[i + 1] = ny;
+            arr[i + 2] = nz;
+            arr[i + 3] = nx - windDrift * 0.045;
+            arr[i + 4] = ny - 1.15;
+            arr[i + 5] = nz - windDrift * 0.018;
+          }
+        }
+        this.rainLines.geometry.attributes.position.needsUpdate = true;
+      }
     }
 
     for (const a of this.animals) {
@@ -4641,6 +5522,7 @@ export class GameEngine {
       }
 
       slot.rig.root.visible = !actor.inVehicleId && !actor.inPlane;
+      slot.rig.setGearLevels(actor.vestLevel ?? 0, actor.helmetLevel ?? 0, 0, false);
       slot.rig.setParachuteOpen(actor.parachuting);
       slot.rig.setSkydivingState(false, actor.parachuting);
       slot.rig.setKnockState(actor.knocked);
@@ -4652,6 +5534,9 @@ export class GameEngine {
       slot.curY = THREE.MathUtils.damp(slot.curY, actor.y, 12, dt);
       slot.curZ = THREE.MathUtils.damp(slot.curZ, actor.z, 12, dt);
       if (!actor.parachuting && !actor.inPlane && !actor.inVehicleId) {
+        const safeVis = this.resolveEntityCollisions(slot.curX, slot.curZ, slot.curY, 0.52);
+        slot.curX = safeVis.x;
+        slot.curZ = safeVis.z;
         slot.curY = Math.max(slot.curY, this.walkSurfaceHeightAt(slot.curX, slot.curZ, slot.curY));
       }
       slot.rig.root.position.set(slot.curX, slot.curY, slot.curZ);
@@ -4662,6 +5547,11 @@ export class GameEngine {
 
   private stepSimulation(dt: number): void {
     this.elapsedSec += dt;
+    this.updateWeatherAtmosphere(dt);
+    if (this.skyDomeMesh) {
+      this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
+      (this.skyDomeMesh.material as THREE.ShaderMaterial).uniforms.uTime.value = this.elapsedSec;
+    }
     this.updateSnowAndWildlife(dt);
     this.updateDoorsAnimation(dt);
     this.updateGrenadesAndEffects(dt);
@@ -4677,8 +5567,11 @@ export class GameEngine {
         this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
         this.localRig.root.scale.setScalar(cs.heroScale);
         this.localRig.animateStride(0, this.elapsedSec);
-        this.localRig.gunGroup.rotation.x = 0.38 + this.weaponSpringState.inspectTilt;
-        this.localRig.gunGroup.rotation.z = 0.2;
+        this.localRig.gunGroup.rotation.set(
+          0.24 + this.weaponSpringState.inspectTilt,
+          -1.24,
+          -0.1
+        );
         if (this.lobbyPetRig) {
           this.lobbyPetRig.root.visible = true;
           const petOffX = 0.85;
@@ -4727,6 +5620,14 @@ export class GameEngine {
       this.camera.position.set(camX, camY, camZ);
       this.camera.lookAt(168, 26, -152);
       return;
+    }
+
+    if (this.textures?.waterNormal) {
+      this.textures.waterNormal.offset.set(this.elapsedSec * 0.016, -this.elapsedSec * 0.011);
+    }
+    const wMat = this.waterMesh?.material as THREE.MeshStandardMaterial | undefined;
+    if (wMat?.userData?.uWaterTime) {
+      wMat.userData.uWaterTime.value = this.elapsedSec;
     }
 
     if (this.cargoPlaneGroup.visible) {
@@ -4855,8 +5756,13 @@ export class GameEngine {
       this.muzzleTimer -= dt;
       this.muzzleFlash.visible = !this.inPlane;
       this.localRig.muzzlePoint.getWorldPosition(this.muzzleFlash.position);
+      if (this.muzzlePointLight) {
+        this.muzzlePointLight.position.copy(this.muzzleFlash.position);
+        this.muzzlePointLight.intensity = this.inPlane ? 0 : this.liveWeather.isNight ? 4.8 : 1.8;
+      }
     } else {
       this.muzzleFlash.visible = false;
+      if (this.muzzlePointLight) this.muzzlePointLight.intensity = 0;
     }
 
     // Smooth Peek Lean interpolation
@@ -4920,7 +5826,10 @@ export class GameEngine {
           entry.bot.alive = true;
           entry.bot.knocked = false;
           entry.bot.hp = 100;
-          entry.bot.armor = 50;
+          entry.bot.armor = 75;
+          entry.bot.vestLevel = 2;
+          entry.bot.helmetLevel = 2;
+          entry.bot.helmetHp = 75;
           entry.bot.x = this.tdmArenaCenter.x + (isBlue ? -18 : 18);
           entry.bot.z = this.tdmArenaCenter.z + (Math.random() - 0.5) * 14;
           entry.bot.y = this.walkSurfaceHeightAt(entry.bot.x, entry.bot.z);
@@ -4982,8 +5891,23 @@ export class GameEngine {
         veh.state.y = this.py;
         veh.state.z = this.pz;
         veh.state.yaw = this.yaw + Math.PI;
-        veh.group.position.set(this.px, this.py, this.pz);
-        veh.group.rotation.y = this.yaw + Math.PI;
+        veh.rig.root.position.set(this.px, this.py, this.pz);
+        veh.rig.root.rotation.y = this.yaw + Math.PI;
+        veh.rig.updateVisuals({
+          speed: this.vehicleSpeed,
+          steerAngle: -strafe * 0.45,
+          dt,
+          headlightsOn: veh.state.headlightsOn,
+          braking: Math.abs(forward) < 0.05 || forward < 0,
+          hpRatio: veh.state.maxHp > 0 ? veh.state.hp / veh.state.maxHp : 1,
+          tyres: veh.state.tyres,
+          inWater: this.py <= WATER_LEVEL + 0.35,
+          isFlying: Boolean(
+            VEHICLE_SPEC_MAP[veh.state.kind]?.flyingCapable &&
+              this.py > this.walkSurfaceHeightAt(this.px, this.pz) + 1.5
+          ),
+          timeSec: this.elapsedSec,
+        });
       }
 
       // Tick cooldowns & apply Vehicle Ramming Damage when speed > 4.2
@@ -5079,11 +6003,17 @@ export class GameEngine {
         const arcBoost = Math.max(0, this.vaultState.peakY - linearY) * Math.sin(vp * Math.PI);
         this.py = linearY + arcBoost;
         this.vy = 0;
+        if (this.posture !== (vp < 0.72 ? 'crouch' : 'stand')) {
+          this.posture = vp < 0.72 ? 'crouch' : 'stand';
+          this.localRig.setPosture(this.posture);
+        }
         if (vp >= 1) {
           const safeVault = this.resolveEntityCollisions(this.vaultState.endX, this.vaultState.endZ, this.vaultState.endY, 0.56);
           this.px = safeVault.x;
           this.pz = safeVault.z;
           this.py = this.walkSurfaceHeightAt(this.px, this.pz, this.vaultState.endY);
+          this.posture = 'stand';
+          this.localRig.setPosture('stand');
           this.vaultState = null;
         }
       } else {
@@ -5099,20 +6029,23 @@ export class GameEngine {
         const floorY = this.walkSurfaceHeightAt(
           this.px,
           this.pz,
-          this.freefalling || this.parachuting ? undefined : this.py
+          this.py
         );
         if (this.freefalling) {
           this.py -= 22.0 * dt;
+          this.visualPy = this.py;
           if (this.py <= floorY + 16) {
             this.openParachute();
           }
         } else if (this.parachuting) {
           this.py -= 7.2 * dt;
+          this.visualPy = this.py;
           if (this.py <= floorY) {
             const safeTouch = this.resolveEntityCollisions(this.px, this.pz, floorY, 0.58);
             this.px = safeTouch.x;
             this.pz = safeTouch.z;
-            this.py = this.walkSurfaceHeightAt(this.px, this.pz);
+            this.py = this.walkSurfaceHeightAt(this.px, this.pz, floorY);
+            this.visualPy = this.py;
             this.parachuting = false;
             this.localRig.setParachuteOpen(false);
             this.localRig.setSkydivingState(false, false);
@@ -5124,13 +6057,14 @@ export class GameEngine {
             this.py = floorY;
             this.vy = 0;
           }
+          this.visualPy = THREE.MathUtils.damp(this.visualPy, this.py, 22, dt);
         }
       }
 
       this.localRig.root.visible = this.perspective === 'tpp' || this.parachuting || this.freefalling;
       this.localRig.setSkydivingState(this.freefalling, this.parachuting);
       this.localRig.setPosture(this.posture);
-      this.localRig.root.position.set(this.px, this.py, this.pz);
+      this.localRig.root.position.set(this.px, this.visualPy, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
       this.localRig.root.scale.setScalar(1);
       this.localRig.animateStride(this.knocked ? len * 0.5 : len, this.elapsedSec);
@@ -5147,9 +6081,9 @@ export class GameEngine {
       if (this.settings.autoOpenDoors && !this.freefalling && !this.parachuting) {
         for (const d of this.doors) {
           const dist = Math.hypot(d.doorX - this.px, d.doorZ - this.pz);
-          if (!d.open && dist < 2.2 && !this.autoOpenedDoors.has(d.id)) {
+          if (!d.open && dist < 2.2 && !this.autoOpenedDoors.has(d.id) && Math.abs(this.py - (d.doorY - 1.2)) < 2.15) {
             this.autoOpenedDoors.add(d.id);
-            this.toggleNearbyDoor(d);
+            this.toggleNearbyDoor(d, this.px, this.pz, true);
           } else if (dist > 3.5) {
             this.autoOpenedDoors.delete(d.id);
           }
@@ -5165,6 +6099,10 @@ export class GameEngine {
             const heal = Math.floor(this.boostHealAccum);
             this.boostHealAccum -= heal;
             this.hp = Math.min(100, this.hp + heal);
+            if (!this.isOffline) {
+              this.lastLocalHealMs = performance.now();
+              this.callbacks.sendWsMessage?.({ type: 'heal', hp: Math.round(this.hp) });
+            }
           }
         }
       }
@@ -5258,10 +6196,10 @@ export class GameEngine {
     // Update non-driven vehicle meshes smoothly
     for (const [id, v] of this.vehicleMeshes.entries()) {
       if (id === this.activeVehicleId) continue;
-      v.group.position.x = THREE.MathUtils.damp(v.group.position.x, v.state.x, 12, dt);
-      v.group.position.y = THREE.MathUtils.damp(v.group.position.y, v.state.y, 12, dt);
-      v.group.position.z = THREE.MathUtils.damp(v.group.position.z, v.state.z, 12, dt);
-      v.group.rotation.y = v.state.yaw;
+      v.rig.root.position.x = THREE.MathUtils.damp(v.rig.root.position.x, v.state.x, 12, dt);
+      v.rig.root.position.y = THREE.MathUtils.damp(v.rig.root.position.y, v.state.y, 12, dt);
+      v.rig.root.position.z = THREE.MathUtils.damp(v.rig.root.position.z, v.state.z, 12, dt);
+      v.rig.root.rotation.y = v.state.yaw;
     }
 
     // Offline 10-Min (600s) 4-Zone Simulation + Zone Air Drops + Red Zone + Squad/Solo AI
@@ -5435,10 +6373,15 @@ export class GameEngine {
         }
 
         if (bot.knocked) {
-          bot.bleedHp = Math.max(0, bot.bleedHp - 4.5 * dt);
+          bot.bleedHp = Math.max(0, bot.bleedHp - 5.0 * dt);
           if (bot.bleedHp <= 0) {
-            bot.alive = false;
-            bot.knocked = false;
+            this.eliminateOfflineBot(
+              bot,
+              bot.lastAttackerWeapon ?? 'Bleedout',
+              false,
+              Boolean(bot.lastAttackerIsPlayer),
+              bot.lastAttackerBot
+            );
           }
           continue;
         }
@@ -5532,7 +6475,8 @@ export class GameEngine {
               bot.yaw = Math.atan2(nearestEnemy.x - bot.x, nearestEnemy.z - bot.z);
               bot.fireCooldownMs -= dt * 1000;
               if (bot.fireCooldownMs <= 0) {
-                bot.fireCooldownMs = 820 + Math.random() * 580;
+                const botSpec = WEAPON_SPECS[bot.weapon];
+                bot.fireCooldownMs = Math.max(420, botSpec.fireRateMs * 3.8 + Math.random() * 480);
                 const aimLen = Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y, nearestEnemy.z - bot.z) || 1;
                 if (dPlayer < 75) {
                   this.spawnTracer(
@@ -5545,8 +6489,25 @@ export class GameEngine {
                     aimLen
                   );
                 }
-                if (Math.random() < 0.38) {
-                  this.damageOfflineBot(nearestEnemy, 20, WEAPON_SPECS[bot.weapon].name, false, false, bot);
+                if (Math.random() < 0.4) {
+                  const isBotHead = Math.random() < 0.14;
+                  const res = resolveCombatDamage({
+                    weaponDamage: botSpec.damage,
+                    category: botSpec.category,
+                    isHeadshot: isBotHead,
+                    distanceM: nearestED,
+                    weaponRange: botSpec.range,
+                    knocked: nearestEnemy.knocked,
+                    vestLevel: nearestEnemy.vestLevel ?? 0,
+                    vestHp: nearestEnemy.armor,
+                    helmetLevel: nearestEnemy.helmetLevel ?? 0,
+                    helmetHp: nearestEnemy.helmetHp ?? 0,
+                  });
+                  nearestEnemy.vestLevel = res.nextVestLevel;
+                  nearestEnemy.armor = res.nextVestHp;
+                  nearestEnemy.helmetLevel = res.nextHelmetLevel;
+                  nearestEnemy.helmetHp = res.nextHelmetHp;
+                  this.damageOfflineBot(nearestEnemy, res.hpDamage, botSpec.name, isBotHead, false, bot);
                 }
               }
             }
@@ -5611,17 +6572,40 @@ export class GameEngine {
 
           // Distant attrition early-mid game only when > 18 alive
           if (!isTdm && this.aliveCount > 18 && dPlayer > 90 && Math.random() < dt * 0.025) {
-            this.damageOfflineBot(bot, 38, 'Skirmish', false, false);
+            this.damageOfflineBot(bot, 48, 'Skirmish', false, false);
             if (!bot.alive) continue;
           }
 
-          // Enemy bots also loot nearby unclaimed Death Boxes!
+          // Enemy bots also loot nearby unclaimed Death Boxes, Vests, Helmets & Meds just like players!
           for (const item of this.lootMeshes.values()) {
-            if (!item.data.claimed && item.data.kind === 'death_box' && Math.hypot(item.data.x - bot.x, item.data.z - bot.z) < 2.4) {
+            if (item.data.claimed || Math.hypot(item.data.x - bot.x, item.data.z - bot.z) >= 2.4) continue;
+            const lk = item.data.kind;
+            if (lk === 'death_box') {
               this.markLootClaimed(item.data.id);
-              bot.armor = Math.min(100, bot.armor + 30);
+              const dBoost = item.data.deathLoot?.armorBoost ?? 30;
+              bot.vestLevel = Math.max(bot.vestLevel ?? 0, dBoost >= 50 ? 2 : 1);
+              bot.armor = Math.min(100, bot.armor + dBoost);
               bot.hp = Math.min(100, bot.hp + 25);
               if (item.data.deathLoot?.weapon) bot.weapon = item.data.deathLoot.weapon;
+              break;
+            }
+            if ((lk === 'vest1' || lk === 'vest2' || lk === 'vest3' || lk === 'armor') && (bot.vestLevel ?? 0) < (lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : 1)) {
+              const vl = lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : lk === 'vest1' ? 1 : 2;
+              this.markLootClaimed(item.data.id);
+              bot.vestLevel = vl;
+              bot.armor = vl === 1 ? 40 : vl === 2 ? 75 : 100;
+              break;
+            }
+            if ((lk === 'helmet1' || lk === 'helmet2' || lk === 'helmet3' || lk === 'helmet') && (bot.helmetLevel ?? 0) < (lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : 1)) {
+              const hl = lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : lk === 'helmet1' ? 1 : 2;
+              this.markLootClaimed(item.data.id);
+              bot.helmetLevel = hl;
+              bot.helmetHp = hl === 1 ? 40 : hl === 2 ? 75 : 100;
+              break;
+            }
+            if ((lk === 'medkit' || lk === 'firstaid') && bot.hp < 85) {
+              this.markLootClaimed(item.data.id);
+              bot.hp = lk === 'medkit' ? 100 : Math.max(bot.hp, 75);
               break;
             }
           }
@@ -5633,9 +6617,10 @@ export class GameEngine {
             this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, this.px, this.py + 1.25, this.pz)
           ) {
             const tier = getMatchTierForLevel(this.localLevel);
+            const botSpec = WEAPON_SPECS[bot.weapon];
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
-              bot.fireCooldownMs = tier.botReactionMs + Math.random() * 680;
+              bot.fireCooldownMs = tier.botReactionMs + Math.random() * 640;
               const aimLen = Math.hypot(this.px - bot.x, this.py - bot.y, this.pz - bot.z) || 1;
               this.spawnTracer(
                 bot.x,
@@ -5649,7 +6634,13 @@ export class GameEngine {
               this.registerGunfirePing(bot.id, bot.x, bot.z, true);
               const hitProb = this.activeVehicleId ? tier.botAccuracy * 0.55 : tier.botAccuracy;
               if (Math.random() < hitProb) {
-                this.applyOfflineDamageToPlayer(8 + Math.floor(this.localLevel / 20), bot.name, bot.x, bot.z);
+                const isBotHead = Math.random() < (0.1 + this.localLevel * 0.0012);
+                this.applyOfflineDamageToPlayer(botSpec.damage, bot.name, bot.x, bot.z, {
+                  isHeadshot: isBotHead,
+                  weaponCategory: botSpec.category,
+                  weaponRange: botSpec.range,
+                  distanceM: dPlayer,
+                });
               }
             }
           } else if (
@@ -5659,7 +6650,8 @@ export class GameEngine {
           ) {
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
-              bot.fireCooldownMs = 820 + Math.random() * 520;
+              const botSpec = WEAPON_SPECS[bot.weapon];
+              bot.fireCooldownMs = Math.max(460, botSpec.fireRateMs * 4.2 + Math.random() * 480);
               const aimLen = Math.hypot(nearestBotEnemy.x - bot.x, nearestBotEnemy.y - bot.y, nearestBotEnemy.z - bot.z) || 1;
               if (dPlayer < 75) {
                 this.spawnTracer(
@@ -5673,8 +6665,25 @@ export class GameEngine {
                 );
                 this.registerGunfirePing(bot.id, bot.x, bot.z, true);
               }
-              if (Math.random() < 0.34) {
-                this.damageOfflineBot(nearestBotEnemy, 18, WEAPON_SPECS[bot.weapon].name, false, false, bot);
+              if (Math.random() < 0.36) {
+                const isBotHead = Math.random() < 0.14;
+                const res = resolveCombatDamage({
+                  weaponDamage: botSpec.damage,
+                  category: botSpec.category,
+                  isHeadshot: isBotHead,
+                  distanceM: nearestBotDist,
+                  weaponRange: botSpec.range,
+                  knocked: nearestBotEnemy.knocked,
+                  vestLevel: nearestBotEnemy.vestLevel ?? 0,
+                  vestHp: nearestBotEnemy.armor,
+                  helmetLevel: nearestBotEnemy.helmetLevel ?? 0,
+                  helmetHp: nearestBotEnemy.helmetHp ?? 0,
+                });
+                nearestBotEnemy.vestLevel = res.nextVestLevel;
+                nearestBotEnemy.armor = res.nextVestHp;
+                nearestBotEnemy.helmetLevel = res.nextHelmetLevel;
+                nearestBotEnemy.helmetHp = res.nextHelmetHp;
+                this.damageOfflineBot(nearestBotEnemy, res.hpDamage, botSpec.name, isBotHead, false, bot);
               }
             }
           }
@@ -5700,12 +6709,14 @@ export class GameEngine {
           if (bot.stuckSec > 0.35) {
             const botVault = findVaultableWindowAhead(this.colliders, bot.x, bot.y, bot.z, dirX, dirZ);
             if (botVault) {
-              const safeBV = this.resolveEntityCollisions(botVault.crossX, botVault.crossZ, botVault.crossY, 0.54);
-              bot.x = safeBV.x;
-              bot.z = safeBV.z;
-              bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, botVault.crossY);
-              bot.stuckSec = 0;
-              vaulted = true;
+              const safeBV = this.resolveEntityCollisions(botVault.crossX, botVault.crossZ, botVault.crossY, 0.56);
+              if (Math.hypot(safeBV.x - botVault.crossX, safeBV.z - botVault.crossZ) < 0.25) {
+                bot.x = safeBV.x;
+                bot.z = safeBV.z;
+                bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, botVault.crossY);
+                bot.stuckSec = 0;
+                vaulted = true;
+              }
             }
           }
           if (!vaulted) {
@@ -5903,19 +6914,16 @@ export class GameEngine {
     const shakeY = (Math.random() - 0.5) * this.cameraShake * 0.25;
 
     const anchorX = this.inPlane ? this.planeX : this.px;
-    const anchorY = this.inPlane ? this.planeY : this.py;
+    const anchorY = this.inPlane ? this.planeY : this.activeVehicleId ? this.py : this.visualPy;
     const anchorZ = this.inPlane ? this.planeZ : this.pz;
 
     let desiredCamX =
       anchorX + sinY * camDist * Math.cos(this.pitch) + cosY * camRightOffset + shakeX;
     let desiredCamZ =
       anchorZ + cosY * camDist * Math.cos(this.pitch) - sinY * camRightOffset;
-    let desiredCamY = Math.max(
-      this.walkSurfaceHeightAt(desiredCamX, desiredCamZ, this.inPlane || this.freefalling || this.parachuting ? undefined : this.py) + 0.55,
-      anchorY + camHeight - Math.sin(this.pitch) * camDist + shakeY
-    );
+    let desiredCamY = anchorY + camHeight - Math.sin(this.pitch) * camDist + shakeY;
 
-    // Peek & shoulder camera raycast anti-clip clamp against OBB + AABB walls/rocks
+    // Peek & shoulder camera raycast anti-clip clamp against OBB + AABB walls/rocks BEFORE floor clamp
     if (!this.inPlane && !this.freefalling && !this.parachuting) {
       const headX = anchorX;
       const headY = anchorY + camHeight;
@@ -5933,6 +6941,15 @@ export class GameEngine {
           desiredCamZ = headZ + cdz * safeRatio;
         }
       }
+    }
+    const minCamSurfaceY =
+      this.walkSurfaceHeightAt(
+        desiredCamX,
+        desiredCamZ,
+        this.inPlane || this.freefalling || this.parachuting ? undefined : anchorY
+      ) + 0.25;
+    if (desiredCamY < minCamSurfaceY) {
+      desiredCamY = minCamSurfaceY;
     }
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 18, dt);
@@ -5960,7 +6977,11 @@ export class GameEngine {
       );
     }
 
-    this.sunLight.position.set(anchorX + 65, anchorY + 110, anchorZ + 55);
+    this.sunLight.position.set(
+      anchorX + this.skyDirVec.x * 135,
+      anchorY + Math.max(48, this.skyDirVec.y * 155),
+      anchorZ + this.skyDirVec.z * 135
+    );
     this.sunLight.target.position.set(anchorX, anchorY, anchorZ);
 
     if (!this.isOffline) {
@@ -5974,7 +6995,6 @@ export class GameEngine {
           z: this.pz,
           yaw: this.yaw + Math.PI,
           peekLean: this.peekLean,
-          hp: this.hp,
           parachuting: this.parachuting,
           inPlane: this.inPlane,
           posture: this.posture,
@@ -6139,7 +7159,14 @@ export class GameEngine {
     rawDmg: number,
     sourceName: string,
     srcX?: number,
-    srcZ?: number
+    srcZ?: number,
+    opts?: {
+      isHeadshot?: boolean;
+      bypassArmor?: boolean;
+      weaponCategory?: WeaponSpec['category'];
+      weaponRange?: number;
+      distanceM?: number;
+    }
   ): void {
     if (!this.alive || this.modeVariant === 'training' || this.matchPhase === 'warmup' || this.matchPhase === 'boarding' || this.inPlane) {
       return;
@@ -6152,7 +7179,7 @@ export class GameEngine {
     }
 
     if (this.knocked) {
-      this.bleedHp = Math.max(0, this.bleedHp - rawDmg);
+      this.bleedHp = Math.max(0, this.bleedHp - Math.round(rawDmg));
       this.cameraShake = Math.max(this.cameraShake, 0.25);
       if (this.bleedHp <= 0) {
         this.spawnGroundBloodPool(this.px, this.pz);
@@ -6166,13 +7193,28 @@ export class GameEngine {
       return;
     }
 
-    let dmg = rawDmg;
-    if (this.armor > 0) {
-      const abs = Math.min(this.armor, dmg * 0.4);
-      this.armor = Math.max(0, this.armor - abs);
-      dmg -= abs * 0.7;
+    let dealtDmg = Math.max(1, Math.round(rawDmg));
+    if (!opts?.bypassArmor && opts?.weaponCategory) {
+      const res = resolveCombatDamage({
+        weaponDamage: rawDmg,
+        category: opts.weaponCategory,
+        isHeadshot: Boolean(opts.isHeadshot),
+        distanceM: opts.distanceM,
+        weaponRange: opts.weaponRange,
+        knocked: false,
+        vestLevel: this.vestLevel,
+        vestHp: this.armor,
+        helmetLevel: this.helmetLevel,
+        helmetHp: this.helmetHp,
+      });
+      dealtDmg = res.hpDamage;
+      this.vestLevel = res.nextVestLevel;
+      this.armor = res.nextVestHp;
+      this.helmetLevel = res.nextHelmetLevel;
+      this.helmetHp = res.nextHelmetHp;
+      this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
     }
-    this.hp = Math.max(0, this.hp - Math.round(dmg));
+    this.hp = Math.max(0, this.hp - dealtDmg);
     this.cameraShake = Math.max(this.cameraShake, 0.24);
 
     if (this.hp <= 0) {
@@ -6255,6 +7297,19 @@ export class GameEngine {
     const door = this.findNearestDoor();
     const knockedMate = this.findNearestKnockedTeammate();
     const armed = this.getArmedWeapon();
+    const nearFuelStation = this.fuelStations.some(
+      (fs) => Math.hypot(fs.x - this.px, fs.z - this.pz) < 9.5
+    );
+    const lookDirX = -Math.sin(this.yaw);
+    const lookDirZ = -Math.cos(this.yaw);
+    const canVaultWindow =
+      !this.inPlane &&
+      !this.freefalling &&
+      !this.parachuting &&
+      !this.activeVehicleId &&
+      !this.knocked &&
+      !this.vaultState &&
+      findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, lookDirX, lookDirZ) !== null;
 
     this.callbacks.onHudUpdate({
       mapName: 'Himachal Pradesh',
@@ -6334,7 +7389,15 @@ export class GameEngine {
       inVehicle: activeVeh,
       nearbyVehicle: activeVeh ? null : this.findNearestVehicle(),
       nearbyDoor: door ? { id: door.id, open: door.open } : null,
+      canVaultWindow,
       vehicleSpeedKmh: Math.round(Math.abs(this.vehicleSpeed) * 3.6),
+      vehicleSeatIndex: this.activeSeatIndex,
+      nearFuelStation,
+      isSwimming: this.isSwimming,
+      jerryCans: this.jerryCans,
+      repairKits: this.repairKits,
+      attachments: { ...this.attachments },
+      availableAttachments: Array.from(this.availableAttachments),
       district: getDistrictAt(this.px, this.pz),
       matchMode: this.matchMode,
       playerLevel: this.localLevel,
@@ -6369,16 +7432,22 @@ export class GameEngine {
       pointerLocked: this.pointerLocked,
       squadmates,
       actorsForMinimap,
+      weather: this.liveWeather,
     });
   }
 
   private startLoop(): void {
     const afterDraw = (cb: () => void) => {
+      if (this.contextLost) return;
       const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || gl.isContextLost()) {
+        this.contextLost = true;
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
-        if (this.disposed) return;
+        if (this.disposed || this.contextLost) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           this.frameId = window.setTimeout(poll, 5);
@@ -6412,11 +7481,17 @@ export class GameEngine {
         this.fpsAccumSec = 0;
       }
 
-      this.stepSimulation(dt);
-      if (this.composerEnabled && this.composer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
+      try {
+        this.stepSimulation(dt);
+        if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
+          if (this.composerEnabled && this.composer) {
+            this.composer.render();
+          } else {
+            this.renderer.render(this.scene, this.camera);
+          }
+        }
+      } catch (err) {
+        console.error('Simulation frame recovered:', err);
       }
 
       if (this.isSoftwareGl) {
@@ -6438,7 +7513,7 @@ export class GameEngine {
     if (this.mode !== 'playing') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      this.triggerJump();
+      if (!e.repeat) this.triggerJump();
     } else if (e.code === 'KeyC' && !e.repeat) {
       this.toggleCrouch();
     } else if (e.code === 'KeyZ' && !e.repeat) {
@@ -6446,16 +7521,16 @@ export class GameEngine {
     } else if (e.code === 'KeyR') {
       const knockedMate = this.findNearestKnockedTeammate();
       if (knockedMate) this.revivingHeld = true;
-      else this.triggerReload();
-    } else if (e.code === 'KeyF') {
+      else if (!e.repeat) this.triggerReload();
+    } else if (e.code === 'KeyF' && !e.repeat) {
       this.triggerInteract();
-    } else if (e.code === 'KeyH') {
+    } else if (e.code === 'KeyH' && !e.repeat) {
       this.triggerMedkit();
-    } else if (e.code === 'KeyG') {
+    } else if (e.code === 'KeyG' && !e.repeat) {
       this.throwGrenade('frag');
-    } else if (e.code === 'KeyB') {
+    } else if (e.code === 'KeyB' && !e.repeat) {
       this.throwGrenade('smoke');
-    } else if (e.code === 'KeyV') {
+    } else if (e.code === 'KeyV' && !e.repeat) {
       this.toggleScope();
     } else if (e.code === 'KeyQ' && !e.repeat) {
       this.setPeekInput(-1, true);
@@ -6465,10 +7540,10 @@ export class GameEngine {
       this.callbacks.onMapToggle?.();
     } else if (e.code === 'KeyX' && !e.repeat) {
       this.selectWeaponSlot(0);
-    } else if (e.code.startsWith('Digit')) {
+    } else if (e.code.startsWith('Digit') && !e.repeat) {
       const num = Number(e.code.replace('Digit', ''));
       if (num >= 1 && num <= 3) this.selectWeaponSlot(num as ActiveWeaponSlot);
-    } else if (e.code === 'Escape') {
+    } else if (e.code === 'Escape' && !e.repeat) {
       this.callbacks.onPauseRequest();
     }
   };
@@ -6504,8 +7579,8 @@ export class GameEngine {
     if (e.button === 0) {
       const spec = WEAPON_SPECS[this.weapon];
       const releaseMode =
-        (spec.category === 'Sniper' && this.settings.basic.boltActionMode === 'release') ||
-        (spec.category === 'Shotgun' && this.settings.basic.shotgunMode === 'release');
+        (isSniperCategory(spec.category) && this.settings.basic.boltActionMode === 'release') ||
+        (isShotgunCategory(spec.category) && this.settings.basic.shotgunMode === 'release');
       if (releaseMode) {
         this.pendingReleaseFire = true;
       } else {
@@ -6601,6 +7676,15 @@ export class GameEngine {
     this.bloomPass?.resolution.set(w, h);
   };
 
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private onContextRestored = () => {
+    this.contextLost = false;
+  };
+
   private bindInputs(): void {
     const dom = this.renderer.domElement;
     window.addEventListener('keydown', this.onKeyDown);
@@ -6613,6 +7697,8 @@ export class GameEngine {
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('contextmenu', this.onContextMenu);
+    dom.addEventListener('webglcontextlost', this.onContextLost);
+    dom.addEventListener('webglcontextrestored', this.onContextRestored);
   }
 
   public dispose(): void {
@@ -6631,14 +7717,21 @@ export class GameEngine {
     if (dom) {
       dom.removeEventListener('pointerdown', this.onPointerDown);
       dom.removeEventListener('contextmenu', this.onContextMenu);
+      dom.removeEventListener('webglcontextlost', this.onContextLost);
+      dom.removeEventListener('webglcontextrestored', this.onContextRestored);
     }
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointermove', this.onPointerMove);
 
     this.decorations?.dispose();
     this.textures?.dispose();
+    this.envRenderTarget?.dispose();
+    this.skyDomeMesh?.geometry.dispose();
+    (this.skyDomeMesh?.material as THREE.Material | undefined)?.dispose();
     this.snowPoints?.geometry.dispose();
     (this.snowPoints?.material as THREE.Material | undefined)?.dispose();
+    this.rainLines?.geometry.dispose();
+    (this.rainLines?.material as THREE.Material | undefined)?.dispose();
     this.terrainMesh?.geometry.dispose();
     (this.terrainMesh?.material as THREE.Material | undefined)?.dispose();
     this.waterMesh?.geometry.dispose();
@@ -6651,6 +7744,9 @@ export class GameEngine {
     (this.redZoneMesh?.material as THREE.Material | undefined)?.dispose();
     this.clearTrainingDummies();
     this.clearAirDrops();
+    this.previewRenderTarget?.dispose();
+    this.previewRenderTarget = null;
+    this.mapPreviewCache.clear();
     if (this.lobbyPetRig) this.scene?.remove(this.lobbyPetRig.root);
     if (this.inGamePetRig) this.scene?.remove(this.inGamePetRig.root);
     this.composer?.dispose();

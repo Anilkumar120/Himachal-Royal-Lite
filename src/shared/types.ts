@@ -1709,83 +1709,83 @@ export const WEAPON_CATEGORY_TABS: Array<{ id: WeaponCategory; label: string; sh
 ];
 
 export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
-  // 1. ASSAULT RIFLES (13)
-  m416lite: { id: 'm416lite', name: 'M416', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 1, damage: 21, fireRateMs: 88, magSize: 30, reloadMs: 1350, range: 170, spread: 0.011, scopeZoom: 34, color: '#334155', fireMode: 'auto' },
-  m16a4: { id: 'm16a4', name: 'M16A4', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 2, damage: 22, fireRateMs: 95, magSize: 30, reloadMs: 1400, range: 185, spread: 0.010, scopeZoom: 32, color: '#1e293b', fireMode: 'burst' },
-  scarl: { id: 'scarl', name: 'SCAR-L', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 3, damage: 21, fireRateMs: 96, magSize: 30, reloadMs: 1380, range: 170, spread: 0.011, scopeZoom: 34, color: '#ca8a04', fireMode: 'auto' },
-  akm47: { id: 'akm47', name: 'AKM', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 4, damage: 26, fireRateMs: 112, magSize: 30, reloadMs: 1600, range: 160, spread: 0.019, scopeZoom: 36, color: '#b45309', fireMode: 'auto' },
-  groza: { id: 'groza', name: 'Groza', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 5, damage: 27, fireRateMs: 82, magSize: 30, reloadMs: 1550, range: 155, spread: 0.017, scopeZoom: 36, color: '#3f3f46', fireMode: 'auto', airdropOnly: true },
-  aug: { id: 'aug', name: 'AUG', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 6, damage: 22, fireRateMs: 84, magSize: 30, reloadMs: 1450, range: 175, spread: 0.010, scopeZoom: 33, color: '#365314', fireMode: 'auto' },
-  qbz: { id: 'qbz', name: 'QBZ', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 7, damage: 21, fireRateMs: 92, magSize: 30, reloadMs: 1480, range: 170, spread: 0.012, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
-  beryl_m762: { id: 'beryl_m762', name: 'Beryl M762', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 8, damage: 25, fireRateMs: 88, magSize: 30, reloadMs: 1620, range: 160, spread: 0.021, scopeZoom: 35, color: '#27272a', fireMode: 'auto' },
-  mk47: { id: 'mk47', name: 'Mk47 Mutant', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 9, damage: 28, fireRateMs: 118, magSize: 20, reloadMs: 1550, range: 180, spread: 0.013, scopeZoom: 32, color: '#713f12', fireMode: 'burst' },
-  g36c: { id: 'g36c', name: 'G36C', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 10, damage: 21, fireRateMs: 90, magSize: 30, reloadMs: 1380, range: 168, spread: 0.011, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
-  famas: { id: 'famas', name: 'FAMAS', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 11, damage: 20, fireRateMs: 74, magSize: 25, reloadMs: 1500, range: 160, spread: 0.015, scopeZoom: 36, color: '#1e293b', fireMode: 'auto', airdropOnly: true },
-  ace32: { id: 'ace32', name: 'ACE32', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 12, damage: 24, fireRateMs: 94, magSize: 30, reloadMs: 1500, range: 165, spread: 0.016, scopeZoom: 35, color: '#52525b', fireMode: 'auto' },
-  honey_badger: { id: 'honey_badger', name: 'Honey Badger', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 13, damage: 24, fireRateMs: 86, magSize: 30, reloadMs: 1420, range: 150, spread: 0.014, scopeZoom: 36, color: '#a16207', fireMode: 'auto', suppressedByDefault: true },
+  // 1. ASSAULT RIFLES (13) — Authentic BGMI/PUBG Base Damage on 100 HP
+  m416lite: { id: 'm416lite', name: 'M416', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 1, damage: 41, fireRateMs: 88, magSize: 30, reloadMs: 1350, range: 170, spread: 0.011, scopeZoom: 34, color: '#334155', fireMode: 'auto' },
+  m16a4: { id: 'm16a4', name: 'M16A4', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 2, damage: 43, fireRateMs: 95, magSize: 30, reloadMs: 1400, range: 185, spread: 0.010, scopeZoom: 32, color: '#1e293b', fireMode: 'burst' },
+  scarl: { id: 'scarl', name: 'SCAR-L', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 3, damage: 41, fireRateMs: 96, magSize: 30, reloadMs: 1380, range: 170, spread: 0.011, scopeZoom: 34, color: '#ca8a04', fireMode: 'auto' },
+  akm47: { id: 'akm47', name: 'AKM', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 4, damage: 47, fireRateMs: 112, magSize: 30, reloadMs: 1600, range: 160, spread: 0.019, scopeZoom: 36, color: '#b45309', fireMode: 'auto' },
+  groza: { id: 'groza', name: 'Groza', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 5, damage: 47, fireRateMs: 82, magSize: 30, reloadMs: 1550, range: 155, spread: 0.017, scopeZoom: 36, color: '#3f3f46', fireMode: 'auto', airdropOnly: true },
+  aug: { id: 'aug', name: 'AUG', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 6, damage: 42, fireRateMs: 84, magSize: 30, reloadMs: 1450, range: 175, spread: 0.010, scopeZoom: 33, color: '#365314', fireMode: 'auto' },
+  qbz: { id: 'qbz', name: 'QBZ', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 7, damage: 41, fireRateMs: 92, magSize: 30, reloadMs: 1480, range: 170, spread: 0.012, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
+  beryl_m762: { id: 'beryl_m762', name: 'Beryl M762', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 8, damage: 46, fireRateMs: 88, magSize: 30, reloadMs: 1620, range: 160, spread: 0.021, scopeZoom: 35, color: '#27272a', fireMode: 'auto' },
+  mk47: { id: 'mk47', name: 'Mk47 Mutant', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 9, damage: 49, fireRateMs: 118, magSize: 20, reloadMs: 1550, range: 180, spread: 0.013, scopeZoom: 32, color: '#713f12', fireMode: 'burst' },
+  g36c: { id: 'g36c', name: 'G36C', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 10, damage: 41, fireRateMs: 90, magSize: 30, reloadMs: 1380, range: 168, spread: 0.011, scopeZoom: 34, color: '#475569', fireMode: 'auto' },
+  famas: { id: 'famas', name: 'FAMAS', category: 'AR', slotKind: 'primary', caliber: '5.56mm', slot: 11, damage: 39, fireRateMs: 74, magSize: 25, reloadMs: 1500, range: 160, spread: 0.015, scopeZoom: 36, color: '#1e293b', fireMode: 'auto', airdropOnly: true },
+  ace32: { id: 'ace32', name: 'ACE32', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 12, damage: 45, fireRateMs: 94, magSize: 30, reloadMs: 1500, range: 165, spread: 0.016, scopeZoom: 35, color: '#52525b', fireMode: 'auto' },
+  honey_badger: { id: 'honey_badger', name: 'Honey Badger', category: 'AR', slotKind: 'primary', caliber: '7.62mm', slot: 13, damage: 43, fireRateMs: 86, magSize: 30, reloadMs: 1420, range: 150, spread: 0.014, scopeZoom: 36, color: '#a16207', fireMode: 'auto', suppressedByDefault: true },
 
   // 2. SUBMACHINE GUNS (8)
-  uzi: { id: 'uzi', name: 'UZI (Micro UZI)', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 14, damage: 14, fireRateMs: 50, magSize: 25, reloadMs: 1050, range: 90, spread: 0.026, scopeZoom: 44, color: '#334155', fireMode: 'auto' },
-  ump45: { id: 'ump45', name: 'UMP45', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 15, damage: 18, fireRateMs: 76, magSize: 35, reloadMs: 1200, range: 118, spread: 0.020, scopeZoom: 42, color: '#475569', fireMode: 'auto' },
-  vector: { id: 'vector', name: 'Vector', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 16, damage: 15, fireRateMs: 54, magSize: 19, reloadMs: 1120, range: 102, spread: 0.018, scopeZoom: 42, color: '#1e293b', fireMode: 'auto' },
-  thompson: { id: 'thompson', name: 'Thompson / Tommy Gun', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 17, damage: 18, fireRateMs: 84, magSize: 30, reloadMs: 1400, range: 110, spread: 0.024, scopeZoom: 43, color: '#78350f', fireMode: 'auto' },
-  pp19_bizon: { id: 'pp19_bizon', name: 'PP-19 Bizon', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 18, damage: 16, fireRateMs: 82, magSize: 53, reloadMs: 1350, range: 112, spread: 0.021, scopeZoom: 42, color: '#3f3f46', fireMode: 'auto' },
-  mp5k: { id: 'mp5k', name: 'MP5K', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 19, damage: 16, fireRateMs: 68, magSize: 30, reloadMs: 1180, range: 110, spread: 0.019, scopeZoom: 42, color: '#18181b', fireMode: 'auto' },
-  p90: { id: 'p90', name: 'P90', category: 'SMG', slotKind: 'primary', caliber: '5.7mm', slot: 20, damage: 17, fireRateMs: 58, magSize: 50, reloadMs: 1450, range: 130, spread: 0.015, scopeZoom: 38, color: '#0f172a', fireMode: 'auto', airdropOnly: true, suppressedByDefault: true },
-  js9: { id: 'js9', name: 'JS9', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 21, damage: 17, fireRateMs: 64, magSize: 30, reloadMs: 1200, range: 115, spread: 0.017, scopeZoom: 40, color: '#0e7490', fireMode: 'auto' },
+  uzi: { id: 'uzi', name: 'UZI (Micro UZI)', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 14, damage: 26, fireRateMs: 50, magSize: 25, reloadMs: 1050, range: 90, spread: 0.026, scopeZoom: 44, color: '#334155', fireMode: 'auto' },
+  ump45: { id: 'ump45', name: 'UMP45', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 15, damage: 41, fireRateMs: 76, magSize: 35, reloadMs: 1200, range: 118, spread: 0.020, scopeZoom: 42, color: '#475569', fireMode: 'auto' },
+  vector: { id: 'vector', name: 'Vector', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 16, damage: 31, fireRateMs: 54, magSize: 19, reloadMs: 1120, range: 102, spread: 0.018, scopeZoom: 42, color: '#1e293b', fireMode: 'auto' },
+  thompson: { id: 'thompson', name: 'Thompson / Tommy Gun', category: 'SMG', slotKind: 'primary', caliber: '.45 ACP', slot: 17, damage: 40, fireRateMs: 84, magSize: 30, reloadMs: 1400, range: 110, spread: 0.024, scopeZoom: 43, color: '#78350f', fireMode: 'auto' },
+  pp19_bizon: { id: 'pp19_bizon', name: 'PP-19 Bizon', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 18, damage: 35, fireRateMs: 82, magSize: 53, reloadMs: 1350, range: 112, spread: 0.021, scopeZoom: 42, color: '#3f3f46', fireMode: 'auto' },
+  mp5k: { id: 'mp5k', name: 'MP5K', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 19, damage: 33, fireRateMs: 68, magSize: 30, reloadMs: 1180, range: 110, spread: 0.019, scopeZoom: 42, color: '#18181b', fireMode: 'auto' },
+  p90: { id: 'p90', name: 'P90', category: 'SMG', slotKind: 'primary', caliber: '5.7mm', slot: 20, damage: 35, fireRateMs: 58, magSize: 50, reloadMs: 1450, range: 130, spread: 0.015, scopeZoom: 38, color: '#0f172a', fireMode: 'auto', airdropOnly: true, suppressedByDefault: true },
+  js9: { id: 'js9', name: 'JS9', category: 'SMG', slotKind: 'primary', caliber: '9mm', slot: 21, damage: 34, fireRateMs: 64, magSize: 30, reloadMs: 1200, range: 115, spread: 0.017, scopeZoom: 40, color: '#0e7490', fireMode: 'auto' },
 
   // 3. SNIPER RIFLES (7)
-  kar98k: { id: 'kar98k', name: 'Kar98K', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 22, damage: 78, fireRateMs: 920, magSize: 5, reloadMs: 2000, range: 280, spread: 0.002, scopeZoom: 18, color: '#78350f', fireMode: 'bolt' },
-  m24: { id: 'm24', name: 'M24', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 23, damage: 82, fireRateMs: 880, magSize: 5, reloadMs: 1850, range: 295, spread: 0.0015, scopeZoom: 16, color: '#334155', fireMode: 'bolt' },
-  awm: { id: 'awm', name: 'AWM', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 24, damage: 108, fireRateMs: 1120, magSize: 5, reloadMs: 2150, range: 330, spread: 0.001, scopeZoom: 14, color: '#166534', fireMode: 'bolt', airdropOnly: true },
-  win94: { id: 'win94', name: 'Win94', category: 'SR', slotKind: 'primary', caliber: '.45 ACP', slot: 25, damage: 64, fireRateMs: 640, magSize: 8, reloadMs: 1800, range: 230, spread: 0.003, scopeZoom: 22, color: '#92400e', fireMode: 'bolt' },
-  mosin_nagant: { id: 'mosin_nagant', name: 'Mosin Nagant', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 26, damage: 78, fireRateMs: 910, magSize: 5, reloadMs: 1950, range: 285, spread: 0.002, scopeZoom: 18, color: '#713f12', fireMode: 'bolt' },
-  amr: { id: 'amr', name: 'AMR', category: 'SR', slotKind: 'primary', caliber: '.50 BMG', slot: 27, damage: 125, fireRateMs: 1250, magSize: 5, reloadMs: 2500, range: 360, spread: 0.001, scopeZoom: 12, color: '#475569', fireMode: 'bolt', airdropOnly: true, specialTag: 'Anti-Vehicle' },
-  dsr: { id: 'dsr', name: 'DSR', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 28, damage: 96, fireRateMs: 980, magSize: 5, reloadMs: 2050, range: 315, spread: 0.0012, scopeZoom: 15, color: '#1e293b', fireMode: 'bolt' },
+  kar98k: { id: 'kar98k', name: 'Kar98K', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 22, damage: 79, fireRateMs: 920, magSize: 5, reloadMs: 2000, range: 280, spread: 0.002, scopeZoom: 18, color: '#78350f', fireMode: 'bolt' },
+  m24: { id: 'm24', name: 'M24', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 23, damage: 79, fireRateMs: 880, magSize: 5, reloadMs: 1850, range: 295, spread: 0.0015, scopeZoom: 16, color: '#334155', fireMode: 'bolt' },
+  awm: { id: 'awm', name: 'AWM', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 24, damage: 105, fireRateMs: 1120, magSize: 5, reloadMs: 2150, range: 330, spread: 0.001, scopeZoom: 14, color: '#166534', fireMode: 'bolt', airdropOnly: true },
+  win94: { id: 'win94', name: 'Win94', category: 'SR', slotKind: 'primary', caliber: '.45 ACP', slot: 25, damage: 66, fireRateMs: 640, magSize: 8, reloadMs: 1800, range: 230, spread: 0.003, scopeZoom: 22, color: '#92400e', fireMode: 'bolt' },
+  mosin_nagant: { id: 'mosin_nagant', name: 'Mosin Nagant', category: 'SR', slotKind: 'primary', caliber: '7.62mm', slot: 26, damage: 79, fireRateMs: 910, magSize: 5, reloadMs: 1950, range: 285, spread: 0.002, scopeZoom: 18, color: '#713f12', fireMode: 'bolt' },
+  amr: { id: 'amr', name: 'AMR', category: 'SR', slotKind: 'primary', caliber: '.50 BMG', slot: 27, damage: 120, fireRateMs: 1250, magSize: 5, reloadMs: 2500, range: 360, spread: 0.001, scopeZoom: 12, color: '#475569', fireMode: 'bolt', airdropOnly: true, specialTag: 'Anti-Vehicle' },
+  dsr: { id: 'dsr', name: 'DSR', category: 'SR', slotKind: 'primary', caliber: '.300 Mag', slot: 28, damage: 95, fireRateMs: 980, magSize: 5, reloadMs: 2050, range: 315, spread: 0.0012, scopeZoom: 15, color: '#1e293b', fireMode: 'bolt' },
 
   // 4. DESIGNATED MARKSMAN RIFLES (7)
-  sks: { id: 'sks', name: 'SKS', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 29, damage: 46, fireRateMs: 230, magSize: 10, reloadMs: 1750, range: 240, spread: 0.005, scopeZoom: 22, color: '#78350f', fireMode: 'single' },
-  mini14: { id: 'mini14', name: 'Mini14', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 30, damage: 40, fireRateMs: 185, magSize: 20, reloadMs: 1650, range: 245, spread: 0.004, scopeZoom: 22, color: '#475569', fireMode: 'single' },
-  slr: { id: 'slr', name: 'SLR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 31, damage: 50, fireRateMs: 240, magSize: 10, reloadMs: 1800, range: 250, spread: 0.005, scopeZoom: 20, color: '#334155', fireMode: 'single' },
-  vss: { id: 'vss', name: 'VSS', category: 'DMR', slotKind: 'primary', caliber: '9mm', slot: 32, damage: 34, fireRateMs: 110, magSize: 10, reloadMs: 1600, range: 195, spread: 0.006, scopeZoom: 17, color: '#27272a', fireMode: 'auto', suppressedByDefault: true },
-  mk14: { id: 'mk14', name: 'Mk14 EBR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 33, damage: 54, fireRateMs: 145, magSize: 10, reloadMs: 1850, range: 260, spread: 0.005, scopeZoom: 20, color: '#713f12', fireMode: 'auto', airdropOnly: true },
-  qbu: { id: 'qbu', name: 'QBU', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 34, damage: 42, fireRateMs: 190, magSize: 10, reloadMs: 1680, range: 245, spread: 0.004, scopeZoom: 22, color: '#3f6212', fireMode: 'single' },
-  mk12: { id: 'mk12', name: 'Mk12', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 35, damage: 43, fireRateMs: 180, magSize: 20, reloadMs: 1650, range: 250, spread: 0.004, scopeZoom: 20, color: '#1e293b', fireMode: 'single' },
+  sks: { id: 'sks', name: 'SKS', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 29, damage: 53, fireRateMs: 230, magSize: 10, reloadMs: 1750, range: 240, spread: 0.005, scopeZoom: 22, color: '#78350f', fireMode: 'single' },
+  mini14: { id: 'mini14', name: 'Mini14', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 30, damage: 47, fireRateMs: 185, magSize: 20, reloadMs: 1650, range: 245, spread: 0.004, scopeZoom: 22, color: '#475569', fireMode: 'single' },
+  slr: { id: 'slr', name: 'SLR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 31, damage: 58, fireRateMs: 240, magSize: 10, reloadMs: 1800, range: 250, spread: 0.005, scopeZoom: 20, color: '#334155', fireMode: 'single' },
+  vss: { id: 'vss', name: 'VSS', category: 'DMR', slotKind: 'primary', caliber: '9mm', slot: 32, damage: 43, fireRateMs: 110, magSize: 10, reloadMs: 1600, range: 195, spread: 0.006, scopeZoom: 17, color: '#27272a', fireMode: 'auto', suppressedByDefault: true },
+  mk14: { id: 'mk14', name: 'Mk14 EBR', category: 'DMR', slotKind: 'primary', caliber: '7.62mm', slot: 33, damage: 61, fireRateMs: 145, magSize: 10, reloadMs: 1850, range: 260, spread: 0.005, scopeZoom: 20, color: '#713f12', fireMode: 'auto', airdropOnly: true },
+  qbu: { id: 'qbu', name: 'QBU', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 34, damage: 48, fireRateMs: 190, magSize: 10, reloadMs: 1680, range: 245, spread: 0.004, scopeZoom: 22, color: '#3f6212', fireMode: 'single' },
+  mk12: { id: 'mk12', name: 'Mk12', category: 'DMR', slotKind: 'primary', caliber: '5.56mm', slot: 35, damage: 49, fireRateMs: 180, magSize: 20, reloadMs: 1650, range: 250, spread: 0.004, scopeZoom: 20, color: '#1e293b', fireMode: 'single' },
 
   // 5. SHOTGUNS (6)
-  s686: { id: 's686', name: 'S686', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 36, damage: 20, pellets: 8, fireRateMs: 220, magSize: 2, reloadMs: 1550, range: 52, spread: 0.055, scopeZoom: 48, color: '#78350f', fireMode: 'pump' },
-  s1897: { id: 's1897', name: 'S1897', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 37, damage: 19, pellets: 7, fireRateMs: 560, magSize: 5, reloadMs: 1750, range: 48, spread: 0.06, scopeZoom: 48, color: '#92400e', fireMode: 'pump' },
-  s12k: { id: 's12k', name: 'S12K', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 38, damage: 16, pellets: 6, fireRateMs: 360, magSize: 8, reloadMs: 1700, range: 48, spread: 0.065, scopeZoom: 48, color: '#7f1d1d', fireMode: 'single' },
-  dbs: { id: 'dbs', name: 'DBS', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 39, damage: 21, pellets: 8, fireRateMs: 290, magSize: 14, reloadMs: 1900, range: 56, spread: 0.052, scopeZoom: 46, color: '#1e293b', fireMode: 'pump' },
-  m1014: { id: 'm1014', name: 'M1014', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 40, damage: 17, pellets: 6, fireRateMs: 310, magSize: 7, reloadMs: 1700, range: 50, spread: 0.06, scopeZoom: 48, color: '#334155', fireMode: 'single' },
-  ns2000: { id: 'ns2000', name: 'NS2000', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 41, damage: 20, pellets: 7, fireRateMs: 420, magSize: 12, reloadMs: 1850, range: 55, spread: 0.054, scopeZoom: 46, color: '#0f172a', fireMode: 'pump' },
+  s686: { id: 's686', name: 'S686', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 36, damage: 24, pellets: 8, fireRateMs: 220, magSize: 2, reloadMs: 1550, range: 52, spread: 0.055, scopeZoom: 48, color: '#78350f', fireMode: 'pump' },
+  s1897: { id: 's1897', name: 'S1897', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 37, damage: 22, pellets: 8, fireRateMs: 560, magSize: 5, reloadMs: 1750, range: 48, spread: 0.06, scopeZoom: 48, color: '#92400e', fireMode: 'pump' },
+  s12k: { id: 's12k', name: 'S12K', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 38, damage: 20, pellets: 7, fireRateMs: 360, magSize: 8, reloadMs: 1700, range: 48, spread: 0.065, scopeZoom: 48, color: '#7f1d1d', fireMode: 'single' },
+  dbs: { id: 'dbs', name: 'DBS', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 39, damage: 24, pellets: 8, fireRateMs: 290, magSize: 14, reloadMs: 1900, range: 56, spread: 0.052, scopeZoom: 46, color: '#1e293b', fireMode: 'pump' },
+  m1014: { id: 'm1014', name: 'M1014', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 40, damage: 21, pellets: 7, fireRateMs: 310, magSize: 7, reloadMs: 1700, range: 50, spread: 0.06, scopeZoom: 48, color: '#334155', fireMode: 'single' },
+  ns2000: { id: 'ns2000', name: 'NS2000', category: 'SG', slotKind: 'primary', caliber: '12 Gauge', slot: 41, damage: 23, pellets: 8, fireRateMs: 420, magSize: 12, reloadMs: 1850, range: 55, spread: 0.054, scopeZoom: 46, color: '#0f172a', fireMode: 'pump' },
 
   // 6. LIGHT MACHINE GUNS (3)
-  m249: { id: 'm249', name: 'M249', category: 'LMG', slotKind: 'primary', caliber: '5.56mm', slot: 42, damage: 22, fireRateMs: 82, magSize: 100, reloadMs: 2400, range: 180, spread: 0.023, scopeZoom: 38, color: '#15803d', fireMode: 'auto' },
-  dp28: { id: 'dp28', name: 'DP-28', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 43, damage: 26, fireRateMs: 112, magSize: 47, reloadMs: 2200, range: 185, spread: 0.018, scopeZoom: 36, color: '#78350f', fireMode: 'auto' },
-  mg3: { id: 'mg3', name: 'MG3', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 44, damage: 25, fireRateMs: 65, magSize: 75, reloadMs: 2500, range: 185, spread: 0.021, scopeZoom: 36, color: '#334155', fireMode: 'auto', airdropOnly: true },
+  m249: { id: 'm249', name: 'M249', category: 'LMG', slotKind: 'primary', caliber: '5.56mm', slot: 42, damage: 44, fireRateMs: 82, magSize: 100, reloadMs: 2400, range: 180, spread: 0.023, scopeZoom: 38, color: '#15803d', fireMode: 'auto' },
+  dp28: { id: 'dp28', name: 'DP-28', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 43, damage: 51, fireRateMs: 112, magSize: 47, reloadMs: 2200, range: 185, spread: 0.018, scopeZoom: 36, color: '#78350f', fireMode: 'auto' },
+  mg3: { id: 'mg3', name: 'MG3', category: 'LMG', slotKind: 'primary', caliber: '7.62mm', slot: 44, damage: 42, fireRateMs: 65, magSize: 75, reloadMs: 2500, range: 185, spread: 0.021, scopeZoom: 36, color: '#334155', fireMode: 'auto', airdropOnly: true },
 
   // 7. PISTOLS / HANDGUNS (7)
-  p92: { id: 'p92', name: 'P92', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 45, damage: 24, fireRateMs: 200, magSize: 15, reloadMs: 1150, range: 85, spread: 0.018, scopeZoom: 50, color: '#334155', fireMode: 'single' },
-  p1911: { id: 'p1911', name: 'P1911', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 46, damage: 28, fireRateMs: 220, magSize: 7, reloadMs: 1100, range: 85, spread: 0.017, scopeZoom: 50, color: '#475569', fireMode: 'single' },
-  p18c: { id: 'p18c', name: 'P18C', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 47, damage: 17, fireRateMs: 70, magSize: 17, reloadMs: 1150, range: 80, spread: 0.025, scopeZoom: 50, color: '#1e293b', fireMode: 'auto' },
-  r1895: { id: 'r1895', name: 'R1895', category: 'Pistol', slotKind: 'sidearm', caliber: '7.62mm', slot: 48, damage: 38, fireRateMs: 360, magSize: 7, reloadMs: 1500, range: 100, spread: 0.012, scopeZoom: 48, color: '#78350f', fireMode: 'single' },
-  r45: { id: 'r45', name: 'R45', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 49, damage: 36, fireRateMs: 290, magSize: 6, reloadMs: 1350, range: 100, spread: 0.013, scopeZoom: 48, color: '#64748b', fireMode: 'single' },
-  deagle: { id: 'deagle', name: 'Desert Eagle (Deagle)', category: 'Pistol', slotKind: 'sidearm', caliber: '.50 AE', slot: 50, damage: 48, fireRateMs: 310, magSize: 7, reloadMs: 1300, range: 115, spread: 0.014, scopeZoom: 48, color: '#94a3b8', fireMode: 'single' },
-  skorpion: { id: 'skorpion', name: 'Skorpion', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 51, damage: 16, fireRateMs: 68, magSize: 20, reloadMs: 1200, range: 90, spread: 0.024, scopeZoom: 46, color: '#27272a', fireMode: 'auto' },
+  p92: { id: 'p92', name: 'P92', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 45, damage: 34, fireRateMs: 200, magSize: 15, reloadMs: 1150, range: 85, spread: 0.018, scopeZoom: 50, color: '#334155', fireMode: 'single' },
+  p1911: { id: 'p1911', name: 'P1911', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 46, damage: 42, fireRateMs: 220, magSize: 7, reloadMs: 1100, range: 85, spread: 0.017, scopeZoom: 50, color: '#475569', fireMode: 'single' },
+  p18c: { id: 'p18c', name: 'P18C', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 47, damage: 23, fireRateMs: 70, magSize: 17, reloadMs: 1150, range: 80, spread: 0.025, scopeZoom: 50, color: '#1e293b', fireMode: 'auto' },
+  r1895: { id: 'r1895', name: 'R1895', category: 'Pistol', slotKind: 'sidearm', caliber: '7.62mm', slot: 48, damage: 55, fireRateMs: 360, magSize: 7, reloadMs: 1500, range: 100, spread: 0.012, scopeZoom: 48, color: '#78350f', fireMode: 'single' },
+  r45: { id: 'r45', name: 'R45', category: 'Pistol', slotKind: 'sidearm', caliber: '.45 ACP', slot: 49, damage: 52, fireRateMs: 290, magSize: 6, reloadMs: 1350, range: 100, spread: 0.013, scopeZoom: 48, color: '#64748b', fireMode: 'single' },
+  deagle: { id: 'deagle', name: 'Desert Eagle (Deagle)', category: 'Pistol', slotKind: 'sidearm', caliber: '.50 AE', slot: 50, damage: 62, fireRateMs: 310, magSize: 7, reloadMs: 1300, range: 115, spread: 0.014, scopeZoom: 48, color: '#94a3b8', fireMode: 'single' },
+  skorpion: { id: 'skorpion', name: 'Skorpion', category: 'Pistol', slotKind: 'sidearm', caliber: '9mm', slot: 51, damage: 22, fireRateMs: 68, magSize: 20, reloadMs: 1200, range: 90, spread: 0.024, scopeZoom: 46, color: '#27272a', fireMode: 'auto' },
 
   // 8. SPECIAL WEAPONS (5)
   flare_gun: { id: 'flare_gun', name: 'Flare Gun', category: 'Special', slotKind: 'sidearm', caliber: 'Flare', slot: 52, damage: 12, fireRateMs: 900, magSize: 1, reloadMs: 1800, range: 140, spread: 0.01, scopeZoom: 52, color: '#dc2626', fireMode: 'single', specialTag: 'Calls Airdrop' },
-  crossbow: { id: 'crossbow', name: 'Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 53, damage: 95, fireRateMs: 950, magSize: 1, reloadMs: 1700, range: 150, spread: 0.003, scopeZoom: 32, color: '#78350f', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Bolt' },
-  tactical_crossbow: { id: 'tactical_crossbow', name: 'Tactical Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 54, damage: 102, fireRateMs: 840, magSize: 1, reloadMs: 1450, range: 175, spread: 0.002, scopeZoom: 26, color: '#0f172a', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Rail' },
-  sawed_off: { id: 'sawed_off', name: 'Sawed-off', category: 'Special', slotKind: 'sidearm', caliber: '12 Gauge', slot: 55, damage: 17, pellets: 6, fireRateMs: 260, magSize: 2, reloadMs: 1450, range: 36, spread: 0.075, scopeZoom: 50, color: '#713f12', fireMode: 'pump' },
-  dual_mp7: { id: 'dual_mp7', name: 'Dual MP7', category: 'Special', slotKind: 'primary', caliber: '9mm', slot: 56, damage: 14, pellets: 2, fireRateMs: 75, magSize: 40, reloadMs: 1450, range: 95, spread: 0.032, scopeZoom: 46, color: '#1e293b', fireMode: 'auto', specialTag: 'Dual Akimbo' },
+  crossbow: { id: 'crossbow', name: 'Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 53, damage: 105, fireRateMs: 950, magSize: 1, reloadMs: 1700, range: 150, spread: 0.003, scopeZoom: 32, color: '#78350f', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Bolt' },
+  tactical_crossbow: { id: 'tactical_crossbow', name: 'Tactical Crossbow', category: 'Special', slotKind: 'primary', caliber: 'Bolt/Arrow', slot: 54, damage: 110, fireRateMs: 840, magSize: 1, reloadMs: 1450, range: 175, spread: 0.002, scopeZoom: 26, color: '#0f172a', fireMode: 'bolt', suppressedByDefault: true, specialTag: 'Silent Rail' },
+  sawed_off: { id: 'sawed_off', name: 'Sawed-off', category: 'Special', slotKind: 'sidearm', caliber: '12 Gauge', slot: 55, damage: 20, pellets: 6, fireRateMs: 260, magSize: 2, reloadMs: 1450, range: 36, spread: 0.075, scopeZoom: 50, color: '#713f12', fireMode: 'pump' },
+  dual_mp7: { id: 'dual_mp7', name: 'Dual MP7', category: 'Special', slotKind: 'primary', caliber: '9mm', slot: 56, damage: 22, pellets: 2, fireRateMs: 75, magSize: 40, reloadMs: 1450, range: 95, spread: 0.032, scopeZoom: 46, color: '#1e293b', fireMode: 'auto', specialTag: 'Dual Akimbo' },
 
   // 9. MELEE WEAPONS (5 + legacy knife alias)
-  pan: { id: 'pan', name: 'Pan', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 57, damage: 75, fireRateMs: 420, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#1e293b', specialTag: 'Blocks Rear Bullets' },
-  machete: { id: 'machete', name: 'Machete', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 58, damage: 68, fireRateMs: 390, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#64748b' },
-  crowbar: { id: 'crowbar', name: 'Crowbar', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 59, damage: 64, fireRateMs: 400, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#b91c1c' },
-  sickle: { id: 'sickle', name: 'Sickle', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 60, damage: 66, fireRateMs: 380, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#94a3b8' },
+  pan: { id: 'pan', name: 'Pan', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 57, damage: 80, fireRateMs: 420, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#1e293b', specialTag: 'Blocks Rear Bullets' },
+  machete: { id: 'machete', name: 'Machete', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 58, damage: 72, fireRateMs: 390, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#64748b' },
+  crowbar: { id: 'crowbar', name: 'Crowbar', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 59, damage: 68, fireRateMs: 400, magSize: 0, reloadMs: 0, range: 3.2, spread: 0.04, scopeZoom: 60, color: '#b91c1c' },
+  sickle: { id: 'sickle', name: 'Sickle', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 60, damage: 70, fireRateMs: 380, magSize: 0, reloadMs: 0, range: 3.1, spread: 0.04, scopeZoom: 60, color: '#94a3b8' },
   dagger: { id: 'dagger', name: 'Dagger', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 61, damage: 65, fireRateMs: 340, magSize: 0, reloadMs: 0, range: 3.0, spread: 0.04, scopeZoom: 60, color: '#cbd5e1' },
   knife: { id: 'knife', name: 'Dagger (Classic)', category: 'Melee', slotKind: 'sidearm', caliber: 'Melee', slot: 62, damage: 65, fireRateMs: 350, magSize: 0, reloadMs: 0, range: 3.0, spread: 0.04, scopeZoom: 60, color: '#94a3b8' },
 };
@@ -2549,6 +2549,7 @@ export interface PlayerProfile {
   wins: number;
   kills: number;
   matches: number;
+  rankPoints?: number;
 }
 
 export interface LeaderboardEntry {
@@ -2583,6 +2584,9 @@ export interface RemoteActorState {
   yaw: number;
   hp: number;
   armor: number;
+  vestLevel?: number;
+  helmetLevel?: number;
+  helmetHp?: number;
   alive: boolean;
   knocked: boolean;
   bleedHp: number;
@@ -2629,6 +2633,9 @@ export interface MatchEndResult {
   winningTeam?: MatchWinnerMember[];
   medals?: string[];
   isTdm?: boolean;
+  isRanked?: boolean;
+  earlyExit?: boolean;
+  rankDelta?: number;
 }
 
 export interface VehicleState {
@@ -2737,6 +2744,7 @@ export interface KillEffectEvent {
   victim: string;
   weapon: string;
   headshot: boolean;
+  knocked?: boolean;
   timestamp: number;
 }
 
@@ -2776,6 +2784,7 @@ export interface RoomSnapshot {
   actors: RemoteActorState[];
   vehicles: VehicleState[];
   doors: DoorSyncState[];
+  weather?: import('./weather.ts').LiveWeatherState;
   winnerId: string | null;
   winnerName: string | null;
   mvpName?: string | null;

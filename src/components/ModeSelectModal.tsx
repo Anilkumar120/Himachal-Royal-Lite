@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Crosshair,
@@ -19,25 +19,39 @@ import {
   type HimachalDistrict,
   type MatchModeId,
 } from '../shared/types.ts';
-import mapHimachalClassic from '../assets/images/map_himachal_classic_1796619411878.jpg';
-import mapKangraWarehouse from '../assets/images/map_kangra_warehouse_1796619411264.jpg';
-import mapShimlaHangar from '../assets/images/map_shimla_hangar_1796619411965.jpg';
-import mapSujanpurRuins from '../assets/images/map_sujanpur_ruins_1796619411831.jpg';
-import mapSolangTraining from '../assets/images/map_solang_training_1796619412322.jpg';
 
-const VARIANT_PREVIEW_IMAGES: Record<GameModeVariant, string> = {
-  classic: mapHimachalClassic,
-  tdm_warehouse: mapKangraWarehouse,
-  tdm_hangar: mapShimlaHangar,
-  tdm_ruins: mapSujanpurRuins,
-  training: mapSolangTraining,
-};
+function getReliefFallbackUri(variant: GameModeVariant, zone: HimachalDistrict): string {
+  const accent =
+    variant === 'tdm_warehouse'
+      ? '#f59e0b'
+      : variant === 'tdm_hangar'
+      ? '#38bdf8'
+      : variant === 'tdm_ruins'
+      ? '#a3e635'
+      : variant === 'training'
+      ? '#34d399'
+      : '#fbbf24';
+  const title =
+    variant === 'classic'
+      ? `${zone} · HIMACHAL`
+      : variant === 'tdm_warehouse'
+      ? 'KANGRA FORT'
+      : variant === 'tdm_hangar'
+      ? 'SHIMLA HANGAR'
+      : variant === 'tdm_ruins'
+      ? 'SUJANPUR RUINS'
+      : 'SOLANG RANGE';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 216"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#1e293b"/></linearGradient></defs><rect width="384" height="216" fill="url(#g)"/><path d="M0 164 L78 108 L152 136 L236 82 L316 122 L384 94 L384 216 L0 216 Z" fill="#0b1322" opacity="0.85"/><path d="M0 184 L96 142 L188 162 L276 128 L384 154 L384 216 L0 216 Z" fill="${accent}" opacity="0.22"/><text x="192" y="118" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="800" text-anchor="middle" letter-spacing="2">${title}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
 
 interface ModeSelectModalProps {
   open: boolean;
   selectedModeVariant: GameModeVariant;
   selectedMode: MatchModeId;
   selectedZone: HimachalDistrict;
+  isRanked: boolean;
+  mapPreviewUrls?: Partial<Record<GameModeVariant, string>>;
   perspective: 'tpp' | 'fpp';
   offlineMode: boolean;
   roomCode: string;
@@ -45,6 +59,7 @@ interface ModeSelectModalProps {
   onSelectVariant: (v: GameModeVariant) => void;
   onSelectMode: (m: MatchModeId) => void;
   onSelectZone: (z: HimachalDistrict) => void;
+  onChangeRanked: (ranked: boolean) => void;
   onChangePerspective: (p: 'tpp' | 'fpp') => void;
   onToggleOfflineMode: (offline: boolean) => void;
   onRoomCodeChange: (code: string) => void;
@@ -56,6 +71,8 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
   selectedModeVariant,
   selectedMode,
   selectedZone,
+  isRanked,
+  mapPreviewUrls,
   perspective,
   offlineMode,
   roomCode,
@@ -63,18 +80,25 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
   onSelectVariant,
   onSelectMode,
   onSelectZone,
+  onChangeRanked,
   onChangePerspective,
   onToggleOfflineMode,
   onRoomCodeChange,
   onClose,
 }) => {
   const [categoryTab, setCategoryTab] = useState<'ranked' | 'unranked' | 'arena'>(() =>
-    selectedModeVariant === 'classic' ? 'ranked' : 'arena'
+    selectedModeVariant === 'classic' ? (isRanked ? 'ranked' : 'unranked') : 'arena'
   );
+
+  useEffect(() => {
+    if (!open) return;
+    setCategoryTab(selectedModeVariant === 'classic' ? (isRanked ? 'ranked' : 'unranked') : 'arena');
+  }, [open, selectedModeVariant, isRanked]);
 
   if (!open) return null;
 
   const isClassic = selectedModeVariant === 'classic';
+  const classicPreview = mapPreviewUrls?.classic ?? getReliefFallbackUri('classic', selectedZone);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-3 sm:p-5">
@@ -116,8 +140,16 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                 type="button"
                 onClick={() => {
                   setCategoryTab(t.id);
-                  if (t.id !== 'arena') onSelectVariant('classic');
-                  else if (selectedModeVariant === 'classic') onSelectVariant('tdm_warehouse');
+                  if (t.id === 'ranked') {
+                    onSelectVariant('classic');
+                    onChangeRanked(true);
+                  } else if (t.id === 'unranked') {
+                    onSelectVariant('classic');
+                    onChangeRanked(false);
+                  } else {
+                    onChangeRanked(false);
+                    if (selectedModeVariant === 'classic') onSelectVariant('tdm_warehouse');
+                  }
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-black uppercase ${
                   categoryTab === t.id
@@ -156,8 +188,8 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
               <>
                 <div className="relative overflow-hidden rounded-xl border border-amber-400/70 bg-gradient-to-br from-slate-900 to-slate-950 shadow-lg">
                   <img
-                    src={mapHimachalClassic}
-                    alt="Himachal Pradesh 4x4 km Battleground"
+                    src={classicPreview}
+                    alt={`${selectedZone} 3D Battleground Sector`}
                     referrerPolicy="no-referrer"
                     className="h-32 w-full object-cover sm:h-36"
                   />
@@ -215,7 +247,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
               <div className="space-y-2.5">
                 {GAME_MODE_VARIANTS.filter((v) => v.id !== 'classic').map((v) => {
                   const active = selectedModeVariant === v.id;
-                  const thumb = VARIANT_PREVIEW_IMAGES[v.id];
+                  const thumb = mapPreviewUrls?.[v.id] ?? getReliefFallbackUri(v.id, selectedZone);
                   return (
                     <button
                       key={v.id}

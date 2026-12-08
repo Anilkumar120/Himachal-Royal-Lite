@@ -1,0 +1,559 @@
+import React from 'react';
+import {
+  ALL_SKIN_CATALOG,
+  CREATURE_CATALOG,
+  PET_CATALOG,
+  type CreatureSpec,
+  type LootKind,
+  type PetId,
+  type PetVariantId,
+  type SkinCategory,
+  type SkinItem,
+  type WeaponId,
+} from '../shared/types.ts';
+import { WeaponSilhouette } from './WeaponSilhouette.tsx';
+
+function hexCss(hex?: number, fallback = '#64748b'): string {
+  if (typeof hex !== 'number' || !Number.isFinite(hex)) return fallback;
+  return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+export interface SkinItemIconProps {
+  skin?: SkinItem;
+  skinId?: string;
+  category?: SkinCategory;
+  weaponId?: WeaponId;
+  className?: string;
+}
+
+export const SkinItemIcon: React.FC<SkinItemIconProps> = ({
+  skin,
+  skinId,
+  category,
+  weaponId = 'm416lite',
+  className = 'h-12 w-12',
+}) => {
+  const resolved = skin ?? (skinId ? ALL_SKIN_CATALOG.find((s) => s.id === skinId) : undefined);
+  const cat: SkinCategory = resolved?.category ?? category ?? 'outfit';
+  const primary = resolved ? hexCss(resolved.primaryHex) : '#334155';
+  const secondary = resolved ? hexCss(resolved.secondaryHex) : '#1e293b';
+  const accent = resolved ? hexCss(resolved.accentHex) : '#f59e0b';
+  const id = resolved?.id ?? skinId ?? '';
+
+  if (cat === 'gun') {
+    const isGlacier = id.includes('glacier');
+    const isArcane = id.includes('arcane');
+    return (
+      <div
+        className={`relative flex items-center justify-center overflow-hidden rounded-lg border border-white/15 bg-slate-950/90 p-1 ${className}`}
+      >
+        <div
+          className="pointer-events-none absolute inset-0 opacity-30"
+          style={{
+            background: isGlacier
+              ? 'radial-gradient(circle at 30% 30%, #7dd3fc, transparent 70%)'
+              : isArcane
+              ? 'radial-gradient(circle at 70% 30%, #f59e0b, transparent 70%)'
+              : `radial-gradient(circle at 50% 40%, ${accent}, transparent 75%)`,
+          }}
+        />
+        <WeaponSilhouette
+          weaponId={weaponId}
+          className="relative z-10 h-full w-full"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={`bg_${cat}_${id || 'def'}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={secondary} stopOpacity="0.45" />
+          <stop offset="100%" stopColor="#020617" stopOpacity="0.92" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="2"
+        y="2"
+        width="60"
+        height="60"
+        rx="10"
+        fill={`url(#bg_${cat}_${id || 'def'})`}
+        stroke={accent}
+        strokeOpacity="0.35"
+        strokeWidth="1.5"
+      />
+
+      {cat === 'helmet' && (
+        <g>
+          <path
+            d="M14 35 C14 19 22 12 32 12 C42 12 50 19 50 35 L48 42 L16 42 Z"
+            fill={primary}
+            stroke="#0f172a"
+            strokeWidth="2"
+          />
+          <path d="M15 33 Q32 29 49 33" fill="none" stroke={accent} strokeWidth="2.5" />
+          {id.includes('spetsnaz') || id.includes('lv3') ? (
+            <g>
+              <path
+                d="M17 34 L47 34 L46 50 L36 53 L28 53 L18 50 Z"
+                fill={secondary}
+                stroke="#0f172a"
+                strokeWidth="1.8"
+              />
+              <rect x="21" y="39" width="22" height="4.5" rx="2" fill="#020617" stroke={accent} strokeWidth="1" />
+            </g>
+          ) : (
+            <path d="M22 42 L25 51 M42 42 L39 51" stroke={secondary} strokeWidth="3" strokeLinecap="round" />
+          )}
+          <rect x="28" y="15" width="8" height="5" rx="1" fill={accent} />
+        </g>
+      )}
+
+      {cat === 'cap' && (
+        <g>
+          <path
+            d="M15 38 C15 23 22 17 32 17 C42 17 49 23 49 38 Z"
+            fill={primary}
+            stroke="#0f172a"
+            strokeWidth="1.8"
+          />
+          <rect x="15" y="33" width="34" height="5" rx="1.5" fill={accent} />
+          {id.includes('kullu') && (
+            <path
+              d="M17 35.5 L21 33.5 L25 37 L29 33.5 L33 37 L37 33.5 L41 37 L45 33.5"
+              fill="none"
+              stroke="#fef08a"
+              strokeWidth="1.4"
+            />
+          )}
+          <path
+            d="M15 38 Q34 45 55 41 Q45 36 15 38 Z"
+            fill={secondary}
+            stroke="#0f172a"
+            strokeWidth="1.4"
+          />
+          <circle cx="32" cy="17" r="2.2" fill={accent} />
+        </g>
+      )}
+
+      {cat === 'outfit' && (
+        <g>
+          <path
+            d="M21 13 L27 16 L32 19 L37 16 L43 13 L53 20 L49 32 L44 30 L43 52 L21 52 L20 30 L15 32 L11 20 Z"
+            fill={primary}
+            stroke="#0f172a"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <path d="M27 16 L32 25 L37 16" fill="none" stroke={accent} strokeWidth="2.2" />
+          <rect x="29" y="25" width="6" height="24" rx="1.5" fill={secondary} />
+          <rect x="24" y="31" width="16" height="4" rx="1" fill={accent} />
+        </g>
+      )}
+
+      {cat === 'pants' && (
+        <g>
+          <rect x="20" y="12" width="24" height="6" rx="1.5" fill={secondary} />
+          <rect x="29" y="13" width="6" height="4" rx="1" fill={accent} />
+          <path
+            d="M20 18 L44 18 L46 53 L35 53 L32 32 L29 53 L18 53 Z"
+            fill={primary}
+            stroke="#0f172a"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <rect x="19" y="29" width="6" height="9" rx="1.2" fill={secondary} stroke={accent} strokeWidth="0.9" />
+          <rect x="39" y="29" width="6" height="9" rx="1.2" fill={secondary} stroke={accent} strokeWidth="0.9" />
+        </g>
+      )}
+
+      {cat === 'bag' && (
+        <g>
+          <path d="M24 16 C24 11 40 11 40 16" fill="none" stroke={accent} strokeWidth="2.6" strokeLinecap="round" />
+          <rect x="16" y="17" width="32" height="34" rx="8" fill={primary} stroke="#0f172a" strokeWidth="1.8" />
+          <path d="M16 25 Q32 31 48 25 L48 19 Q32 15 16 19 Z" fill={secondary} />
+          <rect x="21" y="34" width="22" height="12" rx="3" fill={secondary} stroke={accent} strokeWidth="1.2" />
+          <rect x="29" y="26" width="6" height="4" rx="1" fill={accent} />
+        </g>
+      )}
+
+      {cat === 'parachute' && (
+        <g>
+          <path
+            d="M11 30 C13 15 24 12 32 12 C40 12 51 15 53 30 Q43 26 32 28 Q21 26 11 30 Z"
+            fill={primary}
+            stroke="#0f172a"
+            strokeWidth="1.6"
+          />
+          <path d="M23 13 C25 19 25 24 25 27 M41 13 C39 19 39 24 39 27 M32 12 L32 28" stroke={accent} strokeWidth="1.8" />
+          <path d="M13 30 L32 51 M23 28 L32 51 M41 28 L32 51 M51 30 L32 51" stroke="#cbd5e1" strokeWidth="1.1" />
+          <rect x="29" y="48" width="6" height="6" rx="1.5" fill={secondary} stroke={accent} strokeWidth="1" />
+        </g>
+      )}
+    </svg>
+  );
+};
+
+export interface CreaturePortraitIconProps {
+  creature?: CreatureSpec;
+  creatureId?: string;
+  faceDataUrl?: string;
+  className?: string;
+}
+
+export const CreaturePortraitIcon: React.FC<CreaturePortraitIconProps> = ({
+  creature,
+  creatureId,
+  faceDataUrl,
+  className = 'h-12 w-12',
+}) => {
+  const spec =
+    creature ??
+    CREATURE_CATALOG.find((c) => c.id === creatureId) ??
+    CREATURE_CATALOG[0];
+  const primary = hexCss(spec.primaryHex);
+  const secondary = hexCss(spec.secondaryHex);
+  const accent = hexCss(spec.accentHex);
+  const skin = hexCss(spec.skinToneHex, '#e2b290');
+  const hair = hexCss(spec.hairHex, '#18181b');
+  const hair2 = hexCss(spec.secondaryHairHex, hair);
+
+  if (faceDataUrl) {
+    return (
+      <div className={`relative overflow-hidden rounded-lg border border-amber-400/60 bg-slate-900 ${className}`}>
+        <img src={faceDataUrl} alt={spec.name} className="h-full w-full object-cover" />
+      </div>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={`cr_${spec.id}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={secondary} stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#020617" stopOpacity="0.95" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="10" fill={`url(#cr_${spec.id})`} stroke={accent} strokeOpacity="0.45" strokeWidth="1.5" />
+
+      {/* Back Hair for longer hairstyles */}
+      {(spec.hairStyle === 'long_straight' || spec.hairStyle === 'flame_long') && (
+        <path
+          d="M16 24 C14 36 14 48 18 54 L46 54 C50 48 50 36 48 24 C46 14 18 14 16 24 Z"
+          fill={spec.hairStyle === 'flame_long' ? hair2 : hair}
+        />
+      )}
+      {spec.hairStyle === 'wavy_bob' && (
+        <path d="M17 24 C15 35 18 42 22 44 L42 44 C46 42 49 35 47 24 Z" fill={hair2} />
+      )}
+
+      {/* Shoulders / Outfit Torso */}
+      <path d="M12 60 C13 46 21 43 32 43 C43 43 51 46 52 60 Z" fill={primary} stroke="#0f172a" strokeWidth="1.5" />
+      <path d="M26 44 L32 52 L38 44" fill="none" stroke={accent} strokeWidth="2.2" />
+
+      {/* Neck & Sculpted Jaw */}
+      <rect x="28" y="36" width="8" height="9" rx="3" fill={skin} />
+      <path d="M22 25 C22 17 42 17 42 25 L41 34 C41 38 36 41 32 41 C28 41 23 38 23 34 Z" fill={skin} />
+
+      {/* Top Hair */}
+      <path d="M21 26 C21 15 43 15 43 26 C40 21 24 21 21 26 Z" fill={hair} />
+
+      {/* Headwear / Hat */}
+      {spec.hatStyle === 'spetsnaz' && (
+        <g>
+          <path d="M19 25 C19 14 45 14 45 25 Z" fill="#334155" stroke="#0f172a" strokeWidth="1.4" />
+          <path d="M21 25 L43 25 L42 38 L22 38 Z" fill="#1e293b" stroke="#0f172a" strokeWidth="1.2" />
+          <rect x="25" y="28" width="14" height="3.2" rx="1.2" fill="#020617" />
+        </g>
+      )}
+      {spec.hatStyle === 'boonie' && (
+        <g>
+          <ellipse cx="32" cy="21" rx="16" ry="3.2" fill={primary} stroke="#0f172a" strokeWidth="1.2" />
+          <path d="M22 20 L24 13 L40 13 L42 20 Z" fill={secondary} stroke="#0f172a" strokeWidth="1.2" />
+        </g>
+      )}
+      {(spec.hatStyle === 'cap' || spec.hatStyle === 'pahadi_crown') && (
+        <g>
+          <path d="M21 22 C21 14 43 14 43 22 Z" fill={primary} stroke="#0f172a" strokeWidth="1.2" />
+          <rect x="21" y="19" width="22" height="3.2" fill={accent} />
+        </g>
+      )}
+      {spec.hatStyle === 'halo_crown' && (
+        <path d="M20 17 L24 10 L28 15 L32 8 L36 15 L40 10 L44 17" fill="none" stroke="#facc15" strokeWidth="2" />
+      )}
+
+      {/* Facial Features / Shades / Half-Mask */}
+      {spec.hatStyle !== 'spetsnaz' && (
+        <>
+          {spec.hasShades ? (
+            <g>
+              <rect x="23" y="25" width="8" height="4.5" rx="1.5" fill="#09090b" stroke="#94a3b8" strokeWidth="0.9" />
+              <rect x="33" y="25" width="8" height="4.5" rx="1.5" fill="#09090b" stroke="#94a3b8" strokeWidth="0.9" />
+              <line x1="31" y1="27" x2="33" y2="27" stroke="#94a3b8" strokeWidth="1.1" />
+            </g>
+          ) : (
+            <g>
+              <circle cx="27.5" cy="27" r="1.5" fill="#1e293b" />
+              <circle cx="36.5" cy="27" r="1.5" fill="#1e293b" />
+            </g>
+          )}
+          {spec.hasHalfMask ? (
+            <path d="M23 30 L41 30 L39 39 L32 41 L25 39 Z" fill="#0f172a" stroke={accent} strokeWidth="0.9" />
+          ) : (
+            <path d="M29 35 Q32 36.5 35 35" fill="none" stroke="#9f584f" strokeWidth="1.3" strokeLinecap="round" />
+          )}
+        </>
+      )}
+    </svg>
+  );
+};
+
+export const PetPortraitIcon: React.FC<{
+  petId: PetId;
+  variantId?: PetVariantId;
+  className?: string;
+}> = ({ petId, variantId, className = 'h-11 w-11' }) => {
+  if (petId === 'none') {
+    return (
+      <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="10" fill="#0f172a" stroke="#334155" strokeWidth="1.5" />
+        <line x1="18" y1="18" x2="46" y2="46" stroke="#64748b" strokeWidth="4" strokeLinecap="round" />
+        <circle cx="32" cy="32" r="16" fill="none" stroke="#475569" strokeWidth="3" />
+      </svg>
+    );
+  }
+  const spec = PET_CATALOG.find((p) => p.id === petId) ?? PET_CATALOG[0];
+  const variant = spec.variants.find((v) => v.id === variantId) ?? spec.variants[0];
+  const body = hexCss(variant?.bodyHex, '#cbd5e1');
+  const scarf = hexCss(variant?.scarfHex, '#2563eb');
+  const accent = hexCss(variant?.accentHex, '#38bdf8');
+
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <rect x="2" y="2" width="60" height="60" rx="10" fill="#0b1322" stroke={accent} strokeOpacity="0.45" strokeWidth="1.5" />
+      {petId === 'parrot' ? (
+        <g>
+          <path d="M22 52 C20 35 24 22 33 18 C42 18 45 28 42 52 Z" fill={body} />
+          <path d="M38 22 L47 25 L39 29 Z" fill="#f59e0b" />
+          <circle cx="35" cy="23" r="2.2" fill="#0f172a" />
+          <path d="M22 36 Q32 42 40 34" fill="none" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+        </g>
+      ) : (
+        <g>
+          {/* Snow Leopard Cub */}
+          <path d="M18 54 C19 42 25 39 32 39 C39 39 45 42 46 54 Z" fill={body} />
+          <path d="M22 41 L32 48 L42 41 L39 49 L32 52 L25 49 Z" fill={scarf} />
+          <circle cx="22" cy="20" r="6" fill={body} />
+          <circle cx="42" cy="20" r="6" fill={body} />
+          <circle cx="22" cy="20" r="3" fill="#334155" />
+          <circle cx="42" cy="20" r="3" fill="#334155" />
+          <ellipse cx="32" cy="29" rx="14" ry="12" fill={body} />
+          <circle cx="26" cy="22" r="1.6" fill="#475569" />
+          <circle cx="38" cy="22" r="1.6" fill="#475569" />
+          <ellipse cx="32" cy="34" rx="6" ry="4.5" fill="#f1f5f9" />
+          <polygon points="30,32 34,32 32,34.5" fill="#3f2e32" />
+          <circle cx="26.5" cy="28" r="2.1" fill="#0f172a" />
+          <circle cx="37.5" cy="28" r="2.1" fill="#0f172a" />
+          <circle cx="26" cy="27.3" r="0.7" fill="#ffffff" />
+          <circle cx="37" cy="27.3" r="0.7" fill="#ffffff" />
+        </g>
+      )}
+    </svg>
+  );
+};
+
+export const MatchItemIcon: React.FC<{
+  kind: LootKind | string;
+  className?: string;
+}> = ({ kind, className = 'h-7 w-7' }) => {
+  switch (kind) {
+    case 'medkit':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="4" y="9" width="28" height="21" rx="3.5" fill="#1e293b" stroke="#f97316" strokeWidth="1.6" />
+          <path d="M13 9 V6 H23 V9" fill="none" stroke="#94a3b8" strokeWidth="2" />
+          <rect x="16" y="14" width="4" height="11" rx="0.8" fill="#ef4444" />
+          <rect x="12.5" y="17.5" width="11" height="4" rx="0.8" fill="#ef4444" />
+        </svg>
+      );
+    case 'firstaid':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="5" y="8" width="26" height="21" rx="4" fill="#f1f5f9" stroke="#94a3b8" strokeWidth="1.5" />
+          <rect x="16" y="13" width="4" height="11" rx="0.8" fill="#dc2626" />
+          <rect x="12.5" y="16.5" width="11" height="4" rx="0.8" fill="#dc2626" />
+        </svg>
+      );
+    case 'bandage':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="15" cy="18" r="9" fill="#e2e8f0" stroke="#64748b" strokeWidth="1.6" />
+          <circle cx="15" cy="18" r="3.2" fill="#94a3b8" />
+          <path d="M18 26 L30 22 L28 16 L18 19" fill="#cbd5e1" stroke="#64748b" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'cooldrink':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="11" y="6" width="14" height="24" rx="3" fill="#0284c7" stroke="#bae6fd" strokeWidth="1.4" />
+          <rect x="11" y="13" width="14" height="8" fill="#0f172a" />
+          <polygon points="19,13 15,18 18,18 17,22 21,17 18,17" fill="#38bdf8" />
+        </svg>
+      );
+    case 'painkiller':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="11" y="5" width="14" height="4" rx="1" fill="#e2e8f0" />
+          <rect x="9" y="9" width="18" height="22" rx="3" fill="#b45309" stroke="#fbbf24" strokeWidth="1.4" />
+          <rect x="11" y="14" width="14" height="11" rx="1" fill="#fef3c7" />
+          <line x1="18" y1="16" x2="18" y2="23" stroke="#d97706" strokeWidth="2.2" />
+          <line x1="14.5" y1="19.5" x2="21.5" y2="19.5" stroke="#d97706" strokeWidth="2.2" />
+        </svg>
+      );
+    case 'frag':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="15" y="5" width="6" height="5" rx="1" fill="#94a3b8" />
+          <circle cx="24" cy="9" r="3.5" fill="none" stroke="#eab308" strokeWidth="1.6" />
+          <ellipse cx="18" cy="21" rx="9" ry="10.5" fill="#4d7c0f" stroke="#1e293b" strokeWidth="1.5" />
+          <path d="M10 18 H26 M10 24 H26 M18 11 V31" stroke="#365314" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'smoke':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="14" y="5" width="8" height="4" rx="1" fill="#94a3b8" />
+          <rect x="11" y="9" width="14" height="22" rx="3" fill="#475569" stroke="#0f172a" strokeWidth="1.4" />
+          <rect x="11" y="15" width="14" height="6" fill="#38bdf8" />
+        </svg>
+      );
+    case 'ammo':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          {[10, 18, 26].map((x) => (
+            <g key={x}>
+              <rect x={x - 2.3} y="15" width="4.6" height="15" rx="0.8" fill="#eab308" stroke="#713f12" strokeWidth="0.9" />
+              <polygon points={`${x - 2.3},15 ${x + 2.3},15 ${x},7`} fill="#b45309" />
+            </g>
+          ))}
+        </svg>
+      );
+    case 'jerrycan':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M9 10 L18 7 L27 10 V29 H9 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.5" />
+          <rect x="12" y="13" width="12" height="12" fill="none" stroke="#fca5a5" strokeWidth="1.5" />
+          <line x1="12" y1="13" x2="24" y2="25" stroke="#fca5a5" strokeWidth="1.5" />
+          <line x1="24" y1="13" x2="12" y2="25" stroke="#fca5a5" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'repairkit':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="5" y="11" width="26" height="18" rx="3" fill="#334155" stroke="#94a3b8" strokeWidth="1.4" />
+          <path d="M12 24 L24 14" stroke="#fbbf24" strokeWidth="3.2" strokeLinecap="round" />
+          <circle cx="24" cy="14" r="3.2" fill="#f59e0b" />
+        </svg>
+      );
+    case 'vest1':
+    case 'vest2':
+    case 'vest3':
+    case 'armor': {
+      const lv = kind === 'vest3' ? 3 : kind === 'vest2' ? 2 : 1;
+      const fill = lv === 3 ? '#334155' : lv === 2 ? '#1e3a8a' : '#3f6212';
+      const trim = lv === 3 ? '#f59e0b' : lv === 2 ? '#38bdf8' : '#a3e635';
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M11 6 H16 L18 11 L20 6 H25 L29 15 V29 H7 V15 Z" fill={fill} stroke={trim} strokeWidth="1.6" />
+          <rect x="11" y="15" width="14" height="9" rx="1.5" fill="#0f172a" stroke={trim} strokeWidth="1" />
+        </svg>
+      );
+    }
+    case 'helmet1':
+    case 'helmet2':
+    case 'helmet3':
+    case 'helmet': {
+      const lv = kind === 'helmet3' ? 3 : kind === 'helmet2' ? 2 : 1;
+      const fill = lv === 3 ? '#1e293b' : lv === 2 ? '#334155' : '#4d7c0f';
+      const trim = lv === 3 ? '#f59e0b' : lv === 2 ? '#38bdf8' : '#a3e635';
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M7 22 C7 11 12 7 18 7 C24 7 29 11 29 22 Z" fill={fill} stroke={trim} strokeWidth="1.5" />
+          {lv === 3 && (
+            <>
+              <rect x="9" y="20" width="18" height="9" rx="2" fill="#334155" stroke={trim} strokeWidth="1.2" />
+              <rect x="12" y="23" width="12" height="2.6" rx="1" fill="#020617" />
+            </>
+          )}
+        </svg>
+      );
+    }
+    case 'bag1':
+    case 'bag2':
+    case 'bag3': {
+      const lv = kind === 'bag3' ? 3 : kind === 'bag2' ? 2 : 1;
+      const fill = lv === 3 ? '#7f1d1d' : lv === 2 ? '#854d0e' : '#365314';
+      const trim = lv === 3 ? '#f59e0b' : lv === 2 ? '#facc15' : '#a3e635';
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="8" y="9" width="20" height="21" rx="5" fill={fill} stroke={trim} strokeWidth="1.5" />
+          <rect x="12" y="19" width="12" height="8" rx="2" fill="#0f172a" fillOpacity="0.45" stroke={trim} strokeWidth="1" />
+        </svg>
+      );
+    }
+    case 'death_box':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="5" y="11" width="26" height="19" rx="2.5" fill="#78350f" stroke="#f59e0b" strokeWidth="1.6" />
+          <line x1="5" y1="17" x2="31" y2="17" stroke="#f59e0b" strokeWidth="1.4" />
+          <circle cx="18" cy="23" r="3.2" fill="#fbbf24" />
+        </svg>
+      );
+    case 'red_dot':
+    case 'holo_sight':
+    case 'scope_2x':
+    case 'scope_3x':
+    case 'scope_4x':
+    case 'scope4x':
+    case 'scope_6x':
+    case 'scope_8x':
+    case 'scope_15x':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="5" y="14" width="26" height="9" rx="2.5" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
+          <circle cx="18" cy="18.5" r="7" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+          <circle cx="18" cy="18.5" r="1.8" fill={kind === 'red_dot' || kind === 'holo_sight' ? '#ef4444' : '#38bdf8'} />
+        </svg>
+      );
+    case 'suppressor':
+    case 'compensator':
+    case 'comp':
+    case 'flash_hider':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="4" y="14" width="28" height="8" rx="2" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+          <line x1="11" y1="14" x2="11" y2="22" stroke="#f59e0b" strokeWidth="1.4" />
+          <line x1="25" y1="14" x2="25" y2="22" stroke="#f59e0b" strokeWidth="1.4" />
+        </svg>
+      );
+    case 'ext_mag':
+    case 'extmag':
+    case 'quickdraw_mag':
+    case 'ext_quickdraw_mag':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M12 6 H23 L25 27 L14 30 Z" fill="#334155" stroke="#a855f7" strokeWidth="1.5" />
+          <line x1="13" y1="13" x2="23" y2="13" stroke="#a855f7" strokeWidth="1.3" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <rect x="7" y="10" width="22" height="16" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.5" />
+          <circle cx="18" cy="18" r="3.5" fill="#38bdf8" />
+        </svg>
+      );
+  }
+};

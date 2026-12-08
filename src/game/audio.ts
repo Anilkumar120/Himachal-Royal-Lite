@@ -568,6 +568,36 @@ class TacticalAudio {
     osc.start(now);
     osc.stop(now + 0.31);
   }
+
+  public playThunder(intensity = 0.7): void {
+    const v = this.sfxVol * Math.max(0.2, Math.min(1, intensity));
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const dur = 1.65;
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      const t = i / ctx.sampleRate;
+      const crack = t < 0.14 ? Math.exp(-t * 14) : 0;
+      const rumble = Math.exp(-t * 1.6) * (0.65 + 0.35 * Math.sin(t * 17));
+      data[i] = (Math.random() * 2 - 1) * Math.min(1, crack * 0.8 + rumble * 0.7);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(65, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.32 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  }
 }
 
 export const gameAudio = new TacticalAudio();
