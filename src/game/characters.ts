@@ -9,6 +9,7 @@ import {
   PET_CATALOG,
   WEAPON_SPECS,
   type CreatureId,
+  type EmoteId,
   type EquippedAttachments,
   type EquippedSkins,
   type PetId,
@@ -44,6 +45,8 @@ export interface CharacterRig {
   setGearLevels: (vestLevel: number, helmetLevel: number, bagLevel: number, hasScope: boolean) => void;
   setTeamMarker: (isTeammate: boolean, isKnocked: boolean) => void;
   setLobbyPose: (active: boolean) => void;
+  setEmote?: (emote: EmoteId | null, phaseSec?: number) => void;
+  setProceduralBodyVisible?: (visible: boolean) => void;
   animateStride: (speedNorm: number, timeSec: number) => void;
 }
 
@@ -837,9 +840,7 @@ export function createOperatorRig(
     metalness: 0.02,
     envMapIntensity: 0.3,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.012,
+    normalScale: new THREE.Vector2(0.45, 0.45),
   });
   const legMat = new THREE.MeshStandardMaterial({
     color: palette.legs,
@@ -847,9 +848,7 @@ export function createOperatorRig(
     metalness: 0.02,
     envMapIntensity: 0.28,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.014,
+    normalScale: new THREE.Vector2(0.45, 0.45),
   });
   const armorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -857,9 +856,7 @@ export function createOperatorRig(
     metalness: 0.08,
     envMapIntensity: 0.36,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.015,
+    normalScale: new THREE.Vector2(0.48, 0.48),
   });
   const pouchMat = new THREE.MeshStandardMaterial({
     color: 0x293548,
@@ -867,9 +864,7 @@ export function createOperatorRig(
     metalness: 0.05,
     envMapIntensity: 0.32,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.4, 0.4),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.012,
+    normalScale: new THREE.Vector2(0.44, 0.44),
   });
   const innerShirtMat = new THREE.MeshStandardMaterial({
     color: 0x1f2937,
@@ -885,9 +880,7 @@ export function createOperatorRig(
     metalness: 0.08,
     envMapIntensity: 0.34,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.014,
+    normalScale: new THREE.Vector2(0.48, 0.48),
   });
   const bagAccentMat = new THREE.MeshStandardMaterial({
     color: 0x65a30d,
@@ -922,9 +915,7 @@ export function createOperatorRig(
     envMapIntensity: 0.3,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.014,
+    normalScale: new THREE.Vector2(0.45, 0.45),
   });
   const capBandMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
@@ -1259,6 +1250,23 @@ export function createOperatorRig(
   torsoMidriff.scale.set(1.08, 1, 0.68);
   torsoMidriff.position.set(0, 0.035, 0);
   torsoMidriff.castShadow = castShadow;
+
+  // Seamless lumbar waist bridge overlapping pelvis (-0.12..+0.14) so crouching/peeking never splits the waist
+  const waistBridge = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.146, 0.15, 0.26, 20),
+    torsoMat
+  );
+  waistBridge.scale.set(1.06, 1, 0.67);
+  waistBridge.position.set(0, 0.01, 0);
+  waistBridge.castShadow = castShadow;
+
+  const collarTraps = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.084, 0.155, 0.068, 18),
+    torsoMat
+  );
+  collarTraps.scale.set(1.04, 1, 0.72);
+  collarTraps.position.set(0, 0.625, 0.004);
+  collarTraps.castShadow = castShadow;
 
   const collarRing = new THREE.Mesh(
     new THREE.CylinderGeometry(0.098, 0.114, 0.062, 16, 1, true),
@@ -1850,6 +1858,9 @@ export function createOperatorRig(
 
     const elbowPivot = new THREE.Group();
     elbowPivot.position.set(0, -0.242, 0);
+    const elbowPad = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.038, 6, 8), armorMat);
+    elbowPad.scale.set(0.92, 1.0, 0.85);
+    elbowPad.position.set(0, -0.008, -0.014);
 
     const fore = new THREE.Mesh(forearmGeo, skinMat);
     fore.castShadow = castShadow;
@@ -1867,7 +1878,7 @@ export function createOperatorRig(
     thumb.rotation.x = 0.3;
     handPivot.add(palm, thumb);
 
-    elbowPivot.add(fore, cuff, handPivot);
+    elbowPivot.add(elbowPad, fore, cuff, handPivot);
     shoulderPivot.add(upper, sleeveCuff, elbowPivot);
     return { shoulderPivot, upper, sleeveCuff, elbowPivot, fore, cuff, handPivot };
   };
@@ -2180,6 +2191,8 @@ export function createOperatorRig(
   upperBody.add(
     torso,
     torsoMidriff,
+    waistBridge,
+    collarTraps,
     collarRing,
     innerCrew,
     openJacketGroup,
@@ -2326,6 +2339,8 @@ export function createOperatorRig(
   let showBoonieHat = false;
   let showSpetsnazVisor = false;
   let currentPeekLean = 0;
+  let activeEmote: EmoteId | null = null;
+  let emotePhaseSec = 0;
   let lastSkinId = skinId;
   let lastCreatureId = creatureId;
   let lastEquippedSkins: Partial<EquippedSkins> | undefined;
@@ -2458,25 +2473,25 @@ export function createOperatorRig(
     }
 
     if (currentPosture === 'prone') {
-      bodyPivot.rotation.set(Math.PI / 2 - 0.12, 0, 0);
-      bodyPivot.position.set(0, 0.3, -0.34);
-      upperBody.rotation.set(-0.32, 0, -currentPeekLean * 0.24);
-      upperBody.position.set(currentPeekLean * 0.06, 0.92, 0);
+      bodyPivot.rotation.set(Math.PI / 2 - 0.12, 0, currentPeekLean * 0.06);
+      bodyPivot.position.set(-currentPeekLean * 0.03, 0.3, -0.34);
+      upperBody.rotation.set(-0.32, 0, currentPeekLean * 0.18);
+      upperBody.position.set(0, 0.92, 0);
     } else if (currentPosture === 'crouch') {
-      // Articulated tactical crouch with genuine hip + knee flexion (no rubber scaling!)
-      bodyPivot.rotation.set(0, 0, 0);
-      bodyPivot.position.set(0, -0.33, 0);
-      upperBody.rotation.set(0.22, lobbyStance ? -0.06 : 0, -currentPeekLean * 0.42);
-      upperBody.position.set(currentPeekLean * 0.13, 0.91 - leanAbs * 0.025, 0);
+      // Articulated tactical crouch with centered lumbar pivot (Left peeks left, Right peeks right)
+      bodyPivot.rotation.set(0, 0, currentPeekLean * 0.08);
+      bodyPivot.position.set(-currentPeekLean * 0.045, -0.33, 0);
+      upperBody.rotation.set(0.22, lobbyStance ? -0.06 : 0, currentPeekLean * 0.25);
+      upperBody.position.set(0, 0.91 - leanAbs * 0.015, 0);
       leftLeg.rotation.set(-0.92, 0, -0.08);
       leftKneePivot.rotation.set(1.66, 0, 0);
       rightLeg.rotation.set(-0.56, 0, 0.08);
       rightKneePivot.rotation.set(1.16, 0, 0);
     } else {
-      bodyPivot.rotation.set(0, 0, 0);
-      bodyPivot.position.set(0, 0.0, 0);
-      upperBody.rotation.set(0, lobbyStance ? -0.08 : 0, -currentPeekLean * 0.44);
-      upperBody.position.set(currentPeekLean * 0.14, 0.91 - leanAbs * 0.028, 0);
+      bodyPivot.rotation.set(0, 0, currentPeekLean * 0.09);
+      bodyPivot.position.set(-currentPeekLean * 0.055, 0.0, 0);
+      upperBody.rotation.set(0, lobbyStance ? -0.08 : 0, currentPeekLean * 0.27);
+      upperBody.position.set(0, 0.91 - leanAbs * 0.016, 0);
     }
   };
 
@@ -2829,6 +2844,10 @@ export function createOperatorRig(
     torso.scale.set(sx, sy, sz);
     torsoMidriff.scale.set(sx, sy, sz);
     torsoMidriff.material = creatureSpec.midriffExposed ? skinMat : torsoMat;
+    waistBridge.scale.set(sx * 0.98, 1, sz * 0.98);
+    waistBridge.material = creatureSpec.midriffExposed ? skinMat : torsoMat;
+    collarTraps.scale.set(sx * 0.96, 1, sz * 1.05);
+    collarTraps.material = creatureSpec.sleeveless ? skinMat : torsoMat;
     shoulderL.position.set(isFemale ? -0.156 : -0.172, 0.525, 0.002);
     shoulderR.position.set(isFemale ? 0.156 : 0.172, 0.525, 0.002);
     leftArm.position.set(isFemale ? -0.18 : -0.205, 0.532, 0.006);
@@ -2968,6 +2987,17 @@ export function createOperatorRig(
         applyPose();
       }
     },
+    setEmote: (emote: EmoteId | null, phaseSec = 0) => {
+      const changed = activeEmote !== emote;
+      activeEmote = emote;
+      emotePhaseSec = phaseSec;
+      if (changed && !emote) {
+        applyPose();
+      }
+    },
+    setProceduralBodyVisible: (visible: boolean) => {
+      bodyPivot.visible = visible;
+    },
     setFacePhoto: (dataUrl?: string) => {
       if (!dataUrl) {
         hasCustomFace = false;
@@ -3059,6 +3089,91 @@ export function createOperatorRig(
     },
     animateStride: (speedNorm: number, timeSec: number) => {
       const clampedSpd = Math.min(1, Math.max(0, speedNorm));
+      if (
+        activeEmote &&
+        !isKnocked &&
+        !isSwimming &&
+        !isSeated &&
+        !isFreefalling &&
+        !isParachuting
+      ) {
+        const et = emotePhaseSec;
+        gunGroup.visible = false;
+        bodyPivot.rotation.set(0, 0, 0);
+        bodyPivot.position.set(0, 0, 0);
+        upperBody.rotation.set(0, 0, 0);
+        upperBody.position.set(0, 0.91, 0);
+
+        if (activeEmote === 'salute') {
+          const snap = Math.min(1, et * 4.5);
+          upperBody.rotation.set(-0.04 * snap, 0, 0);
+          leftArm.rotation.set(0.05, 0, -0.1);
+          leftElbowPivot.rotation.set(-0.15, 0, 0);
+          rightArm.rotation.set(-1.38 * snap, -0.22 * snap, -0.34 * snap);
+          rightElbowPivot.rotation.set(-1.72 * snap, 0, 0.28 * snap);
+          leftLeg.rotation.set(0, 0, -0.02);
+          rightLeg.rotation.set(0, 0, 0.02);
+          leftKneePivot.rotation.set(0.04, 0, 0);
+          rightKneePivot.rotation.set(0.04, 0, 0);
+        } else if (activeEmote === 'victory_dance') {
+          const beat = Math.sin(et * 8.5);
+          const hop = Math.abs(Math.cos(et * 8.5));
+          bodyPivot.position.y = hop * 0.14;
+          upperBody.rotation.set(-0.06, beat * 0.24, Math.sin(et * 4.25) * 0.14);
+          leftArm.rotation.set(-2.35 + beat * 0.45, 0, -0.45 - hop * 0.25);
+          rightArm.rotation.set(-2.35 - beat * 0.45, 0, 0.45 + hop * 0.25);
+          leftElbowPivot.rotation.set(-0.65 - beat * 0.35, 0, 0);
+          rightElbowPivot.rotation.set(-0.65 + beat * 0.35, 0, 0);
+          leftLeg.rotation.set(beat * 0.38, 0, -0.09);
+          rightLeg.rotation.set(-beat * 0.38, 0, 0.09);
+          leftKneePivot.rotation.set(0.18 + Math.max(0, beat) * 0.55, 0, 0);
+          rightKneePivot.rotation.set(0.18 + Math.max(0, -beat) * 0.55, 0, 0);
+        } else if (activeEmote === 'clap') {
+          const osc = Math.sin(et * 14.0);
+          bodyPivot.position.y = Math.abs(Math.sin(et * 7.0)) * 0.03;
+          upperBody.rotation.set(0.05, Math.sin(et * 3.5) * 0.12, 0);
+          leftArm.rotation.set(-0.92, 0.48 - osc * 0.24, 0.08);
+          rightArm.rotation.set(-0.92, -0.48 + osc * 0.24, -0.08);
+          leftElbowPivot.rotation.set(-1.15, 0.35 - osc * 0.25, 0);
+          rightElbowPivot.rotation.set(-1.15, -0.35 + osc * 0.25, 0);
+          leftLeg.rotation.set(0.05, 0, -0.04);
+          rightLeg.rotation.set(-0.05, 0, 0.04);
+        } else if (activeEmote === 'wave') {
+          const sway = Math.sin(et * 10.5);
+          upperBody.rotation.set(-0.04, 0.12, sway * 0.06);
+          leftArm.rotation.set(0.08, 0, -0.22);
+          leftElbowPivot.rotation.set(-0.35, 0, 0);
+          rightArm.rotation.set(-2.55, -0.1, 0.38 + sway * 0.32);
+          rightElbowPivot.rotation.set(-0.42 + sway * 0.28, 0, 0);
+          leftLeg.rotation.set(0.04, 0, -0.04);
+          rightLeg.rotation.set(-0.04, 0, 0.04);
+        } else if (activeEmote === 'flex') {
+          const pulse = (Math.sin(et * 5.0) + 1) * 0.5;
+          upperBody.rotation.set(-0.14 - pulse * 0.06, 0, 0);
+          leftArm.rotation.set(-0.45, 0.15, -1.35);
+          rightArm.rotation.set(-0.45, -0.15, 1.35);
+          leftElbowPivot.rotation.set(-1.75 - pulse * 0.3, 0, -0.25);
+          rightElbowPivot.rotation.set(-1.75 - pulse * 0.3, 0, 0.25);
+          leftLeg.rotation.set(0.08, 0, -0.11);
+          rightLeg.rotation.set(-0.06, 0, 0.11);
+        } else if (activeEmote === 'pushups') {
+          const pump = (Math.sin(et * 5.5) + 1) * 0.5;
+          bodyPivot.rotation.set(Math.PI * 0.43, 0, 0);
+          bodyPivot.position.set(0, 0.34 + pump * 0.16, -0.22);
+          upperBody.rotation.set(-0.22, 0, 0);
+          leftArm.rotation.set(-1.35 - pump * 0.25, 0, -0.28);
+          rightArm.rotation.set(-1.35 - pump * 0.25, 0, 0.28);
+          leftElbowPivot.rotation.set(-1.15 + pump * 0.85, 0, 0);
+          rightElbowPivot.rotation.set(-1.15 + pump * 0.85, 0, 0);
+          leftLeg.rotation.set(0.1, 0, -0.04);
+          rightLeg.rotation.set(0.1, 0, 0.04);
+        }
+        if (teamMarker.visible) {
+          teamMarker.rotation.y = timeSec * 2.5;
+        }
+        return;
+      }
+
       if (isSwimming) {
         const stroke = Math.sin(timeSec * 6.5);
         leftLeg.rotation.x = stroke * 0.42;

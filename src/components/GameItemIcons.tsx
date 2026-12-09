@@ -429,6 +429,15 @@ export const MatchItemIcon: React.FC<{
           <rect x="11" y="15" width="14" height="6" fill="#38bdf8" />
         </svg>
       );
+    case 'molotov':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <path d="M16 4 C19 4 21 6 19 9" fill="none" stroke="#facc15" strokeWidth="2.2" strokeLinecap="round" />
+          <rect x="15.5" y="8" width="5" height="6" rx="1" fill="#d97706" />
+          <path d="M12 16 L15 13 H21 L24 16 V29 C24 30.5 22.8 31.5 21.3 31.5 H14.7 C13.2 31.5 12 30.5 12 29 Z" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.4" />
+          <path d="M12 22 H24 V28 H12 Z" fill="#facc15" fillOpacity="0.65" />
+        </svg>
+      );
     case 'ammo':
       return (
         <svg viewBox="0 0 36 36" className={className} aria-hidden="true">

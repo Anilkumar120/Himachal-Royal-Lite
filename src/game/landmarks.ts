@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundHeightAt, riverCenterXAtZ } from '../shared/terrainMath.ts';
+import { BRIDGE_SPECS, groundHeightAt, riverCenterXAtZ } from '../shared/terrainMath.ts';
 import {
   buildWorldCollisionData,
   FUEL_STATIONS,
@@ -132,7 +132,7 @@ export function buildHimachalLandmarks(
   isLite: boolean
 ): WorldDecorations {
   const worldData = buildWorldCollisionData();
-  const { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, trees, rocks } = worldData;
+  const { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, orchards, trees, rocks } = worldData;
   const doors: InteractiveDoor[] = [];
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
@@ -671,33 +671,175 @@ export function buildHimachalLandmarks(
   }
 
   // =========================================================================
-  // 6. UNA: Steel River Bridge (z=144) & Foothill Supply Depot (6, 184)
+  // 6. UNA STEEL BRIDGE + MANALI & MANDI DEODAR WOODEN BRIDGES + SUPPLY DEPOT
   // =========================================================================
   {
-    const rx = riverCenterXAtZ(144);
-    const bridgeGroup = new THREE.Group();
-    bridgeGroup.position.set(rx, 3.2, 144);
+    const prayerColors = [0xef4444, 0xfacc15, 0x3b82f6, 0x22c55e, 0xf8fafc];
+    const flagMats = prayerColors.map((c) =>
+      trackMat(new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide }))
+    );
 
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(48, 0.7, 9.6)), stoneMat);
-    deck.receiveShadow = true;
-    bridgeGroup.add(deck);
+    for (const br of BRIDGE_SPECS) {
+      if (br.style === 'steel') {
+        const bridgeGroup = new THREE.Group();
+        bridgeGroup.position.set(br.rx, br.deckY, br.z);
 
-    for (const side of [-4.6, 4.6]) {
-      const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(46, 0.45, 0.45)), steelMat);
-      topRail.position.set(0, 5.2, side);
-      bridgeGroup.add(topRail);
-      for (let px = -20; px <= 20; px += 8) {
-        const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 5.2, 0.45)), steelMat);
-        post.position.set(px, 2.6, side);
-        bridgeGroup.add(post);
+        const spanLen = br.halfW * 2;
+        const deckW = br.halfD * 2;
+        // Planked asphalt-over-timber suspension deck flush at br.deckY
+        const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanLen, 0.52, deckW)), stoneMat);
+        deck.position.set(0, -0.26, 0);
+        deck.receiveShadow = true;
+        bridgeGroup.add(deck);
+
+        const edgeBeamMat = trackMat(
+          new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.78 })
+        );
+        const cableMat = trackMat(
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.32, metalness: 0.88 })
+        );
+
+        // Steel I-beam stringers + side safety guardrails + red/white reflectors
+        for (const sz of [-(br.halfD - 0.25), br.halfD - 0.25]) {
+          const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanLen, 0.45, 0.34)), edgeBeamMat);
+          beam.position.set(0, -0.25, sz);
+          const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanLen, 0.14, 0.14)), steelMat);
+          rail.position.set(0, 1.05, sz);
+          bridgeGroup.add(beam, rail);
+        }
+
+        // Twin A-frame Suspension Towers on banks + bank anchor piers
+        const towerX = br.halfW - 4.5;
+        const towerH = 10.6;
+        for (const tx of [-towerX, towerX]) {
+          for (const sz of [-(br.halfD - 0.35), br.halfD - 0.35]) {
+            const pylon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, towerH, 0.65)), steelMat);
+            pylon.position.set(tx, towerH * 0.5 - 0.5, sz);
+            pylon.castShadow = castShadow;
+            const pier = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.8, 3.6, 1.8)), stoneMat);
+            pier.position.set(tx, -2.0, sz);
+            bridgeGroup.add(pylon, pier);
+          }
+          const topCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 0.65, deckW + 0.4)), steelMat);
+          topCap.position.set(tx, towerH - 0.6, 0);
+          const midBrace = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.45, 0.45, deckW)), edgeBeamMat);
+          midBrace.position.set(tx, 5.4, 0);
+          bridgeGroup.add(topCap, midBrace);
+        }
+
+        // Catenary main suspension cables sweeping over tower saddles + vertical suspender hangers
+        for (const sz of [-(br.halfD - 0.35), br.halfD - 0.35]) {
+          const pts: THREE.Vector3[] = [];
+          const steps = 24;
+          for (let s = 0; s <= steps; s++) {
+            const x = -br.halfW + (s / steps) * spanLen;
+            let y: number;
+            if (Math.abs(x) <= towerX) {
+              const t = x / towerX; // -1..1
+              y = 2.4 + (towerH - 2.9) * (t * t);
+            } else {
+              const outerT = (Math.abs(x) - towerX) / (br.halfW - towerX);
+              y = towerH - 0.5 - outerT * (towerH - 1.2);
+            }
+            pts.push(new THREE.Vector3(x, y, sz));
+          }
+          const cableCurve = new THREE.CatmullRomCurve3(pts);
+          const cableMesh = new THREE.Mesh(
+            trackGeo(new THREE.TubeGeometry(cableCurve, 28, 0.09, 6, false)),
+            cableMat
+          );
+          cableMesh.castShadow = castShadow;
+          bridgeGroup.add(cableMesh);
+
+          for (let hx = -towerX + 3.2; hx <= towerX - 3.2; hx += 3.2) {
+            const t = hx / towerX;
+            const cableY = 2.4 + (towerH - 2.9) * (t * t);
+            const hLen = Math.max(0.5, cableY - 0.1);
+            const hanger = new THREE.Mesh(
+              trackGeo(new THREE.CylinderGeometry(0.035, 0.035, hLen, 5)),
+              cableMat
+            );
+            hanger.position.set(hx, hLen * 0.5, sz);
+            bridgeGroup.add(hanger);
+
+            const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 1.15, 0.14)), edgeBeamMat);
+            post.position.set(hx, 0.52, sz);
+            bridgeGroup.add(post);
+          }
+
+          // Prayer flags strung along the main suspension handrail
+          for (let f = -16; f <= 16; f += 3.2) {
+            const sag = (1 - (f * f) / 280) * 0.25;
+            const flag = new THREE.Mesh(
+              trackGeo(new THREE.PlaneGeometry(0.46, 0.36)),
+              flagMats[Math.abs(Math.round(f)) % flagMats.length]
+            );
+            flag.position.set(f, 0.92 - sag, sz * 1.03);
+            bridgeGroup.add(flag);
+          }
+        }
+        scene.add(bridgeGroup);
+      } else {
+        // Traditional Himachal Deodar Timber Truss Bridge with bank ramps & Himalayan prayer flags
+        const woodBridge = new THREE.Group();
+        const spanW = br.halfW * 2 - 7.2;
+        const deckW = br.halfD * 2;
+
+        const mainDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW, 0.42, deckW)), cedarMat);
+        mainDeck.position.set(br.rx, br.deckY - 0.21, br.z);
+        mainDeck.castShadow = castShadow;
+        mainDeck.receiveShadow = true;
+        woodBridge.add(mainDeck);
+
+        // Sloped stone/timber approach ramps connecting bridge deck flush into both riverbanks
+        for (const sideSign of [-1, 1]) {
+          const edgeX = br.rx + sideSign * br.halfW;
+          const innerX = br.rx + sideSign * (br.halfW - 3.6);
+          const edgeY = groundHeightAt(edgeX, br.z);
+          const dy = br.deckY - edgeY;
+          const rampLen = Math.hypot(3.6, dy);
+          const ramp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rampLen + 0.3, 0.45, deckW)), cedarMat);
+          ramp.position.set((edgeX + innerX) * 0.5, (edgeY + br.deckY) * 0.5 - 0.22, br.z);
+          ramp.rotation.z = sideSign > 0 ? -Math.atan2(dy, 3.6) : Math.atan2(dy, 3.6);
+          ramp.receiveShadow = true;
+          const abutment = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.4, 3.8, deckW + 0.5)), stoneMat);
+          abutment.position.set(innerX, br.deckY - 1.9, br.z);
+          woodBridge.add(ramp, abutment);
+        }
+
+        // Riverbed timber pilings + side railings + festive prayer flags
+        const postGeo = trackGeo(new THREE.BoxGeometry(0.32, 4.6, 0.32));
+        for (let px = -14; px <= 14; px += 7) {
+          for (const sz of [-(br.halfD - 0.32), br.halfD - 0.32]) {
+            const piling = new THREE.Mesh(postGeo, cedarMat);
+            piling.position.set(br.rx + px, br.deckY - 0.7, br.z + sz);
+            piling.castShadow = castShadow;
+            woodBridge.add(piling);
+          }
+          const beam = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.38, deckW + 0.4)), cedarMat);
+          beam.position.set(br.rx + px, br.deckY - 0.52, br.z);
+          woodBridge.add(beam);
+        }
+        for (const sz of [-(br.halfD - 0.32), br.halfD - 0.32]) {
+          const topRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW + 1.2, 0.18, 0.22)), cedarMat);
+          topRail.position.set(br.rx, br.deckY + 1.15, br.z + sz);
+          const midRail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(spanW + 1.2, 0.14, 0.16)), cedarMat);
+          midRail.position.set(br.rx, br.deckY + 0.62, br.z + sz);
+          woodBridge.add(topRail, midRail);
+
+          for (let f = -12; f <= 12; f += 3) {
+            const sag = (1 - (f * f) / 196) * 0.22;
+            const flag = new THREE.Mesh(
+              trackGeo(new THREE.PlaneGeometry(0.45, 0.38)),
+              flagMats[Math.abs(f) % flagMats.length]
+            );
+            flag.position.set(br.rx + f, br.deckY + 1.0 - sag, br.z + sz * 1.04);
+            woodBridge.add(flag);
+          }
+        }
+        scene.add(woodBridge);
       }
     }
-    for (let px = -20; px <= 20; px += 10) {
-      const cross = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.4, 0.4, 9.4)), steelMat);
-      cross.position.set(px, 5.2, 0);
-      bridgeGroup.add(cross);
-    }
-    scene.add(bridgeGroup);
 
     const ux = 6;
     const uz = 184;
@@ -1163,11 +1305,10 @@ export function buildHimachalLandmarks(
   );
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
 
-  const boughCards = isLite ? 7 : 10;
-  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.5, 2.2, 4.6, boughCards));
-  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.9, 1.9, 6.5, boughCards));
-  const bough3Geo = trackGeo(createLayeredBoughGeometry(2.2, 1.6, 8.3, boughCards));
-  const bough4Geo = trackGeo(createLayeredBoughGeometry(1.4, 1.2, 10.1, boughCards));
+  const boughCards = isLite ? 5 : 8;
+  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.5, 2.2, 4.7, boughCards));
+  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.6, 1.8, 7.1, boughCards));
+  const bough3Geo = trackGeo(createLayeredBoughGeometry(1.6, 1.3, 9.5, boughCards));
 
   const windUniforms = { uWindTime: { value: 0 } };
   const foliageMat = trackMat(
@@ -1199,9 +1340,8 @@ export function buildHimachalLandmarks(
   const bough1Inst = new THREE.InstancedMesh(bough1Geo, foliageMat, treeCount);
   const bough2Inst = new THREE.InstancedMesh(bough2Geo, foliageMat, treeCount);
   const bough3Inst = new THREE.InstancedMesh(bough3Geo, foliageMat, treeCount);
-  const bough4Inst = new THREE.InstancedMesh(bough4Geo, foliageMat, treeCount);
-  bough1Inst.castShadow = castShadow;
-  bough2Inst.castShadow = castShadow;
+  trunkInst.castShadow = castShadow;
+  bough1Inst.castShadow = !isLite && castShadow;
   bough1Inst.onBeforeRender = () => {
     windUniforms.uWindTime.value = performance.now() * 0.001;
   };
@@ -1220,29 +1360,119 @@ export function buildHimachalLandmarks(
     bough1Inst.setMatrixAt(i, dummy.matrix);
     bough2Inst.setMatrixAt(i, dummy.matrix);
     bough3Inst.setMatrixAt(i, dummy.matrix);
-    bough4Inst.setMatrixAt(i, dummy.matrix);
 
     const isSnowTree = tr.z < -95 && tr.y > 14.8;
     tint.setHSL(0.30 + (tr.seed % 4) * 0.01, 0.24, 0.72 + (tr.seed % 3) * 0.08);
     bough1Inst.setColorAt(i, tint);
-    bough2Inst.setColorAt(i, tint);
 
     if (isSnowTree) {
       tint.setRGB(0.86, 0.91, 0.97);
     }
-    bough3Inst.setColorAt(i, tint);
+    bough2Inst.setColorAt(i, tint);
     if (isSnowTree) {
       tint.setRGB(0.96, 0.99, 1.0);
     }
-    bough4Inst.setColorAt(i, tint);
+    bough3Inst.setColorAt(i, tint);
   }
-  [trunkInst, bough1Inst, bough2Inst, bough3Inst, bough4Inst].forEach((inst) => {
+  [trunkInst, bough1Inst, bough2Inst, bough3Inst].forEach((inst) => {
     inst.count = treeCount;
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
   });
-  scene.add(trunkInst, bough1Inst, bough2Inst, bough3Inst, bough4Inst);
+  scene.add(trunkInst, bough1Inst, bough2Inst, bough3Inst);
+
+  // =========================================================================
+  // 8B. HIMACHAL APPLE ORCHARDS ("SEB KE BAGICHE" - 3 Districts, Instanced)
+  // =========================================================================
+  {
+    const allAppleTrees = orchards.flatMap((o) => o.trees);
+    if (allAppleTrees.length > 0) {
+      const appleTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 2.6, 8));
+      appleTrunkGeo.translate(0, 1.3, 0);
+      const appleCrownGeo = trackGeo(new THREE.IcosahedronGeometry(1.85, 1));
+      appleCrownGeo.scale(1.12, 0.86, 1.08);
+      appleCrownGeo.translate(0, 3.25, 0);
+      const appleFruitGeo = trackGeo(new THREE.SphereGeometry(0.14, 7, 6));
+
+      const appleCrownMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: textures.appleCanopy,
+          roughness: 0.86,
+          metalness: 0.02,
+        })
+      );
+      const appleFruitMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xdc2626,
+          roughness: 0.38,
+          metalness: 0.06,
+        })
+      );
+      const harvestRedMat = trackMat(
+        new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.5, metalness: 0.05 })
+      );
+
+      const apTrunkInst = new THREE.InstancedMesh(appleTrunkGeo, trunkMat, allAppleTrees.length);
+      const apCrownInst = new THREE.InstancedMesh(appleCrownGeo, appleCrownMat, allAppleTrees.length);
+      const applesPerTree = 6;
+      const apFruitInst = new THREE.InstancedMesh(
+        appleFruitGeo,
+        appleFruitMat,
+        allAppleTrees.length * applesPerTree
+      );
+      apTrunkInst.castShadow = castShadow;
+      apCrownInst.castShadow = !isLite && castShadow;
+      apCrownInst.receiveShadow = true;
+
+      let fIdx = 0;
+      for (let i = 0; i < allAppleTrees.length; i++) {
+        const at = allAppleTrees[i];
+        dummy.position.set(at.x, at.y, at.z);
+        dummy.rotation.set(0, at.rotY, 0);
+        dummy.scale.set(at.scale, at.scale, at.scale);
+        dummy.updateMatrix();
+        apTrunkInst.setMatrixAt(i, dummy.matrix);
+        apCrownInst.setMatrixAt(i, dummy.matrix);
+        tint.setHSL(0.28 + (at.seed % 3) * 0.02, 0.42, 0.72 + (at.seed % 4) * 0.06);
+        apCrownInst.setColorAt(i, tint);
+
+        for (let k = 0; k < applesPerTree; k++) {
+          const ang = (k / applesPerTree) * Math.PI * 2 + at.rotY;
+          const r = 1.48 * at.scale;
+          dummy.position.set(
+            at.x + Math.cos(ang) * r,
+            at.y + (2.75 + (k % 2) * 0.72) * at.scale,
+            at.z + Math.sin(ang) * r
+          );
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.setScalar(at.scale);
+          dummy.updateMatrix();
+          apFruitInst.setMatrixAt(fIdx++, dummy.matrix);
+        }
+      }
+      [apTrunkInst, apCrownInst, apFruitInst].forEach((inst) => {
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+      });
+      scene.add(apTrunkInst, apCrownInst, apFruitInst);
+
+      // Orchard terrace stone borders & wooden apple harvest crates
+      for (const oc of orchards) {
+        const crateX = oc.cx + 4.0;
+        const crateZ = oc.cz + 11.5;
+        const crateY = groundHeightAt(crateX, crateZ);
+        const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 1.05, 1.4)), cedarMat);
+        crate.position.set(crateX, crateY + 0.525, crateZ);
+        crate.castShadow = castShadow;
+        crate.receiveShadow = true;
+        const appleTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.85, 0.16, 1.15)), harvestRedMat);
+        appleTop.position.set(crateX, crateY + 1.08, crateZ);
+        scene.add(crate, appleTop);
+      }
+    }
+  }
 
   // =========================================================================
   // 9. LUSH 3D CROSSED-PLANE GRASS TUFTS ACROSS HIMACHAL VALLEYS (WITH WIND SWAY)
@@ -1276,7 +1506,7 @@ export function buildHimachalLandmarks(
     return geo;
   };
 
-  const grassCount = isLite ? 1100 : 2800;
+  const grassCount = isLite ? 550 : 1800;
   const grassGeo = trackGeo(createCrossedGrassGeometry());
   const grassMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1318,7 +1548,7 @@ export function buildHimachalLandmarks(
     if (getFloorPadHeightAt(gx, gz, floorPads) !== null) continue;
     const gy = groundHeightAt(gx, gz);
     if (gy < 1.3 || gy > 20 || (gz < -115 && gy > 15)) continue;
-    const sc = 0.82 + (gAttempt % 6) * 0.14;
+    const sc = 0.92 + (gAttempt % 6) * 0.14;
     dummy.position.set(gx, gy - 0.04, gz);
     dummy.rotation.set(0, (gAttempt * 0.73) % (Math.PI * 2), 0);
     dummy.scale.set(sc, sc * (0.9 + (gAttempt % 3) * 0.12), sc);

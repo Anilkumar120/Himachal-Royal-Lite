@@ -25,6 +25,7 @@ import {
   RotateCw,
   Settings,
   Skull,
+  Smile,
   Sun,
   Volume2,
   VolumeX,
@@ -33,13 +34,17 @@ import {
 } from 'lucide-react';
 import type { HudSnapshot } from '../game/GameEngine.ts';
 import {
+  EMOTE_CATALOG,
   SCOPE_MAGNIFICATIONS,
   HIMACHAL_DROP_ZONES,
+  VEHICLE_SPEC_MAP,
   VOICE_PACK_LINES,
   WEAPON_SPECS,
+  ZONE_SCHEDULE_10MIN,
   getAttachmentSpec,
   type ActiveWeaponSlot,
   type AttachmentId,
+  type EmoteId,
   type GameSettings,
   type KillFeedItem,
   type LootKind,
@@ -85,7 +90,8 @@ interface GameHudProps {
   onReload: () => void;
   onMedkit: () => void;
   onUseConsumable: (kind: 'medkit' | 'firstaid' | 'bandage' | 'cooldrink' | 'painkiller') => void;
-  onThrowGrenade: (kind: 'frag' | 'smoke') => void;
+  onThrowGrenade: (kind: 'frag' | 'smoke' | 'molotov') => void;
+  onPlayEmote: (emoteId: EmoteId) => void;
   onReviveHold: (holding: boolean) => void;
   onInteract: () => void;
   onToggleDoor: () => void;
@@ -136,6 +142,8 @@ function formatLootLabel(kind: LootKind, node?: LootNodeState | null): string {
       return 'Frag Grenade';
     case 'smoke':
       return 'Smoke Grenade';
+    case 'molotov':
+      return 'Molotov Cocktail';
     case 'medkit':
       return 'Medical Kit';
     case 'firstaid':
@@ -194,6 +202,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onMedkit,
   onUseConsumable,
   onThrowGrenade,
+  onPlayEmote,
   onReviveHold,
   onInteract,
   onToggleDoor,
@@ -211,6 +220,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 }) => {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
   const [voicePackOpen, setVoicePackOpen] = useState(false);
+  const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const [markMenuOpen, setMarkMenuOpen] = useState(false);
@@ -315,8 +325,10 @@ export const GameHud: React.FC<GameHudProps> = ({
 
   const mins = Math.floor(hud.remainingSec / 60);
   const secs = String(hud.remainingSec % 60).padStart(2, '0');
-  const zoneStageRem =
-    hud.remainingSec <= 0 ? 0 : hud.remainingSec % 150 === 0 ? 150 : hud.remainingSec % 150;
+  const elapsedSec = Math.max(0, 840 - hud.remainingSec);
+  const activeZoneCfg =
+    ZONE_SCHEDULE_10MIN.find((z) => z.stage === hud.zoneStage) ?? ZONE_SCHEDULE_10MIN[0];
+  const zoneStageRem = hud.remainingSec <= 0 ? 0 : Math.max(0, activeZoneCfg.endSec - elapsedSec);
   const zMins = Math.floor(zoneStageRem / 60);
   const zSecs = String(zoneStageRem % 60).padStart(2, '0');
 
@@ -904,7 +916,24 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setVoicePackOpen((v) => !v)}
+                onClick={() => {
+                  setEmoteMenuOpen((v) => !v);
+                  setVoicePackOpen(false);
+                }}
+                className={`flex items-center rounded px-1.5 py-0.5 ${
+                  emoteMenuOpen ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-amber-300'
+                }`}
+                title="Emotes [J]"
+                aria-label="Open Emotes"
+              >
+                <Smile className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVoicePackOpen((v) => !v);
+                  setEmoteMenuOpen(false);
+                }}
                 className={`flex items-center rounded px-1.5 py-0.5 ${
                   voicePackOpen ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-amber-300'
                 }`}
@@ -1114,7 +1143,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className="h-full bg-cyan-400"
-                  style={{ width: `${Math.max(8, Math.min(100, (hud.remainingSec / 600) * 100))}%` }}
+                  style={{ width: `${Math.max(8, Math.min(100, (hud.remainingSec / 840) * 100))}%` }}
                 />
               </div>
               <div className="flex items-center justify-between px-0.5 text-[7.5px] font-bold uppercase tracking-wider text-slate-300 sm:text-[8px]">
@@ -1164,6 +1193,34 @@ export const GameHud: React.FC<GameHudProps> = ({
                 </span>
                 <span className="font-bold text-rose-300">{kf.victim}</span>
               </div>
+            ))}
+          </div>
+        )}
+
+        {emoteMenuOpen && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto grid w-52 grid-cols-2 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
+          >
+            <div className="col-span-2 px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+              Emotes [J]
+            </div>
+            {EMOTE_CATALOG.map((em) => (
+              <button
+                key={em.id}
+                type="button"
+                onClick={() => {
+                  onPlayEmote(em.id);
+                  setEmoteMenuOpen(false);
+                }}
+                className="flex items-center gap-1.5 rounded bg-slate-900 px-2 py-1.5 text-left text-[10.5px] font-bold text-slate-200 hover:bg-amber-500/20 hover:text-amber-300"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: em.accentHex }}
+                />
+                <span className="truncate">{em.shortLabel}</span>
+              </button>
             ))}
           </div>
         )}
@@ -1396,22 +1453,65 @@ export const GameHud: React.FC<GameHudProps> = ({
             ? 'Loot Air Drop (AWM/M249 + Lv.3)'
             : 'Loot Air Drop (AWM/M249 + Lv.3) [F]'}
         </button>
-      ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.inVehicle ? (
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onToggleVehicle();
-          }}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-sky-300 shadow-lg"
-        >
-          <Car className="h-4 w-4" />
-          <span className="font-mono tabular-nums">{hud.vehicleSpeedKmh} km/h</span>
-          <span className="text-slate-400">|</span>
-          <span>{useMobileControls ? 'Exit Car' : 'Exit Car [F]'}</span>
-        </button>
-      ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.nearbyDoor ? (
+      ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.inVehicle ? (() => {
+        const veh = hud.inVehicle;
+        const vehSpec = VEHICLE_SPEC_MAP[veh.kind];
+        const hpPct = veh.maxHp > 0 ? Math.max(0, Math.min(100, Math.round((veh.hp / veh.maxHp) * 100))) : 100;
+        const fuelPct = Math.max(0, Math.min(100, Math.round(veh.fuel ?? 100)));
+        const rpmPct = Math.min(100, Math.max(8, Math.round((hud.vehicleSpeedKmh / 115) * 100)));
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-400/80 bg-slate-950/95 px-3 py-1.5 text-xs shadow-xl"
+          >
+            <div className="flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded border border-amber-400/60 bg-slate-900">
+              <span className="text-[7px] font-black uppercase leading-none text-slate-400">GEAR</span>
+              <span
+                className={`font-mono text-sm font-black leading-tight ${
+                  hud.vehicleGear === 'R'
+                    ? 'text-rose-400'
+                    : hud.vehicleGear === 'N'
+                    ? 'text-slate-300'
+                    : 'text-amber-300'
+                }`}
+              >
+                {hud.vehicleGear}
+              </span>
+            </div>
+            <div className="flex min-w-[118px] flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="max-w-[78px] truncate text-[9px] font-extrabold uppercase text-sky-300">
+                  {vehSpec?.name ?? '4x4 Jeep'}
+                </span>
+                <span className="font-mono text-xs font-black tabular-nums text-white">
+                  {hud.vehicleSpeedKmh} <span className="text-[8.5px] font-bold text-slate-400">km/h</span>
+                </span>
+              </div>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-100"
+                  style={{ width: `${rpmPct}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[8px] font-bold text-slate-400">
+                <span className={hpPct < 30 ? 'text-rose-400' : 'text-emerald-300'}>HP {hpPct}%</span>
+                <span className={fuelPct < 20 ? 'text-amber-400' : 'text-sky-300'}>FUEL {fuelPct}%</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleVehicle();
+              }}
+              className="flex shrink-0 items-center gap-1 rounded border border-sky-400/60 bg-sky-500/20 px-2 py-1.5 text-[10px] font-black uppercase tracking-wider text-sky-200 transition hover:bg-sky-500/35"
+            >
+              <Car className="h-3.5 w-3.5" />
+              <span>{useMobileControls ? 'Exit' : 'Exit [F]'}</span>
+            </button>
+          </div>
+        );
+      })() : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.nearbyDoor ? (
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
@@ -1687,7 +1787,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   className="flex shrink-0 items-center gap-1 rounded border border-orange-500/70 bg-slate-950/85 px-1.5 py-0.5 text-[9px] font-bold text-orange-300 hover:bg-orange-950"
                   title="Throw Frag Grenade [G]"
                 >
-                  <Flame className="h-3 w-3" />
+                  <MatchItemIcon kind="frag" className="h-3.5 w-3.5" />
                   <span className="tabular-nums">{hud.fragCount}</span>
                 </button>
                 <button
@@ -1698,6 +1798,15 @@ export const GameHud: React.FC<GameHudProps> = ({
                 >
                   <Wind className="h-3 w-3" />
                   <span className="tabular-nums">{hud.smokeCount}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onThrowGrenade('molotov')}
+                  className="flex shrink-0 items-center gap-1 rounded border border-amber-500/70 bg-slate-950/85 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 hover:bg-amber-950"
+                  title="Throw Molotov Cocktail [T]"
+                >
+                  <Flame className="h-3 w-3 text-orange-400" />
+                  <span className="tabular-nums">{hud.molotovCount}</span>
                 </button>
               </>
             )}
@@ -2453,6 +2562,35 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <ControlButtonIcon id="smoke" className="h-[62%] w-[62%] text-slate-200" />
                     <span className="absolute -bottom-0.5 right-0 rounded-full bg-slate-950 px-1 font-mono text-[8px] font-black text-sky-300">
                       {hud.smokeCount}
+                    </span>
+                  </button>
+                );
+              })()}
+
+              {hud.molotovCount > 0 && (() => {
+                const item = getLayout('smoke');
+                const sz = Math.round(38 * item.scale * mobileScale);
+                return (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onThrowGrenade('molotov');
+                    }}
+                    style={{
+                      left: `${Math.min(18, item.xPct + 7)}%`,
+                      top: `${item.yPct}%`,
+                      width: `${sz}px`,
+                      height: `${sz}px`,
+                      opacity: item.opacity ?? 0.9,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-orange-400/80 bg-slate-950/85 active:scale-95"
+                    aria-label="Throw Molotov Cocktail"
+                  >
+                    <MatchItemIcon kind="molotov" className="h-[66%] w-[66%]" />
+                    <span className="absolute -bottom-0.5 right-0 rounded-full bg-slate-950 px-1 font-mono text-[8px] font-black text-amber-300">
+                      {hud.molotovCount}
                     </span>
                   </button>
                 );

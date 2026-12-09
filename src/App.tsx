@@ -30,6 +30,7 @@ import { PWAUpdateBanner } from './components/PWAInstallButton.tsx';
 import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
+import type { GlbAvatarState } from './game/glbCharacter.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { requestAppFullscreen } from './utils/fullscreen.ts';
 import {
@@ -131,6 +132,8 @@ const INITIAL_HUD: HudSnapshot = {
   hasExtMag: false,
   fragCount: 0,
   smokeCount: 0,
+  molotovCount: 0,
+  activeEmote: null,
   reloading: false,
   scoped: false,
   peekLean: 0,
@@ -144,6 +147,7 @@ const INITIAL_HUD: HudSnapshot = {
   nearbyVehicle: null,
   nearbyDoor: null,
   vehicleSpeedKmh: 0,
+  vehicleGear: 'N',
   vehicleSeatIndex: 0,
   nearFuelStation: false,
   isSwimming: false,
@@ -156,7 +160,7 @@ const INITIAL_HUD: HudSnapshot = {
   playerLevel: 1,
   matchTierName: getMatchTierForLevel(1).name,
   zoneStage: 1,
-  remainingSec: 600,
+  remainingSec: 840,
   outsideZoneWarning: false,
   playerX: 0,
   playerZ: -12,
@@ -284,6 +288,14 @@ export default function App() {
   const [entryStage, setEntryStage] = useState<'splash' | 'login' | 'lobby'>('splash');
   const [screenMode, setScreenMode] = useState<'title' | 'playing' | 'paused' | 'ended'>('title');
   const [lobbyFocus, setLobbyFocus] = useState<LobbyCameraFocus>('hero');
+  const [glbAvatarState, setGlbAvatarState] = useState<GlbAvatarState>({
+    enabled: false,
+    sourceType: 'sample',
+    sourceLabel: 'Soldier.glb',
+    status: 'loading',
+    clipNames: [],
+    flip180: true,
+  });
   const [renderError, setRenderError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [killFeed, setKillFeed] = useState<KillFeedItem[]>([]);
@@ -408,13 +420,14 @@ export default function App() {
   }, [entryStage, screenMode]);
 
   useEffect(() => {
-    if (screenMode !== 'title') return;
+    if (screenMode !== 'title' || entryStage !== 'lobby') return;
     const rafId = window.requestAnimationFrame(() => {
       const engine = engineRef.current;
       if (!engine) return;
-      const urls = engine.getMapPreviewUrls(selectedZone);
+      const variantsToCapture = modeModalOpen ? undefined : [selectedModeVariant];
+      const urls = engine.getMapPreviewUrls(selectedZone, variantsToCapture);
       if (Object.keys(urls).length > 0) {
-        setMapPreviewUrls(urls);
+        setMapPreviewUrls((prev) => ({ ...prev, ...urls }));
       }
     });
     return () => window.cancelAnimationFrame(rafId);
@@ -422,6 +435,7 @@ export default function App() {
     screenMode,
     entryStage,
     selectedZone,
+    selectedModeVariant,
     liveWeather.isNight,
     liveWeather.condition,
     modeModalOpen,
@@ -792,6 +806,9 @@ export default function App() {
       },
       onRenderError: (message) => {
         setRenderError(message);
+      },
+      onGlbAvatarChange: (state) => {
+        setGlbAvatarState(state);
       },
       sendWsMessage: (msg) => {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -1647,7 +1664,11 @@ export default function App() {
           }}
           onOpenModeSelect={() => setModeModalOpen(true)}
           onOpenSquadSearch={() => setSquadSearchOpen(true)}
-          onOpenArmory={() => setArmoryModalOpen(true)}
+          onOpenArmory={() => {
+            setLobbyFocus('hero');
+            engineRef.current?.setLobbyCameraFocus('hero');
+            setArmoryModalOpen(true);
+          }}
           onOpenShop={() => {
             if (!user) {
               setAuthPromptReason('Register or sign in first to open Crates, Spin (1x–10x) & Royal Pass!');
@@ -1663,6 +1684,22 @@ export default function App() {
           onOpenCommunity={() => setCommunityModalOpen(true)}
           onOpenCustomizeHud={() => setCustomHudModalOpen(true)}
           onOpenSettings={() => setSettingsModalOpen(true)}
+          glbAvatarState={glbAvatarState}
+          onUploadGlbFile={(file) => {
+            void engineRef.current?.uploadCustomGlbFile(file);
+          }}
+          onUseSampleSoldierGlb={() => {
+            void engineRef.current?.loadSampleSoldierGlb();
+          }}
+          onUseBuiltinHero={() => {
+            engineRef.current?.useBuiltinOperatorAvatar();
+          }}
+          onToggleGlbFlip={() => {
+            engineRef.current?.toggleGlbFlip();
+          }}
+          onPlayEmote={(emoteId) => {
+            engineRef.current?.playEmote(emoteId);
+          }}
         />
       )}
 
@@ -1711,6 +1748,7 @@ export default function App() {
             onMedkit={() => engineRef.current?.triggerMedkit()}
             onUseConsumable={(kind) => engineRef.current?.useConsumable(kind)}
             onThrowGrenade={(kind) => engineRef.current?.throwGrenade(kind)}
+            onPlayEmote={(emoteId) => engineRef.current?.playEmote(emoteId)}
             onReviveHold={(holding) => engineRef.current?.setReviveHeld(holding)}
             onInteract={() => engineRef.current?.triggerInteract()}
             onToggleDoor={() => engineRef.current?.toggleNearbyDoor()}
@@ -1851,7 +1889,7 @@ export default function App() {
                   <h2 className="font-display text-lg font-black uppercase tracking-[0.18em] text-amber-300 sm:text-2xl">
                     {matchResult.isTdm
                       ? '4v4 Arena Champions · Winner Statue'
-                      : 'Winner Winner Chicken Dinner'}
+                      : 'Winner Winner Pahadi Dinner!'}
                   </h2>
                   <span className="rounded bg-amber-500 px-2 py-0.5 font-mono text-[11px] font-black text-slate-950">
                     #1
@@ -2238,6 +2276,9 @@ export default function App() {
         onClose={() => setArmoryModalOpen(false)}
         onSelectZone={setSelectedZone}
         onSelectCreature={(c) => {
+          engineRef.current?.useBuiltinOperatorAvatar();
+          setLobbyFocus('hero');
+          engineRef.current?.setLobbyCameraFocus('hero');
           setSelectedCreature(c);
           const signatureGuns = new Set(['gun_factory', 'gun_m416_glacier', 'gun_arcane_gold']);
           const signatureHelms = new Set(['helm_ranger', 'helm_lv3_spetsnaz']);

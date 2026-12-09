@@ -43,7 +43,7 @@ export const GAME_MODE_VARIANTS: GameModeVariantSpec[] = [
     id: 'classic',
     label: 'Classic Himachal 100P',
     shortLabel: 'Classic BR',
-    badge: '100P · 10m',
+    badge: '100P · 14m',
     description: 'Full 13-district Himachal Pradesh Battle Royale with C-130 plane, 4 blue zones & airdrops.',
   },
   {
@@ -396,6 +396,7 @@ export interface PickupSettings {
     ammo300: number;
     frags: number;
     smokes: number;
+    molotovs?: number;
   };
 }
 
@@ -512,6 +513,31 @@ export function computeRankTier(score: number): RankTierInfo {
   }
   return matched;
 }
+
+export type EmoteId =
+  | 'salute'
+  | 'victory_dance'
+  | 'clap'
+  | 'wave'
+  | 'flex'
+  | 'pushups';
+
+export interface EmoteSpec {
+  id: EmoteId;
+  name: string;
+  shortLabel: string;
+  durationSec: number;
+  accentHex: string;
+}
+
+export const EMOTE_CATALOG: EmoteSpec[] = [
+  { id: 'salute', name: 'Tactical Salute', shortLabel: 'Salute', durationSec: 2.2, accentHex: '#f59e0b' },
+  { id: 'victory_dance', name: 'Pahadi Bhangra', shortLabel: 'Dance', durationSec: 3.2, accentHex: '#22c55e' },
+  { id: 'clap', name: 'Bravo Clap', shortLabel: 'Clap', durationSec: 2.4, accentHex: '#38bdf8' },
+  { id: 'wave', name: 'Squad Wave', shortLabel: 'Wave', durationSec: 2.2, accentHex: '#a855f7' },
+  { id: 'flex', name: 'Mountain Flex', shortLabel: 'Flex', durationSec: 2.5, accentHex: '#ef4444' },
+  { id: 'pushups', name: 'Commando Drop', shortLabel: 'Push-Up', durationSec: 3.0, accentHex: '#eab308' },
+];
 
 export interface FriendEntry {
   id: string;
@@ -684,6 +710,7 @@ export const DEFAULT_GAME_SETTINGS: GameSettings = {
       ammo300: 30,
       frags: 3,
       smokes: 3,
+      molotovs: 2,
     },
   },
   graphics: {
@@ -2477,16 +2504,16 @@ export interface ZoneStageConfig {
   label: string;
 }
 
-// 4x4 km Himachal Map Scale + 10-Minute (600s) match across 4 shrinking zones (2:30 each)
+// 4x4 km Himachal Map Scale + 14-Minute (840s) match across 4 shrinking zones
 export const MAP_SIZE_KM = 4;
-export const PLANE_DURATION_SEC = 38;
-export const PLANE_JUMP_LOCK_SEC = 10;
+export const PLANE_DURATION_SEC = 44;
+export const PLANE_JUMP_LOCK_SEC = 9;
 
 export const ZONE_SCHEDULE_10MIN: ZoneStageConfig[] = [
-  { stage: 1, startSec: 0, endSec: 150, startRadius: 345, endRadius: 175, dpsOutside: 2.2, label: 'Zone 1 / 4' },
-  { stage: 2, startSec: 150, endSec: 300, startRadius: 175, endRadius: 108, dpsOutside: 5.5, label: 'Zone 2 / 4' },
-  { stage: 3, startSec: 300, endSec: 450, startRadius: 108, endRadius: 52, dpsOutside: 10.5, label: 'Zone 3 / 4' },
-  { stage: 4, startSec: 450, endSec: 600, startRadius: 52, endRadius: 14, dpsOutside: 22.0, label: 'Final Zone 4 / 4' },
+  { stage: 1, startSec: 0, endSec: 240, startRadius: 345, endRadius: 178, dpsOutside: 1.8, label: 'Zone 1 / 4' },
+  { stage: 2, startSec: 240, endSec: 480, startRadius: 178, endRadius: 108, dpsOutside: 4.5, label: 'Zone 2 / 4' },
+  { stage: 3, startSec: 480, endSec: 690, startRadius: 108, endRadius: 50, dpsOutside: 9.5, label: 'Zone 3 / 4' },
+  { stage: 4, startSec: 690, endSec: 840, startRadius: 50, endRadius: 12, dpsOutside: 20.0, label: 'Final Zone 4 / 4' },
 ];
 
 export interface VoicePackLine {
@@ -2676,6 +2703,7 @@ export type LootKind =
   | 'ammo'
   | 'frag'
   | 'smoke'
+  | 'molotov'
   | 'bag1'
   | 'bag2'
   | 'bag3'

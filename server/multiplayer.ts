@@ -123,9 +123,9 @@ interface GameRoom {
 }
 
 const TARGET_ROOM_POPULATION = 100;
-const MATCH_DURATION_SEC = 600; // 10 minutes (4 x 2:30 zones)
+const MATCH_DURATION_SEC = 840; // 14 minutes (4 zones)
 const WARMUP_DURATION_SEC = 45;
-const PLANE_DURATION_SEC = 38;
+const PLANE_DURATION_SEC = 44;
 
 const BOT_CALLSIGNS = [
   'ShimlaGhost', 'ManaliYeti', 'KangraFalcon', 'UnaStriker', 'HamirpurViper',
@@ -262,8 +262,8 @@ function computeZoneState(elapsedSec: number): {
   let radius = cfg.startRadius + (cfg.endRadius - cfg.startRadius) * progress;
   let dpsOutside = cfg.dpsOutside;
   // Final sudden-death collapse over the last 45s of Zone 4 so 100P matches never stall
-  if (clamped >= 555) {
-    const fin = Math.min(1, (clamped - 555) / 45);
+  if (clamped >= 795) {
+    const fin = Math.min(1, (clamped - 795) / 45);
     radius = Math.max(2.5, radius * (1 - fin * 0.85));
     dpsOutside = Math.round(cfg.dpsOutside * (1 + fin * 1.4));
   }
@@ -1110,8 +1110,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           const spec = WEAPON_SPECS[actor.weapon];
           const attackerEyeY =
             actor.y + (actor.posture === 'prone' ? 0.55 : actor.posture === 'crouch' ? 1.05 : 1.52);
-          const peekShiftX = Math.cos(actor.yaw) * (actor.peekLean ?? 0) * 0.52;
-          const peekShiftZ = -Math.sin(actor.yaw) * (actor.peekLean ?? 0) * 0.52;
+          const peekShiftX = -Math.cos(actor.yaw) * (actor.peekLean ?? 0) * 0.48;
+          const peekShiftZ = Math.sin(actor.yaw) * (actor.peekLean ?? 0) * 0.48;
           const eyeX = actor.x + peekShiftX;
           const eyeZ = actor.z + peekShiftZ;
           const targetChestY =
@@ -1560,7 +1560,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
 
             if (actor.isBot && !actor.knocked && !actor.inPlane && !actor.parachuting) {
-              const endgameAggro = aliveActors.length <= 18 || room.elapsedSec >= 270;
+              const endgameAggro = aliveActors.length <= 14 || room.elapsedSec >= 540;
               if (endgameAggro) {
                 actor.campSpot = null;
               }
@@ -1745,7 +1745,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                 actor.yaw = Math.atan2(nearestEnemy.x - actor.x, nearestEnemy.z - actor.z);
                 actor.fireCooldownMs -= dt * 1000;
                 if (actor.fireCooldownMs <= 0) {
-                  actor.fireCooldownMs = tier.botReactionMs + Math.random() * (endgameAggro ? 480 : 680);
+                  actor.fireCooldownMs = nearestEnemy.isBot
+                    ? Math.max(700, tier.botReactionMs * 1.25 + Math.random() * 680)
+                    : tier.botReactionMs + Math.random() * (endgameAggro ? 480 : 680);
                   const aimLen = Math.hypot(
                     nearestEnemy.x - actor.x,
                     nearestEnemy.y - actor.y,
@@ -1762,7 +1764,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
                     dz: (nearestEnemy.z - actor.z) / aimLen,
                     weapon: actor.weapon,
                   });
-                  const hitProb = nearestEnemy.isBot ? Math.min(0.85, tier.botAccuracy * (endgameAggro ? 1.85 : 1.45)) : tier.botAccuracy;
+                  const hitProb = nearestEnemy.isBot
+                    ? Math.min(0.4, tier.botAccuracy * (endgameAggro ? 1.35 : 0.9))
+                    : tier.botAccuracy;
                   if (Math.random() < hitProb) {
                     const botSpec = WEAPON_SPECS[actor.weapon];
                     applyDamage(room, actor.id, nearestEnemy, botSpec.damage, botSpec.name, {
@@ -1799,15 +1803,15 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         targetLevel: room.targetLevel,
         matchPhase: room.matchPhase,
         phaseCountdownSec: Math.ceil(room.phaseTimerSec),
-        planeProgress: Math.round(room.planeProgress * 1000) / 1000,
+        planeProgress: Math.round(room.planeProgress * 100000) / 100000,
         planeDistanceM: Math.round(room.planeProgress * PLANE_FLIGHT_METERS),
         planeStartX: room.planeStartX,
         planeStartZ: room.planeStartZ,
         planeEndX: room.planeEndX,
         planeEndZ: room.planeEndZ,
-        planeX: Math.round(room.planeX * 10) / 10,
+        planeX: Math.round(room.planeX * 100) / 100,
         planeY: room.planeY,
-        planeZ: Math.round(room.planeZ * 10) / 10,
+        planeZ: Math.round(room.planeZ * 100) / 100,
         planeYaw: room.planeYaw,
         playersInPlane,
         phase: room.phase,

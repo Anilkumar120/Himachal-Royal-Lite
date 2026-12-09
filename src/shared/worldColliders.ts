@@ -1,4 +1,4 @@
-import { groundHeightAt, riverCenterXAtZ } from './terrainMath.ts';
+import { BRIDGE_SPECS, groundHeightAt, riverCenterXAtZ } from './terrainMath.ts';
 import { HIMACHAL_DROP_ZONES, type IndoorSpot } from './types.ts';
 
 export interface ColliderBox {
@@ -98,6 +98,22 @@ export interface RockPlacement {
   seed: number;
 }
 
+export interface AppleTreePlacement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  seed: number;
+}
+
+export interface AppleOrchardSpec {
+  id: string;
+  cx: number;
+  cz: number;
+  trees: AppleTreePlacement[];
+}
+
 export interface WorldCollisionData {
   colliders: ColliderBox[];
   floorPads: WalkableFloorPad[];
@@ -105,6 +121,7 @@ export interface WorldCollisionData {
   houses: PahadiHouseSpec[];
   warehouses: WarehouseSpec[];
   watchtowers: WatchtowerSpec[];
+  orchards: AppleOrchardSpec[];
   trees: TreePlacement[];
   rocks: RockPlacement[];
 }
@@ -521,11 +538,18 @@ export function buildWorldCollisionData(): WorldCollisionData {
     pushCollider(colliders, hx, hz - 10, 5.8, 5.8, hy + 15, 'building');
   }
 
-  // 6. Una Steel River Bridge Rails & Supply Containers
+  // 6. Una Steel Bridge + 2 Deodar Wooden Bridges Rails & Supply Containers
   {
-    const rx = riverCenterXAtZ(144);
-    for (const side of [-4.6, 4.6]) {
-      pushCollider(colliders, rx, 144 + side, 46, 0.75, 8.5, 'wall');
+    for (const br of BRIDGE_SPECS) {
+      if (br.style === 'steel') {
+        for (const side of [-4.6, 4.6]) {
+          pushCollider(colliders, br.rx, br.z + side, 46, 0.75, 8.5, 'wall');
+        }
+      } else {
+        for (const side of [-(br.halfD - 0.35), br.halfD - 0.35]) {
+          pushCollider(colliders, br.rx, br.z + side, br.halfW * 2 - 4, 0.55, br.deckY + 1.25, 'wall', undefined, br.deckY - 0.4);
+        }
+      }
     }
     const ux = 6;
     const uz = 184;
@@ -546,9 +570,49 @@ export function buildWorldCollisionData(): WorldCollisionData {
     { x: 0, z: -68, r: 18 }, // Sujanpur Tira Palace
     { x: 0, z: -12, r: 20 }, // Chaugan Warmup Ring & Arena
     { x: 168, z: 48, r: 20 }, // Hamirpur Compound
-    { x: riverCenterXAtZ(144), z: 144, r: 27 }, // Una Steel Bridge
+    ...BRIDGE_SPECS.map((br) => ({ x: br.rx, z: br.z, r: br.halfW + 3 })),
     { x: 6, z: 184, r: 20 }, // Una Containers Depot
   ];
+
+  const orchards: AppleOrchardSpec[] = [];
+  {
+    const orchardCenters: Array<{ id: string; cx: number; cz: number }> = [
+      { id: 'orchard_manali', cx: -162, cz: -122 },
+      { id: 'orchard_mandi', cx: 88, cz: -24 },
+      { id: 'orchard_shimla', cx: 132, cz: -108 },
+    ];
+    for (let oi = 0; oi < orchardCenters.length; oi++) {
+      const oc = orchardCenters[oi];
+      occupiedFootprints.push({ x: oc.cx, z: oc.cz, r: 17 });
+      const orchardTrees: AppleTreePlacement[] = [];
+      let seed = oi * 20;
+      for (let row = -1; row <= 1; row++) {
+        for (let col = -1; col <= 1; col++) {
+          seed++;
+          const tx = oc.cx + col * 8.0 + ((seed % 3) - 1) * 0.45;
+          const tz = oc.cz + row * 8.0 + (((seed + 1) % 3) - 1) * 0.45;
+          if (Math.abs(tx - riverCenterXAtZ(tz)) < 16) continue;
+          const ty = groundHeightAt(tx, tz);
+          const scale = 0.92 + (seed % 4) * 0.08;
+          orchardTrees.push({
+            x: tx,
+            y: ty - 0.1,
+            z: tz,
+            scale,
+            rotY: (seed * 1.17) % (Math.PI * 2),
+            seed,
+          });
+          pushCollider(colliders, tx, tz, 1.15 * scale, 1.15 * scale, ty + 3.4 * scale, 'tree');
+        }
+      }
+      // Wooden apple crate stack near south-east corner of each orchard for tactical cover
+      const crateX = oc.cx + 4.0;
+      const crateZ = oc.cz + 11.5;
+      const crateY = groundHeightAt(crateX, crateZ);
+      pushCollider(colliders, crateX, crateZ, 2.2, 1.5, crateY + 1.1, 'wall');
+      orchards.push({ id: oc.id, cx: oc.cx, cz: oc.cz, trees: orchardTrees });
+    }
+  }
 
   // Fuel Stations (5 Road Hubs) - solid pillars & fuel pumps
   for (const fs of FUEL_STATIONS) {
@@ -1532,7 +1596,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
     pushCollider(colliders, rx, rz, 3.1 * sc, 2.8 * sc, ry + 2.6 * sc, 'rock');
   }
 
-  return { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, trees, rocks };
+  return { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, orchards, trees, rocks };
 }
 
 export function resolveEntityCollisions(

@@ -164,12 +164,72 @@ export function getDistrictAt(x: number, z: number): HimachalDistrict {
   return best;
 }
 
+export interface BridgeSpec {
+  id: string;
+  z: number;
+  rx: number;
+  halfW: number;
+  halfD: number;
+  deckY: number;
+  style: 'steel' | 'wood';
+}
+
+export const BRIDGE_SPECS: BridgeSpec[] = [
+  {
+    id: 'bridge_una_steel',
+    z: 144,
+    rx: riverCenterXAtZ(144),
+    halfW: 24,
+    halfD: 5.2,
+    deckY: 3.4,
+    style: 'steel',
+  },
+  (() => {
+    const z = -112;
+    const rx = riverCenterXAtZ(z);
+    const bankL = groundHeightAt(rx - 21, z);
+    const bankR = groundHeightAt(rx + 21, z);
+    const deckY = Math.max(WATER_LEVEL + 2.8, Math.max(bankL, bankR) + 0.52);
+    return {
+      id: 'bridge_manali_wood',
+      z,
+      rx,
+      halfW: 21,
+      halfD: 4.1,
+      deckY,
+      style: 'wood' as const,
+    };
+  })(),
+  (() => {
+    const z = -12;
+    const rx = riverCenterXAtZ(z);
+    const bankL = groundHeightAt(rx - 21, z);
+    const bankR = groundHeightAt(rx + 21, z);
+    const deckY = Math.max(WATER_LEVEL + 2.6, Math.max(bankL, bankR) + 0.52);
+    return {
+      id: 'bridge_mandi_wood',
+      z,
+      rx,
+      halfW: 21,
+      halfD: 4.1,
+      deckY,
+      style: 'wood' as const,
+    };
+  })(),
+];
+
 export function isBridgeDeckAt(x: number, z: number): number | null {
-  // Una steel bridge across the Beas tributary near x in [-26, 48], z in [136, 152]
-  // Wait: let's compute exact river crossing at z = 144
-  const rx = riverCenterXAtZ(144);
-  if (Math.abs(z - 144) <= 5.2 && Math.abs(x - rx) <= 24) {
-    return 3.4;
+  for (let i = 0; i < BRIDGE_SPECS.length; i++) {
+    const b = BRIDGE_SPECS[i];
+    const adx = Math.abs(x - b.rx);
+    if (Math.abs(z - b.z) <= b.halfD && adx <= b.halfW) {
+      if (b.style === 'wood' && adx > b.halfW - 3.6) {
+        const rampT = Math.max(0, Math.min(1, (b.halfW - adx) / 3.6));
+        const edgeGround = groundHeightAt(x < b.rx ? b.rx - b.halfW : b.rx + b.halfW, b.z);
+        return edgeGround + (b.deckY - edgeGround) * rampT;
+      }
+      return b.deckY;
+    }
   }
   return null;
 }

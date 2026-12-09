@@ -27,6 +27,9 @@ export interface ProceduralTextureSet {
   tacticalFabricBump: THREE.CanvasTexture;
   clothNormal: THREE.CanvasTexture;
   skinDetailNormal: THREE.CanvasTexture;
+  vfxGlow: THREE.CanvasTexture;
+  vfxSmoke: THREE.CanvasTexture;
+  appleCanopy: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -574,6 +577,76 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     );
   });
 
+  // 17. HD 3D VFX Textures (Additive Radial Fire/Flash Glow, Soft Multi-Lobed Smoke Puff, Apple Orchard Foliage)
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 128;
+  glowCanvas.height = 128;
+  const glCtx = glowCanvas.getContext('2d')!;
+  const glGrad = glCtx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  glGrad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+  glGrad.addColorStop(0.22, 'rgba(255, 232, 164, 0.92)');
+  glGrad.addColorStop(0.55, 'rgba(249, 115, 22, 0.42)');
+  glGrad.addColorStop(1, 'rgba(249, 115, 22, 0.0)');
+  glCtx.fillStyle = glGrad;
+  glCtx.fillRect(0, 0, 128, 128);
+  const vfxGlow = new THREE.CanvasTexture(glowCanvas);
+  vfxGlow.colorSpace = THREE.SRGBColorSpace;
+  vfxGlow.needsUpdate = true;
+
+  const smkCanvas = document.createElement('canvas');
+  smkCanvas.width = 128;
+  smkCanvas.height = 128;
+  const smCtx = smkCanvas.getContext('2d')!;
+  smCtx.clearRect(0, 0, 128, 128);
+  const blobs: Array<[number, number, number, number]> = [
+    [64, 64, 42, 0.52],
+    [48, 56, 32, 0.42],
+    [80, 58, 30, 0.42],
+    [58, 78, 32, 0.38],
+    [74, 46, 26, 0.34],
+  ];
+  for (const [bx, by, br, ba] of blobs) {
+    const bg = smCtx.createRadialGradient(bx, by, 4, bx, by, br);
+    bg.addColorStop(0, `rgba(241, 245, 249, ${ba})`);
+    bg.addColorStop(0.62, `rgba(203, 213, 225, ${ba * 0.55})`);
+    bg.addColorStop(1, 'rgba(148, 163, 184, 0.0)');
+    smCtx.fillStyle = bg;
+    smCtx.beginPath();
+    smCtx.arc(bx, by, br, 0, Math.PI * 2);
+    smCtx.fill();
+  }
+  const vfxSmoke = new THREE.CanvasTexture(smkCanvas);
+  vfxSmoke.colorSpace = THREE.SRGBColorSpace;
+  vfxSmoke.needsUpdate = true;
+
+  const apCanvas = document.createElement('canvas');
+  apCanvas.width = 256;
+  apCanvas.height = 256;
+  const apCtx = apCanvas.getContext('2d')!;
+  apCtx.fillStyle = '#2d5a27';
+  apCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 950; i++) {
+    const lx = (i * 73) % 256;
+    const ly = (i * 137) % 256;
+    apCtx.fillStyle = i % 3 === 0 ? '#3f7d32' : i % 3 === 1 ? '#234a1f' : '#4d8c3a';
+    apCtx.beginPath();
+    apCtx.ellipse(lx, ly, 6 + (i % 5), 3 + (i % 3), (i % 7) * 0.4, 0, Math.PI * 2);
+    apCtx.fill();
+  }
+  for (let i = 0; i < 36; i++) {
+    const ax = 14 + ((i * 59) % 228);
+    const ay = 14 + ((i * 97) % 228);
+    apCtx.fillStyle = i % 3 === 0 ? '#ef4444' : '#dc2626';
+    apCtx.beginPath();
+    apCtx.arc(ax, ay, 5.2, 0, Math.PI * 2);
+    apCtx.fill();
+    apCtx.fillStyle = '#fca5a5';
+    apCtx.beginPath();
+    apCtx.arc(ax - 1.5, ay - 1.5, 1.4, 0, Math.PI * 2);
+    apCtx.fill();
+  }
+  const appleCanopy = configureTexture(apCanvas, 2, 2, aniso);
+
   return {
     terrainDetail,
     terrainNormal,
@@ -601,6 +674,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     tacticalFabricBump,
     clothNormal,
     skinDetailNormal,
+    vfxGlow,
+    vfxSmoke,
+    appleCanopy,
     dispose: () => {
       terrainDetail.dispose();
       terrainNormal.dispose();
@@ -628,6 +704,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       tacticalFabricBump.dispose();
       clothNormal.dispose();
       skinDetailNormal.dispose();
+      vfxGlow.dispose();
+      vfxSmoke.dispose();
+      appleCanopy.dispose();
     },
   };
 }

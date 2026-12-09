@@ -19,23 +19,29 @@ import {
   Package,
   Palette,
   RefreshCw,
+  RotateCw,
   Settings,
   Shield,
+  Smile,
   Sparkles,
   Sun,
   Trophy,
+  Upload,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { type LobbyCameraFocus } from '../game/GameEngine.ts';
+import type { GlbAvatarState } from '../game/glbCharacter.ts';
 import { HimachalCrest } from './HimachalCrest.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { useFullscreenStatus } from '../utils/fullscreen.ts';
 import {
+  EMOTE_CATALOG,
   GAME_MODE_VARIANTS,
   computeRankTier,
   MATCH_MODES,
   PET_CATALOG,
+  type EmoteId,
   type GameModeVariant,
   type GameSettings,
   type HimachalDistrict,
@@ -91,6 +97,12 @@ interface LobbyHudProps {
   onOpenCommunity: () => void;
   onOpenCustomizeHud: () => void;
   onOpenSettings: () => void;
+  glbAvatarState?: GlbAvatarState;
+  onUploadGlbFile?: (file: File) => void;
+  onUseSampleSoldierGlb?: () => void;
+  onUseBuiltinHero?: () => void;
+  onToggleGlbFlip?: () => void;
+  onPlayEmote?: (emoteId: EmoteId) => void;
 }
 
 export const LobbyHud: React.FC<LobbyHudProps> = ({
@@ -123,12 +135,20 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onOpenCommunity,
   onOpenCustomizeHud,
   onOpenSettings,
+  glbAvatarState,
+  onUploadGlbFile,
+  onUseSampleSoldierGlb,
+  onUseBuiltinHero,
+  onToggleGlbFlip,
+  onPlayEmote,
 }) => {
   const dragPointerRef = useRef<number | null>(null);
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const downPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const glbInputRef = useRef<HTMLInputElement | null>(null);
   const [hoverTarget, setHoverTarget] = useState<'none' | 'hero' | 'pet'>('none');
   const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
   const { isFullscreen, toggleFullscreen } = useFullscreenStatus();
 
   const activeVariant =
@@ -604,9 +624,123 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           </button>
         </div>
 
-        {/* Bottom-Center & Bottom-Right: Squad Chat / ID + Horizontal Icon Nav Strip */}
+        {/* Bottom-Center & Bottom-Right: Custom .GLB Model Loader + Squad Chat + Horizontal Icon Nav Strip */}
         <div className="pointer-events-auto flex min-w-0 flex-col items-end gap-1">
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            <input
+              ref={glbInputRef}
+              type="file"
+              accept=".glb,.gltf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  onUploadGlbFile?.(file);
+                }
+                e.currentTarget.value = '';
+              }}
+            />
+            {glbAvatarState && (
+              <div className="flex items-center gap-1 rounded border border-slate-700/90 bg-slate-950/92 px-1.5 py-0.5 text-[9.5px] font-bold text-slate-200 shadow">
+                <button
+                  type="button"
+                  onClick={() => glbInputRef.current?.click()}
+                  title="Upload your own rigged .glb character model"
+                  className="flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300 transition hover:bg-amber-500/35"
+                >
+                  <Upload className="h-3 w-3 text-amber-400" />
+                  <span className="uppercase tracking-wider">
+                    {glbAvatarState.status === 'loading' ? 'Loading...' : 'Upload .GLB'}
+                  </span>
+                </button>
+                {glbAvatarState.enabled ? (
+                  <>
+                    <span
+                      className="hidden max-w-[92px] truncate text-[9px] text-emerald-300 sm:inline"
+                      title={
+                        glbAvatarState.clipNames.length > 0
+                          ? `Clips: ${glbAvatarState.clipNames.join(', ')}`
+                          : glbAvatarState.sourceLabel
+                      }
+                    >
+                      {glbAvatarState.sourceLabel}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onToggleGlbFlip}
+                      title="Rotate .glb character 180°"
+                      className="flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-200 transition hover:bg-slate-700"
+                    >
+                      <RotateCw className="h-2.5 w-2.5 text-sky-400" />
+                      <span>180°</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onUseBuiltinHero}
+                      title="Switch back to built-in procedural operator"
+                      className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 transition hover:bg-slate-700 hover:text-amber-300"
+                    >
+                      Built-in
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onUseSampleSoldierGlb}
+                    title={glbAvatarState.errorMessage || 'Load default Soldier.glb sample model'}
+                    className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-sky-300 transition hover:bg-slate-700"
+                  >
+                    Soldier .GLB
+                  </button>
+                )}
+                {glbAvatarState.errorMessage &&
+                  (glbAvatarState.errorMessage.startsWith('Failed') ||
+                    glbAvatarState.errorMessage.startsWith('Invalid')) && (
+                    <span className="max-w-[140px] truncate text-[8.5px] text-rose-400">
+                      {glbAvatarState.errorMessage}
+                    </span>
+                  )}
+              </div>
+            )}
+            <div className="relative">
+              {emoteMenuOpen && (
+                <div className="absolute bottom-full right-0 mb-1.5 flex w-56 flex-wrap gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
+                  <div className="w-full px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                    Emotes · Hero &amp; Pet
+                  </div>
+                  {EMOTE_CATALOG.map((em) => (
+                    <button
+                      key={em.id}
+                      type="button"
+                      onClick={() => {
+                        onPlayEmote?.(em.id);
+                        setEmoteMenuOpen(false);
+                      }}
+                      className="flex flex-1 min-w-[78px] items-center justify-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[9.5px] font-extrabold uppercase text-slate-100 transition hover:border-amber-400 hover:bg-amber-500/20 hover:text-amber-300"
+                    >
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: em.accentHex }}
+                      />
+                      <span className="truncate">{em.shortLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setEmoteMenuOpen((v) => !v)}
+                className={`flex items-center gap-1 rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                  emoteMenuOpen
+                    ? 'border-amber-400 bg-amber-500 text-slate-950'
+                    : 'border-slate-700/90 bg-slate-950/88 text-amber-300 hover:border-amber-400'
+                }`}
+                title="Trigger 3D Character & Pet Emotes"
+              >
+                <Smile className="h-3 w-3" />
+                <span className="uppercase tracking-wider">Emote</span>
+              </button>
+            </div>
             <button
               type="button"
               onClick={onOpenSquadSearch}

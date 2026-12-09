@@ -197,7 +197,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                   <div className="relative -mt-20 flex items-end justify-between gap-3 px-4 pb-3.5 pt-6">
                     <div>
                       <div className="text-[11px] font-bold text-amber-300">
-                        {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 10 Min · 4×4 km
+                        {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 14 Min · 4×4 km
                       </div>
                       <h3 className="mt-0.5 text-base font-black uppercase text-white sm:text-lg">
                         Himachal Pradesh (13 Districts)

@@ -28,6 +28,10 @@ class TacticalAudio {
     return this.volume * this.sfxScale;
   }
 
+  private get uiVol(): number {
+    return this.volume * this.uiScale;
+  }
+
   public playGunshot(weapon: WeaponId | string, suppressed = false): void {
     const ctx = this.ensureContext();
     if (!ctx || this.sfxVol <= 0.01) return;
@@ -233,6 +237,50 @@ class TacticalAudio {
     hp.connect(gain);
     gain.connect(ctx.destination);
     noise.start(now);
+  }
+
+  public playMolotov(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 0.72;
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.38));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1100, now);
+    bp.frequency.exponentialRampToValueAtTime(380, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.32 * this.sfxVol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  public playEmote(): void {
+    const v = this.uiVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.setValueAtTime(640, now + 0.08);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.12 * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.23);
   }
 
   public playRevive(): void {
