@@ -17,7 +17,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Himachal Royale Lite',
           short_name: 'HimachalBR',
-          description: 'Mobile-first 3D Battle Royale set across Himachal Pradesh (Shimla, Manali, Kangra, Hamirpur, Una, Sujanpur, Mandi, Chamba, Solan, Bilaspur, Kinnaur, Lahaul-Spiti).',
+          description: 'Mobile-first 3D Battle Royale set across Himachal Pradesh (Shimla, Manali, Kangra, Hamirpur, Una, Mandi, Chamba, Solan, Sirmaur, Bilaspur, Kinnaur, Lahaul-Spiti).',
           theme_color: '#0f1722',
           background_color: '#0f1722',
           display: 'standalone',
@@ -64,6 +64,20 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
+              urlPattern: /^\/assets\/models\/.*\.glb$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'glb-models-cache',
+                expiration: {
+                  maxEntries: 24,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
@@ -108,8 +122,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -119,15 +133,18 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     build: {
-      chunkSizeWarningLimit: 1200,
+      chunkSizeWarningLimit: 1800,
       rolldownOptions: {
         output: {
           manualChunks(id: string) {
             if (id.includes('node_modules/three/')) return 'vendor-three';
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'vendor-firebase';
+            }
             if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'vendor-react';
             if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
           },

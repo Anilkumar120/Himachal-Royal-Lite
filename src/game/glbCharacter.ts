@@ -2,10 +2,45 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import type { EmoteId, PlayerPosture } from '../shared/types.ts';
+import {
+  ALL_SKIN_CATALOG,
+  CREATURE_CATALOG,
+  DEFAULT_EQUIPPED_SKINS,
+  PET_CATALOG,
+  WEAPON_SPECS,
+  normalizeEquippedSkins,
+  type CreatureId,
+  type EmoteId,
+  type EquippedAttachments,
+  type EquippedSkins,
+  type PetId,
+  type PetVariantId,
+  type PlayerPosture,
+  type WeaponId,
+} from '../shared/types.ts';
+import {
+  createTacticalGearBundle,
+  createWeaponVisualBundle,
+  type TacticalGearBundle,
+  type WeaponVisualBundle,
+} from './characters.ts';
 
-export const DEFAULT_SAMPLE_SOLDIER_GLB_URL =
-  'https://threejs.org/examples/models/gltf/Soldier.glb';
+export type GlbCharacterArchetype = 'soldier' | 'michelle' | 'xbot';
+export type GlbPetArchetype = 'fox' | 'parrot';
+
+export const LOCAL_GLB_PATHS = {
+  soldier: '/assets/models/Soldier.glb',
+  michelle: '/assets/models/Michelle.glb',
+  xbot: '/assets/models/Xbot.glb',
+  robot: '/assets/models/RobotExpressive.glb',
+  fox: '/assets/models/Fox.glb',
+  parrot: '/assets/models/Parrot.glb',
+  flamingo: '/assets/models/Flamingo.glb',
+  stork: '/assets/models/Stork.glb',
+  horse: '/assets/models/Horse.glb',
+} as const;
+
+export const DEFAULT_SAMPLE_SOLDIER_GLB_URL = LOCAL_GLB_PATHS.soldier;
 
 export type GlbAvatarSourceType = 'sample' | 'custom' | 'builtin';
 export type GlbLoadStatus = 'idle' | 'loading' | 'ready' | 'fallback';
@@ -34,152 +69,102 @@ export interface GlbUpdateState {
   timeSec: number;
   activeEmote?: EmoteId | null;
   emotePhaseSec?: number;
+  recoilZ?: number;
+  recoilPitch?: number;
+  drawDrop?: number;
+  drawTilt?: number;
 }
 
-type ClipRole = 'idle' | 'walk' | 'run' | 'shoot';
+export interface GlbLoadoutConfig {
+  creatureId: CreatureId;
+  skinId: string;
+  equippedSkins?: Partial<EquippedSkins>;
+  weaponId: WeaponId;
+  unarmed?: boolean;
+  attachments?: Partial<EquippedAttachments>;
+  vestLevel?: number;
+  helmetLevel?: number;
+  bagLevel?: number;
+}
 
+type ClipRole = 'idle' | 'walk' | 'run' | 'shoot' | 'dance' | 'sad' | 'agree';
+
+// Reusable scratch math objects (zero per-frame allocations)
 const _tmpVec = new THREE.Vector3();
+const _tmpVec2 = new THREE.Vector3();
+const _tmpDirA = new THREE.Vector3();
+const _tmpDirB = new THREE.Vector3();
+const _tmpAxisZ = new THREE.Vector3(0, 0, 1);
 const _tmpQuat = new THREE.Quaternion();
+const _tmpQuat2 = new THREE.Quaternion();
+const _tmpQuat3 = new THREE.Quaternion();
+const _tmpQuat4 = new THREE.Quaternion();
+const _rootWorldQuat = new THREE.Quaternion();
+const _parentWorldQuat = new THREE.Quaternion();
+const _handRightRoot = new THREE.Vector3();
+const _handLeftRoot = new THREE.Vector3();
+const _weaponTargetPos = new THREE.Vector3();
+const _aimDirRoot = new THREE.Vector3();
+const _cTmp = new THREE.Color();
+
+interface CachedTemplate {
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+  flip180: boolean;
+}
+
+interface RetargetedClipSet {
+  idle?: THREE.AnimationClip;
+  walk?: THREE.AnimationClip;
+  run?: THREE.AnimationClip;
+  shoot?: THREE.AnimationClip;
+  dance?: THREE.AnimationClip;
+  sad?: THREE.AnimationClip;
+  agree?: THREE.AnimationClip;
+}
 
 let sharedLoader: GLTFLoader | null = null;
-let cachedSampleTemplate: { scene: THREE.Object3D; animations: THREE.AnimationClip[] } | null = null;
+const cachedTemplates: Partial<Record<GlbCharacterArchetype | GlbPetArchetype, CachedTemplate>> = {};
+const retargetedClipCache = new Map<string, RetargetedClipSet>();
+let preloadPromise: Promise<void> | null = null;
+const preloadListeners = new Set<() => void>();
 
-export function hasCachedSampleGltfTemplate(): boolean {
-  return cachedSampleTemplate !== null;
+export function onGlbTemplatesReady(cb: () => void): () => void {
+  preloadListeners.add(cb);
+  if (hasCachedSampleGltfTemplate()) {
+    cb();
+  }
+  return () => {
+    preloadListeners.delete(cb);
+  };
 }
 
-export class GlbBotAnimator {
-  public readonly root = new THREE.Group();
-  private readonly orientPivot = new THREE.Group();
-  private readonly model: THREE.Object3D;
-  private readonly mixer: THREE.AnimationMixer;
-  private readonly actions: Partial<Record<ClipRole, THREE.AnimationAction>> = {};
-  private currentRole: ClipRole | null = null;
-  private currentAction: THREE.AnimationAction | null = null;
-  private shootHoldSec = 0;
+export function hasCachedSampleGltfTemplate(): boolean {
+  return Boolean(cachedTemplates.soldier);
+}
 
-  constructor(castShadow: boolean) {
-    this.root.name = 'GlbBotRoot';
-    this.root.visible = false;
-    this.root.add(this.orientPivot);
+export function hasCachedPetGlbTemplate(petId: PetId): boolean {
+  if (petId === 'none') return false;
+  const archetype: GlbPetArchetype = petId === 'parrot' ? 'parrot' : 'fox';
+  return Boolean(cachedTemplates[archetype]);
+}
 
-    const template = cachedSampleTemplate;
-    if (!template) {
-      this.model = new THREE.Group();
-      this.mixer = new THREE.AnimationMixer(this.model);
-      return;
-    }
-
-    this.model = SkeletonUtils.clone(template.scene);
-    this.model.updateMatrixWorld(true);
-
-    const rawBox = new THREE.Box3().setFromObject(this.model);
-    const rawSize = new THREE.Vector3();
-    rawBox.getSize(rawSize);
-    const heightSpan = Number.isFinite(rawSize.y) && rawSize.y > 0.02 ? rawSize.y : 1.78;
-    const normScale = THREE.MathUtils.clamp(1.78 / heightSpan, 0.01, 100);
-    this.model.scale.multiplyScalar(normScale);
-    this.model.updateMatrixWorld(true);
-
-    const scaledBox = new THREE.Box3().setFromObject(this.model);
-    const scaledCenter = new THREE.Vector3();
-    scaledBox.getCenter(scaledCenter);
-    this.model.position.x -= scaledCenter.x;
-    this.model.position.z -= scaledCenter.z;
-    this.model.position.y -= scaledBox.min.y;
-
-    this.model.traverse((obj) => {
-      obj.frustumCulled = false;
-      if ((obj as THREE.Mesh).isMesh) {
-        obj.castShadow = castShadow;
-        obj.receiveShadow = true;
-      }
-    });
-
-    this.orientPivot.rotation.y = Math.PI;
-    this.orientPivot.add(this.model);
-
-    const clips = template.animations ?? [];
-    this.mixer = new THREE.AnimationMixer(this.model);
-    const idleClip =
-      matchClip(clips, [/^idle$/i, /idle|stand|breath|wait/i], /tpose|t-pose/i) ??
-      clips.find((c) => !/tpose|t-pose/i.test(c.name)) ??
-      clips[0] ??
-      null;
-    const walkClip = matchClip(clips, [/^walk$/i, /walk|jog/i]);
-    const runClip = matchClip(clips, [/^run$/i, /run|sprint|fast/i]) ?? walkClip;
-    const shootClip = matchClip(clips, [/^shoot$/i, /shoot|fire|attack|rifle|aim|combat/i]);
-
-    if (idleClip) this.actions.idle = this.mixer.clipAction(idleClip);
-    if (walkClip) this.actions.walk = this.mixer.clipAction(walkClip);
-    if (runClip) this.actions.run = this.mixer.clipAction(runClip);
-    if (shootClip) this.actions.shoot = this.mixer.clipAction(shootClip);
-
-    const startAction = this.actions.idle ?? this.actions.run ?? this.actions.walk;
-    if (startAction) {
-      startAction.reset().play();
-      this.currentAction = startAction;
-      this.currentRole = this.actions.idle ? 'idle' : this.actions.run ? 'run' : 'walk';
-    }
+export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArchetype {
+  const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
+  if (!spec) return 'soldier';
+  if (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl') {
+    return 'michelle';
   }
-
-  public update(
-    dt: number,
-    opts: { speedNorm: number; knocked: boolean; posture: PlayerPosture; parachuting: boolean; peekLean: number; isShooting?: boolean }
-  ): void {
-    if (opts.isShooting) this.shootHoldSec = 0.22;
-    else this.shootHoldSec = Math.max(0, this.shootHoldSec - dt);
-
-    const spd = Math.min(1, Math.max(0, opts.speedNorm));
-    const role: ClipRole =
-      this.shootHoldSec > 0 && this.actions.shoot
-        ? 'shoot'
-        : spd > 0.45 && this.actions.run
-        ? 'run'
-        : spd > 0.06 && (this.actions.walk || this.actions.run)
-        ? this.actions.walk
-          ? 'walk'
-          : 'run'
-        : 'idle';
-
-    const next = this.actions[role];
-    if (next) {
-      next.setEffectiveTimeScale(role === 'run' ? 0.78 + spd * 0.45 : 1);
-      if (next !== this.currentAction || this.currentRole !== role) {
-        next.reset().play();
-        if (this.currentAction && this.currentAction !== next) {
-          this.currentAction.crossFadeTo(next, 0.2, true);
-        }
-        this.currentAction = next;
-        this.currentRole = role;
-      }
-    }
-    this.mixer.update(dt);
-
-    if (opts.knocked || opts.posture === 'prone') {
-      this.orientPivot.rotation.set(Math.PI * 0.46, Math.PI, opts.peekLean * 0.08);
-      this.orientPivot.position.set(0, 0.26, -0.35);
-      this.orientPivot.scale.set(1, 1, 1);
-    } else if (opts.parachuting) {
-      this.orientPivot.rotation.set(0.08, Math.PI, opts.peekLean * 0.12);
-      this.orientPivot.position.set(0, 0.06, 0);
-      this.orientPivot.scale.set(1, 1, 1);
-    } else if (opts.posture === 'crouch') {
-      this.orientPivot.rotation.set(0.12, Math.PI, opts.peekLean * 0.2);
-      this.orientPivot.position.set(-opts.peekLean * 0.04, -0.14, 0);
-      this.orientPivot.scale.set(1, 0.78, 1);
-    } else {
-      this.orientPivot.rotation.set(0, Math.PI, opts.peekLean * 0.22);
-      this.orientPivot.position.set(-opts.peekLean * 0.05, 0, 0);
-      this.orientPivot.scale.set(1, 1, 1);
-    }
+  if (
+    creatureId === 'yeti' ||
+    creatureId === 'man_white_tactical' ||
+    creatureId === 'cyber_pahadi' ||
+    creatureId === 'kullu_shera' ||
+    spec.gender === 'boy'
+  ) {
+    return 'xbot';
   }
-
-  public dispose(): void {
-    this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.model);
-    this.orientPivot.remove(this.model);
-  }
+  return 'soldier';
 }
 
 function getSharedGltfLoader(): GLTFLoader {
@@ -188,13 +173,426 @@ function getSharedGltfLoader(): GLTFLoader {
   try {
     const draco = new DRACOLoader();
     draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
-    draco.preload();
     loader.setDRACOLoader(draco);
   } catch {
-    // Draco optional if CDN blocked or offline
+    // Draco optional if CDN blocked or offline; built-in models are uncompressed GLB
   }
   sharedLoader = loader;
   return loader;
+}
+
+function detectModelNeedsFlip180(model: THREE.Object3D): boolean {
+  model.updateMatrixWorld(true);
+  const bones = collectSkeletonBones(model);
+  if (bones.leftArm && bones.rightArm) {
+    bones.leftArm.getWorldPosition(_tmpVec);
+    bones.rightArm.getWorldPosition(_tmpVec2);
+    // Facing +Z (toward camera at -Z with Math.PI player rotation, so LeftArm is +X, RightArm is -X).
+    // If RightArm is at +X and LeftArm is at -X, the raw model faces -Z and needs a 180-deg flip.
+    return _tmpVec2.x > _tmpVec.x;
+  }
+  return false;
+}
+
+async function fetchTemplateFromPath(
+  path: string,
+  expectedArchetype?: GlbCharacterArchetype | GlbPetArchetype
+): Promise<CachedTemplate | null> {
+  try {
+    const resp = await fetch(path);
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    const gltf = await getSharedGltfLoader().parseAsync(buf, '');
+    const flip180 =
+      expectedArchetype === 'soldier'
+        ? true
+        : expectedArchetype === 'michelle' || expectedArchetype === 'xbot'
+        ? false
+        : detectModelNeedsFlip180(gltf.scene);
+    return {
+      scene: gltf.scene,
+      animations: gltf.animations ?? [],
+      flip180,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function notifyTemplateListeners(): void {
+  for (const cb of preloadListeners) {
+    try {
+      cb();
+    } catch {
+      // ignore listener error
+    }
+  }
+}
+
+export function preloadAllGlbTemplates(): Promise<void> {
+  if (preloadPromise) return preloadPromise;
+  preloadPromise = (async () => {
+    const entries: Array<[GlbCharacterArchetype | GlbPetArchetype, string]> = [
+      ['soldier', LOCAL_GLB_PATHS.soldier],
+      ['michelle', LOCAL_GLB_PATHS.michelle],
+      ['xbot', LOCAL_GLB_PATHS.xbot],
+      ['fox', LOCAL_GLB_PATHS.fox],
+      ['parrot', LOCAL_GLB_PATHS.parrot],
+    ];
+    await Promise.all(
+      entries.map(async ([key, url]) => {
+        if (!cachedTemplates[key]) {
+          const tpl = await fetchTemplateFromPath(url, key);
+          if (tpl) {
+            cachedTemplates[key] = tpl;
+            retargetedClipCache.clear();
+            notifyTemplateListeners();
+          }
+        }
+      })
+    );
+  })();
+  return preloadPromise;
+}
+
+function matchClip(
+  clips: THREE.AnimationClip[],
+  patterns: RegExp[],
+  exclude?: RegExp
+): THREE.AnimationClip | null {
+  for (const re of patterns) {
+    const found = clips.find((c) => re.test(c.name) && !(exclude && exclude.test(c.name)));
+    if (found) return found;
+  }
+  return null;
+}
+
+function normalizeBoneKey(name: string): string {
+  return name.toLowerCase().replace(/^mixamorig[:_]?/, '');
+}
+
+interface BindPoseEntry {
+  actualName: string;
+  worldQuat: THREE.Quaternion;
+  parentWorldQuat: THREE.Quaternion;
+}
+
+function buildBindPoseLookup(
+  scene: THREE.Object3D,
+  flip180: boolean
+): Map<string, BindPoseEntry> {
+  const clone = SkeletonUtils.clone(scene);
+  const pivot = new THREE.Group();
+  pivot.rotation.set(0, flip180 ? Math.PI : 0, 0);
+  pivot.add(clone);
+  pivot.updateMatrixWorld(true);
+
+  const map = new Map<string, BindPoseEntry>();
+  clone.traverse((obj) => {
+    if (!obj.name) return;
+    const key = normalizeBoneKey(obj.name);
+    if (map.has(key)) return;
+    const worldQuat = new THREE.Quaternion();
+    const parentWorldQuat = new THREE.Quaternion();
+    obj.getWorldQuaternion(worldQuat);
+    if (obj.parent) obj.parent.getWorldQuaternion(parentWorldQuat);
+    map.set(key, {
+      actualName: obj.name,
+      worldQuat,
+      parentWorldQuat,
+    });
+  });
+  return map;
+}
+
+/**
+ * Retargets any Mixamo / humanoid clip from sourceTemplate to targetTemplate so bone orientations
+ * match in character-facing (+Z) world space regardless of Blender/Mixamo root rotations (-90 X vs +90 X vs 0).
+ * Drops incompatible `.position`/`.scale` bone tracks so Hips never teleport across different rest scales.
+ */
+function retargetClipForTemplate(
+  sourceClip: THREE.AnimationClip,
+  sourceTpl: CachedTemplate,
+  targetTpl: CachedTemplate
+): THREE.AnimationClip {
+  const srcMap = buildBindPoseLookup(sourceTpl.scene, sourceTpl.flip180);
+  const tgtMap = buildBindPoseLookup(targetTpl.scene, targetTpl.flip180);
+  const outTracks: THREE.KeyframeTrack[] = [];
+
+  for (const track of sourceClip.tracks) {
+    const dotIdx = track.name.lastIndexOf('.');
+    if (dotIdx <= 0) continue;
+    const rawBoneName = track.name.slice(0, dotIdx);
+    const prop = track.name.slice(dotIdx + 1);
+    if (prop !== 'quaternion') {
+      // Skip Hips translation/scale tracks across skeletons with differing cm/meter root transforms
+      continue;
+    }
+
+    const key = normalizeBoneKey(rawBoneName);
+    const srcBind = srcMap.get(key);
+    const tgtBind = tgtMap.get(key);
+    if (!srcBind || !tgtBind) continue;
+
+    // Formula: q_t(t) = inv(P_t) * P_s * q_s(t) * inv(W_s) * W_t
+    const preQ = tgtBind.parentWorldQuat.clone().invert().multiply(srcBind.parentWorldQuat);
+    const postQ = srcBind.worldQuat.clone().invert().multiply(tgtBind.worldQuat);
+
+    const vals = track.values;
+    const newVals = new Float32Array(vals.length);
+    const q = new THREE.Quaternion();
+    for (let i = 0; i < vals.length; i += 4) {
+      q.set(vals[i], vals[i + 1], vals[i + 2], vals[i + 3]);
+      q.premultiply(preQ).multiply(postQ).normalize();
+      newVals[i] = q.x;
+      newVals[i + 1] = q.y;
+      newVals[i + 2] = q.z;
+      newVals[i + 3] = q.w;
+    }
+
+    outTracks.push(
+      new THREE.QuaternionKeyframeTrack(
+        `${tgtBind.actualName}.quaternion`,
+        track.times,
+        newVals
+      )
+    );
+  }
+
+  return new THREE.AnimationClip(
+    `${sourceClip.name}_retarget`,
+    sourceClip.duration,
+    outTracks
+  );
+}
+
+function buildClipsForArchetype(
+  targetArchetype: GlbCharacterArchetype | null,
+  ownClips: THREE.AnimationClip[]
+): RetargetedClipSet {
+  const cacheKey = targetArchetype ?? '';
+  if (targetArchetype && retargetedClipCache.has(cacheKey)) {
+    return retargetedClipCache.get(cacheKey)!;
+  }
+
+  const targetTpl = targetArchetype ? cachedTemplates[targetArchetype] : undefined;
+  const soldierTpl = cachedTemplates.soldier;
+  const michelleTpl = cachedTemplates.michelle;
+  const xbotTpl = cachedTemplates.xbot;
+
+  const resolveClip = (
+    ownPatterns: RegExp[],
+    ownExclude: RegExp | undefined,
+    donors: Array<{ tpl: CachedTemplate | undefined; patterns: RegExp[]; exclude?: RegExp }>
+  ): THREE.AnimationClip | undefined => {
+    const own = matchClip(ownClips, ownPatterns, ownExclude);
+    if (own) return own;
+    if (!targetTpl) return undefined;
+    for (const d of donors) {
+      if (!d.tpl) continue;
+      const found = matchClip(d.tpl.animations ?? [], d.patterns, d.exclude);
+      if (found) {
+        return retargetClipForTemplate(found, d.tpl, targetTpl);
+      }
+    }
+    return undefined;
+  };
+
+  const idle =
+    resolveClip([/^idle$/i, /idle|stand|breath|wait/i], /tpose|t-pose/i, [
+      { tpl: soldierTpl, patterns: [/^idle$/i], exclude: /tpose|t-pose/i },
+      { tpl: xbotTpl, patterns: [/^idle$/i], exclude: /tpose|t-pose/i },
+    ]) ?? ownClips.find((c) => !/tpose|t-pose/i.test(c.name));
+
+  const walk = resolveClip([/^walk$/i, /walk|jog/i], undefined, [
+    { tpl: xbotTpl, patterns: [/^walk$/i] },
+    { tpl: soldierTpl, patterns: [/^walk$/i] },
+  ]);
+
+  const run =
+    resolveClip([/^run$/i, /run|sprint|fast/i], undefined, [
+      { tpl: soldierTpl, patterns: [/^run$/i] },
+      { tpl: xbotTpl, patterns: [/^run$/i] },
+    ]) ?? walk;
+
+  const shoot =
+    matchClip(ownClips, [/^shoot$/i, /shoot|fire|attack|rifle|aim|combat/i]) ?? undefined;
+
+  const dance = resolveClip([/dance|samba/i], undefined, [
+    { tpl: michelleTpl, patterns: [/samba|dance/i] },
+  ]);
+
+  const sad = resolveClip([/sad/i], undefined, [{ tpl: xbotTpl, patterns: [/sad/i] }]);
+  const agree = resolveClip([/agree/i], undefined, [{ tpl: xbotTpl, patterns: [/agree/i] }]);
+
+  const result: RetargetedClipSet = { idle, walk, run, shoot, dance, sad, agree };
+  if (targetArchetype && targetTpl) {
+    retargetedClipCache.set(cacheKey, result);
+  }
+  return result;
+}
+
+interface SkeletonBoneRefs {
+  hips: THREE.Object3D | null;
+  spine: THREE.Object3D | null;
+  spine2: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+  leftShoulder: THREE.Object3D | null;
+  leftArm: THREE.Object3D | null;
+  leftForeArm: THREE.Object3D | null;
+  leftHand: THREE.Object3D | null;
+  rightShoulder: THREE.Object3D | null;
+  rightArm: THREE.Object3D | null;
+  rightForeArm: THREE.Object3D | null;
+  rightHand: THREE.Object3D | null;
+  leftUpLeg: THREE.Object3D | null;
+  rightUpLeg: THREE.Object3D | null;
+}
+
+function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
+  const refs: SkeletonBoneRefs = {
+    hips: null,
+    spine: null,
+    spine2: null,
+    head: null,
+    leftShoulder: null,
+    leftArm: null,
+    leftForeArm: null,
+    leftHand: null,
+    rightShoulder: null,
+    rightArm: null,
+    rightForeArm: null,
+    rightHand: null,
+    leftUpLeg: null,
+    rightUpLeg: null,
+  };
+
+  model.traverse((obj) => {
+    if (!((obj as THREE.Bone).isBone || obj.type === 'Bone')) return;
+    const raw = obj.name.toLowerCase();
+    const n = raw.replace(/^mixamorig[:_]?/, '');
+    if (!refs.hips && (n === 'hips' || n === 'pelvis')) refs.hips = obj;
+    else if (!refs.spine && (n === 'spine' || n === 'chest' || n === 'torso')) refs.spine = obj;
+    else if (!refs.spine2 && (n === 'spine2' || n === 'spine1')) refs.spine2 = obj;
+    else if (!refs.head && n === 'head') refs.head = obj;
+    else if (!refs.leftShoulder && n === 'leftshoulder') refs.leftShoulder = obj;
+    else if (!refs.leftArm && (n === 'leftarm' || n === 'upperarm.l')) refs.leftArm = obj;
+    else if (!refs.leftForeArm && (n === 'leftforearm' || n === 'lowerarm.l')) refs.leftForeArm = obj;
+    else if (!refs.leftHand && (n === 'lefthand' || n === 'hand.l')) refs.leftHand = obj;
+    else if (!refs.rightShoulder && n === 'rightshoulder') refs.rightShoulder = obj;
+    else if (!refs.rightArm && (n === 'rightarm' || n === 'upperarm.r')) refs.rightArm = obj;
+    else if (!refs.rightForeArm && (n === 'rightforearm' || n === 'lowerarm.r')) refs.rightForeArm = obj;
+    else if (!refs.rightHand && (n === 'righthand' || n === 'hand.r')) refs.rightHand = obj;
+    else if (!refs.leftUpLeg && (n === 'leftupleg' || n === 'upperleg.l')) refs.leftUpLeg = obj;
+    else if (!refs.rightUpLeg && (n === 'rightupleg' || n === 'upperleg.r')) refs.rightUpLeg = obj;
+  });
+
+  if (!refs.spine && refs.spine2) refs.spine = refs.spine2;
+
+  // Fallback loose match for arbitrary user-uploaded GLBs
+  if (!refs.rightHand || !refs.rightArm) {
+    model.traverse((obj) => {
+      if (!((obj as THREE.Bone).isBone || obj.type === 'Bone')) return;
+      const l = obj.name.toLowerCase();
+      if (/thumb|index|middle|ring|pinky|toe|end/.test(l)) return;
+      if (!refs.spine && /spine|chest/.test(l)) refs.spine = obj;
+      if (!refs.head && /head/.test(l)) refs.head = obj;
+      if (!refs.rightArm && /(right|r_).*(arm|upperarm)/.test(l) && !/forearm|lower/.test(l)) refs.rightArm = obj;
+      if (!refs.rightForeArm && /(right|r_).*(forearm|lowerarm)/.test(l)) refs.rightForeArm = obj;
+      if (!refs.rightHand && /(right|r_).*hand/.test(l)) refs.rightHand = obj;
+      if (!refs.leftArm && /(left|l_).*(arm|upperarm)/.test(l) && !/forearm|lower/.test(l)) refs.leftArm = obj;
+      if (!refs.leftForeArm && /(left|l_).*(forearm|lowerarm)/.test(l)) refs.leftForeArm = obj;
+      if (!refs.leftHand && /(left|l_).*hand/.test(l)) refs.leftHand = obj;
+    });
+  }
+  return refs;
+}
+
+function cloneAndStyleMaterials(
+  model: THREE.Object3D,
+  archetype: GlbCharacterArchetype,
+  creatureId: CreatureId,
+  equippedSkins?: Partial<EquippedSkins>
+): void {
+  const spec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
+  const eq = normalizeEquippedSkins(equippedSkins);
+  const outfitSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.outfit);
+  const pantsSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.pants);
+  const hasCustomOutfit = eq.outfit !== DEFAULT_EQUIPPED_SKINS.outfit && Boolean(outfitSkin);
+
+  const primaryHex = hasCustomOutfit ? outfitSkin!.primaryHex : spec.primaryHex;
+  const accentHex = hasCustomOutfit ? outfitSkin!.accentHex : spec.accentHex;
+  const secondaryHex =
+    eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && pantsSkin ? pantsSkin.primaryHex : spec.secondaryHex;
+
+  model.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const origMat = mesh.material;
+    if (!origMat) return;
+    const mats = Array.isArray(origMat) ? origMat.map((m) => m.clone()) : [origMat.clone()];
+
+    for (const m of mats) {
+      if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
+      const std = m as THREE.MeshStandardMaterial;
+      std.transparent = false;
+      std.opacity = 1;
+      std.side = THREE.DoubleSide;
+      std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 0.95);
+      const meshName = `${mesh.name} ${std.name}`.toLowerCase();
+
+      if (archetype === 'xbot') {
+        if (meshName.includes('joint')) {
+          std.color.setHex(accentHex);
+          std.emissive.setHex(accentHex);
+          std.emissiveIntensity = 0.25;
+          std.roughness = 0.35;
+          std.metalness = 0.65;
+        } else {
+          std.color.setHex(primaryHex);
+          std.roughness = 0.42;
+          std.metalness = 0.52;
+        }
+      } else if (archetype === 'soldier') {
+        if (meshName.includes('visor')) {
+          std.color.setHex(accentHex);
+          std.emissive.setHex(accentHex);
+          std.emissiveIntensity = 0.18;
+          std.roughness = 0.22;
+          std.metalness = 0.8;
+        } else {
+          _cTmp.setHex(primaryHex).lerp(new THREE.Color(0xffffff), 0.38);
+          std.color.copy(_cTmp);
+        }
+      } else if (archetype === 'michelle') {
+        // Keep female character diffuse texture vibrant & natural with subtle outfit accent tint
+        if (!meshName.includes('skin') && !meshName.includes('face')) {
+          _cTmp.setHex(primaryHex).lerp(new THREE.Color(0xffffff), 0.56);
+          if (std.map) {
+            std.color.copy(_cTmp);
+          } else {
+            std.color.setHex(secondaryHex);
+          }
+        } else {
+          std.color.setHex(0xffffff);
+        }
+      }
+      std.needsUpdate = true;
+    }
+
+    mesh.material = Array.isArray(origMat) ? mats : mats[0];
+  });
+}
+
+function parseHexColor(hexStr: string | undefined, fallback: number): number {
+  if (!hexStr) return fallback;
+  const parsed = parseInt(hexStr.replace('#', ''), 16);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function resolveSkinTint(skinId: string | undefined, fallback: number): number {
+  if (!skinId) return fallback;
+  return ALL_SKIN_CATALOG.find((s) => s.id === skinId)?.primaryHex ?? fallback;
 }
 
 function disposeObjectSubtree(obj: THREE.Object3D): void {
@@ -236,33 +634,668 @@ function disposeObjectSubtree(obj: THREE.Object3D): void {
   });
 }
 
-function matchClip(
-  clips: THREE.AnimationClip[],
-  patterns: RegExp[],
-  exclude?: RegExp
-): THREE.AnimationClip | null {
-  for (const re of patterns) {
-    const found = clips.find((c) => re.test(c.name) && !(exclude && exclude.test(c.name)));
-    if (found) return found;
+/**
+ * Skeleton-agnostic bone segment aimer in `root` local space (+Z = forward/front, +Y = up, +X = char-left, -X = char-right).
+ * Works identically on Soldier.glb, Michelle.glb, Xbot.glb, and arbitrary custom Mixamo/Blender rigs.
+ */
+function aimBoneSegmentInRootSpace(
+  root: THREE.Object3D,
+  bone: THREE.Object3D | null,
+  childBone: THREE.Object3D | null,
+  dx: number,
+  dy: number,
+  dz: number,
+  blend = 1
+): void {
+  if (!bone || !childBone || !bone.parent) return;
+  bone.updateWorldMatrix(true, false);
+  childBone.updateWorldMatrix(true, false);
+
+  bone.getWorldPosition(_tmpVec);
+  childBone.getWorldPosition(_tmpVec2);
+  root.worldToLocal(_tmpVec);
+  root.worldToLocal(_tmpVec2);
+
+  _tmpDirA.subVectors(_tmpVec2, _tmpVec);
+  if (_tmpDirA.lengthSq() < 1e-6) return;
+  _tmpDirA.normalize();
+
+  _tmpDirB.set(dx, dy, dz);
+  if (_tmpDirB.lengthSq() < 1e-6) return;
+  _tmpDirB.normalize();
+
+  // Compute rotation in root space from current bone direction to desired root direction
+  _tmpQuat.setFromUnitVectors(_tmpDirA, _tmpDirB);
+
+  root.getWorldQuaternion(_rootWorldQuat);
+  bone.parent.getWorldQuaternion(_parentWorldQuat);
+  bone.getWorldQuaternion(_tmpQuat2);
+
+  // Convert root-space delta rotation to world space: deltaWorld = R_world * deltaRoot * inv(R_world)
+  _tmpQuat3
+    .copy(_rootWorldQuat)
+    .multiply(_tmpQuat)
+    .multiply(_tmpQuat4.copy(_rootWorldQuat).invert());
+
+  // Target world quaternion -> target local quaternion
+  _tmpQuat3.multiply(_tmpQuat2);
+  const targetLocal = _tmpQuat4.copy(_parentWorldQuat).invert().multiply(_tmpQuat3);
+
+  if (blend >= 0.999) {
+    bone.quaternion.copy(targetLocal);
+  } else {
+    bone.quaternion.slerp(targetLocal, blend);
   }
-  return null;
+  bone.updateMatrixWorld(true);
+}
+
+/**
+ * Applies a spine/torso rotation in `root` local space (+X = pitch forward down, +Y = turn left, +Z = lean right/left)
+ */
+function tiltSpineInRootSpace(
+  root: THREE.Object3D,
+  bone: THREE.Object3D | null,
+  rx: number,
+  ry: number,
+  rz: number
+): void {
+  if (!bone || !bone.parent) return;
+  bone.updateWorldMatrix(true, false);
+  root.getWorldQuaternion(_rootWorldQuat);
+  bone.parent.getWorldQuaternion(_parentWorldQuat);
+  bone.getWorldQuaternion(_tmpQuat2);
+
+  _tmpQuat.setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  _tmpQuat3
+    .copy(_rootWorldQuat)
+    .multiply(_tmpQuat)
+    .multiply(_tmpQuat4.copy(_rootWorldQuat).invert())
+    .multiply(_tmpQuat2);
+  bone.quaternion.copy(_parentWorldQuat.invert().multiply(_tmpQuat3));
+  bone.updateMatrixWorld(true);
+}
+
+function applyBoneEmoteAndWeaponPose(
+  root: THREE.Object3D,
+  bones: SkeletonBoneRefs,
+  opts: {
+    activeEmote?: EmoteId | null;
+    emotePhaseSec?: number;
+    lobbyStance: boolean;
+    isShooting: boolean;
+    unarmed: boolean;
+    parachuting: boolean;
+    freefalling: boolean;
+    knocked: boolean;
+    posture: PlayerPosture;
+    shootBlend: number;
+    timeSec: number;
+    hasDanceClip: boolean;
+  }
+): void {
+  root.updateMatrixWorld(true);
+
+  if (opts.activeEmote) {
+    const et = opts.emotePhaseSec ?? 0;
+
+    if (opts.activeEmote === 'salute') {
+      // Standing tall, right hand raised crisply IN FRONT of right brow (+Z front!)
+      tiltSpineInRootSpace(root, bones.spine, -0.05, 0, 0);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.52, 0.25, 0.82, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.36, 0.88, 0.30, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.14, -0.96, 0.24, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.06, -0.92, 0.38, 1);
+    } else if (opts.activeEmote === 'wave') {
+      // Friendly wave IN FRONT & above right shoulder (+Z front, side-to-side X wag)
+      const wag = Math.sin(et * 9.5) * 0.38;
+      tiltSpineInRootSpace(root, bones.spine, -0.04, 0, Math.sin(et * 4.75) * 0.06);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.45 + wag * 0.2, 0.72, 0.52, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, wag, 0.88, 0.38, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.16, -0.95, 0.25, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.08, -0.90, 0.42, 1);
+    } else if (opts.activeEmote === 'clap') {
+      // Both arms brought cleanly IN FRONT of sternum clapping together (+Z front)
+      const clapSpread = 0.06 + Math.abs(Math.sin(et * 9.5)) * 0.46;
+      tiltSpineInRootSpace(root, bones.spine, 0.06, 0, 0);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.32, -0.42, 0.85, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.48 - clapSpread, 0.28, 0.85, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.32, -0.42, 0.85, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.48 + clapSpread, 0.28, 0.85, 1);
+    } else if (opts.activeEmote === 'flex') {
+      // Double bicep pose slightly forward (+Z front) so palms face viewer
+      const pulse = 0.08 * Math.sin(et * 6.0);
+      tiltSpineInRootSpace(root, bones.spine, -0.10, 0, 0);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.82, 0.24 + pulse, 0.52, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.20, 0.92, 0.34, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.82, 0.24 + pulse, 0.52, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.20, 0.92, 0.34, 1);
+    } else if (opts.activeEmote === 'pushups') {
+      // Body pitched forward face-down toward ground; arms press downward toward floor (-Y, +Z)
+      const pump = (Math.sin(et * 5.2) + 1) * 0.5;
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22 - pump * 0.16, -0.92 + pump * 0.22, 0.30, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.04, -0.98, 0.18, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22 + pump * 0.16, -0.92 + pump * 0.22, 0.30, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.04, -0.98, 0.18, 1);
+    } else if (opts.activeEmote === 'victory_dance' && !opts.hasDanceClip) {
+      // Energetic front-facing celebratory bounce for custom GLBs lacking dance clip
+      const groove = Math.sin(et * 7.5);
+      tiltSpineInRootSpace(root, bones.spine, 0.05, groove * 0.18, groove * 0.08);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.45, 0.52 + groove * 0.28, 0.72, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.18, 0.84, 0.50, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.45, 0.52 - groove * 0.28, 0.72, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.18, 0.84, 0.50, 1);
+    }
+    return;
+  }
+
+  if (opts.knocked || opts.freefalling || opts.parachuting || opts.unarmed) {
+    return;
+  }
+
+  // Two-handed Weapon Grip Pose in root (+Z front) space — works identically for all GLBs
+  if (opts.lobbyStance) {
+    // BGMI Tactical Chest-Ready Hold: Rifle held angled across front of chest with BOTH hands
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, -0.58, 0.78, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.52, 0.22, 0.82, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.52, 0.82, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.42, 0.26, 0.87, 0.92);
+  } else {
+    // Combat Forward Aim Hold: Right shoulder & hand high aiming +Z forward, Left hand forward on handguard
+    const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
+    tiltSpineInRootSpace(root, bones.spine, -recoilLift * 0.25, 0, 0);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.14, -0.24 + recoilLift * 0.35, 0.96, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.10, 0.20 + recoilLift * 0.25, 0.97, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.18, -0.34 + recoilLift * 0.2, 0.92, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.32, 0.26 + recoilLift * 0.2, 0.91, 0.94);
+  }
+}
+
+function updateWeaponGripTransform(
+  root: THREE.Object3D,
+  bones: SkeletonBoneRefs,
+  weaponGroup: THREE.Object3D,
+  opts: {
+    lobbyStance: boolean;
+    posture: PlayerPosture;
+    drawDrop?: number;
+    drawTilt?: number;
+    recoilZ?: number;
+    recoilPitch?: number;
+    shootBlend: number;
+    peekLean?: number;
+  }
+): void {
+  root.updateMatrixWorld(true);
+
+  if (bones.rightHand) {
+    bones.rightHand.getWorldPosition(_handRightRoot);
+    root.worldToLocal(_handRightRoot);
+    weaponGroup.position.copy(_handRightRoot);
+    weaponGroup.position.y += 0.03 + (opts.drawDrop ?? 0);
+    weaponGroup.position.z += (opts.recoilZ ?? 0);
+  } else {
+    const yOff = opts.posture === 'prone' ? 0.36 : opts.posture === 'crouch' ? 0.92 : 1.28;
+    weaponGroup.position.set(-0.14 - (opts.peekLean ?? 0) * 0.12, yOff + (opts.drawDrop ?? 0), 0.36 + (opts.recoilZ ?? 0));
+  }
+
+  if (opts.lobbyStance) {
+    // Aim weapon cleanly forward-across-chest from RightHand toward LeftHand (never sideways out behind back!)
+    if (bones.rightHand && bones.leftHand) {
+      bones.leftHand.getWorldPosition(_handLeftRoot);
+      root.worldToLocal(_handLeftRoot);
+      _aimDirRoot.subVectors(_handLeftRoot, _handRightRoot);
+      _aimDirRoot.z = Math.max(0.32, Math.abs(_aimDirRoot.z) + 0.36);
+      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y + 0.08, -0.15, 0.28);
+      if (_aimDirRoot.lengthSq() > 1e-4) {
+        _aimDirRoot.normalize();
+        _tmpQuat.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
+        weaponGroup.quaternion.copy(_tmpQuat);
+        if (opts.drawTilt) {
+          weaponGroup.rotateZ(opts.drawTilt);
+        }
+        return;
+      }
+    }
+    _aimDirRoot.set(0.42, 0.08, 0.90).normalize();
+    weaponGroup.quaternion.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
+    if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
+  } else {
+    // Combat stance: barrel ALWAYS aims straight ahead along +Z toward target crosshair
+    const pitchLift = (opts.recoilPitch ?? 0) - opts.shootBlend * 0.055;
+    _aimDirRoot.set(0, Math.sin(pitchLift), Math.cos(pitchLift)).normalize();
+    _weaponTargetPos.copy(weaponGroup.position).add(_aimDirRoot);
+    weaponGroup.quaternion.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
+    if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
+  }
+}
+
+export class GlbPetAnimator {
+  public readonly root = new THREE.Group();
+  private readonly orientPivot = new THREE.Group();
+  private readonly model: THREE.Object3D;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly clips: { idle?: THREE.AnimationClip; walk?: THREE.AnimationClip; run?: THREE.AnimationClip } = {};
+  private currentAction: THREE.AnimationAction | null = null;
+  private currentRole: 'idle' | 'walk' | 'run' = 'idle';
+  private readonly petId: Exclude<PetId, 'none'>;
+  private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
+
+  constructor(
+    petId: Exclude<PetId, 'none'>,
+    variantId: PetVariantId,
+    castShadow: boolean
+  ) {
+    this.petId = petId;
+    this.root.name = 'GlbPetRoot';
+    this.root.add(this.orientPivot);
+
+    const archetype: GlbPetArchetype = petId === 'parrot' ? 'parrot' : 'fox';
+    const tpl = cachedTemplates[archetype];
+    if (!tpl) {
+      this.model = new THREE.Group();
+      this.mixer = new THREE.AnimationMixer(this.model);
+      return;
+    }
+
+    this.model = SkeletonUtils.clone(tpl.scene);
+    this.model.updateMatrixWorld(true);
+
+    const rawBox = new THREE.Box3().setFromObject(this.model);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    const targetH = petId === 'parrot' ? 0.52 : 0.66;
+    const span = Number.isFinite(rawSize.y) && rawSize.y > 0.02 ? rawSize.y : 1;
+    const norm = THREE.MathUtils.clamp(targetH / span, 0.001, 100);
+    this.model.scale.multiplyScalar(norm);
+    this.model.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(this.model);
+    const center = new THREE.Vector3();
+    scaledBox.getCenter(center);
+    this.model.position.x -= center.x;
+    this.model.position.z -= center.z;
+    this.model.position.y -= scaledBox.min.y;
+
+    this.model.traverse((obj) => {
+      obj.frustumCulled = false;
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = castShadow;
+        mesh.receiveShadow = true;
+        const orig = mesh.material;
+        if (orig) {
+          const cloned = Array.isArray(orig) ? orig.map((m) => m.clone()) : [orig.clone()];
+          for (const m of cloned) {
+            if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+              this.bodyMaterials.push(m as THREE.MeshStandardMaterial);
+            }
+          }
+          mesh.material = Array.isArray(orig) ? cloned : cloned[0];
+        }
+      }
+    });
+
+    this.orientPivot.add(this.model);
+    this.setVariant(variantId);
+
+    const anims = tpl.animations ?? [];
+    this.mixer = new THREE.AnimationMixer(this.model);
+    this.clips.idle = matchClip(anims, [/survey|idle/i]) ?? anims[0];
+    this.clips.walk = matchClip(anims, [/walk|fly/i]) ?? this.clips.idle;
+    this.clips.run = matchClip(anims, [/run|fly/i]) ?? this.clips.walk;
+
+    if (this.clips.idle) {
+      const act = this.mixer.clipAction(this.clips.idle);
+      act.reset().play();
+      this.currentAction = act;
+    }
+  }
+
+  public setVariant(variantId: PetVariantId): void {
+    const spec = PET_CATALOG.find((p) => p.id === this.petId) ?? PET_CATALOG[0];
+    const v = spec.variants.find((item) => item.id === variantId) ?? spec.variants[0];
+    const tint = new THREE.Color(v.bodyHex).lerp(new THREE.Color(0xffffff), this.petId === 'parrot' ? 0.35 : 0.25);
+    for (const mat of this.bodyMaterials) {
+      mat.color.copy(tint);
+      mat.needsUpdate = true;
+    }
+  }
+
+  public animate(
+    dt: number,
+    timeSec: number,
+    anim: 'idle' | 'run' | 'jump' | 'sleep' | 'fly' | 'dance' | 'love',
+    speedNorm = 0
+  ): void {
+    const role: 'idle' | 'walk' | 'run' =
+      anim === 'run' || anim === 'fly' || speedNorm > 0.5
+        ? 'run'
+        : anim === 'dance' || speedNorm > 0.08
+        ? 'walk'
+        : 'idle';
+    const nextClip = this.clips[role] ?? this.clips.idle;
+    if (nextClip) {
+      const next = this.mixer.clipAction(nextClip);
+      next.setEffectiveTimeScale(role === 'run' ? 1.25 : anim === 'dance' ? 1.5 : 1.0);
+      if (next !== this.currentAction || this.currentRole !== role) {
+        next.reset().play();
+        if (this.currentAction && this.currentAction !== next) {
+          this.currentAction.crossFadeTo(next, 0.16, true);
+        }
+        this.currentAction = next;
+        this.currentRole = role;
+      }
+    }
+    this.mixer.update(Math.max(0.001, dt));
+
+    if (anim === 'jump') {
+      this.orientPivot.position.y = Math.abs(Math.sin(timeSec * 8)) * 0.28;
+      this.orientPivot.rotation.set(0, Math.sin(timeSec * 5) * 0.22, 0);
+    } else if (anim === 'dance') {
+      this.orientPivot.position.y = Math.abs(Math.sin(timeSec * 9)) * 0.18;
+      this.orientPivot.rotation.set(0, Math.sin(timeSec * 4.5) * 0.65, Math.sin(timeSec * 9) * 0.12);
+    } else if (this.petId === 'parrot') {
+      this.orientPivot.position.y = 0.22 + Math.sin(timeSec * 3.5) * 0.08;
+      this.orientPivot.rotation.set(0, 0, 0);
+    } else {
+      this.orientPivot.position.y = 0;
+      this.orientPivot.rotation.set(0, 0, 0);
+    }
+  }
+
+  public dispose(): void {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.model);
+    this.orientPivot.remove(this.model);
+    disposeObjectSubtree(this.model);
+  }
+}
+
+export class GlbBotAnimator {
+  public readonly root = new THREE.Group();
+  private readonly leanPivot = new THREE.Group();
+  private readonly orientPivot = new THREE.Group();
+  private readonly model: THREE.Object3D;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions: Partial<Record<ClipRole, THREE.AnimationAction>> = {};
+  private currentRole: ClipRole | null = null;
+  private currentAction: THREE.AnimationAction | null = null;
+  private shootHoldSec = 0;
+  private shootBlend = 0;
+
+  private readonly archetype: GlbCharacterArchetype;
+  private readonly modelFlip180: boolean;
+  private readonly bones: SkeletonBoneRefs;
+  private readonly weaponBundle: WeaponVisualBundle;
+  private readonly gearBundle: TacticalGearBundle;
+  private normScale = 1;
+  private currentWeaponId: WeaponId = 'm416lite';
+  private lastAppearanceSig = '';
+
+  constructor(
+    castShadow: boolean,
+    creatureId: CreatureId = 'commando',
+    equippedSkins?: Partial<EquippedSkins>
+  ) {
+    this.root.name = 'GlbBotRoot';
+    this.root.visible = false;
+    this.leanPivot.add(this.orientPivot);
+    this.root.add(this.leanPivot);
+
+    this.archetype = getCreatureGlbArchetype(creatureId);
+    const template = cachedTemplates[this.archetype] ?? cachedTemplates.soldier;
+
+    this.weaponBundle = createWeaponVisualBundle(castShadow);
+    this.gearBundle = createTacticalGearBundle(castShadow);
+
+    if (!template) {
+      this.modelFlip180 = false;
+      this.model = new THREE.Group();
+      this.mixer = new THREE.AnimationMixer(this.model);
+      this.bones = collectSkeletonBones(this.model);
+      return;
+    }
+
+    this.modelFlip180 = template.flip180;
+    this.model = SkeletonUtils.clone(template.scene);
+    this.model.updateMatrixWorld(true);
+
+    const rawBox = new THREE.Box3().setFromObject(this.model);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    const heightSpan = Number.isFinite(rawSize.y) && rawSize.y > 0.02 ? rawSize.y : 1.78;
+    this.normScale = THREE.MathUtils.clamp(1.78 / heightSpan, 0.01, 100);
+    this.model.scale.multiplyScalar(this.normScale);
+    this.model.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(this.model);
+    const scaledCenter = new THREE.Vector3();
+    scaledBox.getCenter(scaledCenter);
+    this.model.position.x -= scaledCenter.x;
+    this.model.position.z -= scaledCenter.z;
+    this.model.position.y -= scaledBox.min.y;
+
+    this.model.traverse((obj) => {
+      obj.frustumCulled = false;
+      if ((obj as THREE.Mesh).isMesh) {
+        obj.castShadow = castShadow;
+        obj.receiveShadow = true;
+      }
+    });
+
+    cloneAndStyleMaterials(this.model, this.archetype, creatureId, equippedSkins);
+
+    this.orientPivot.rotation.set(0, this.modelFlip180 ? Math.PI : 0, 0);
+    this.orientPivot.add(this.model);
+    this.bones = collectSkeletonBones(this.model);
+
+    this.root.add(this.weaponBundle.group);
+    if (this.bones.head) {
+      this.gearBundle.headAnchor.scale.setScalar(1 / this.normScale);
+      this.bones.head.add(this.gearBundle.headAnchor);
+    }
+    if (this.bones.spine) {
+      this.gearBundle.backAnchor.scale.setScalar(1 / this.normScale);
+      this.bones.spine.add(this.gearBundle.backAnchor);
+    }
+
+    const clips = buildClipsForArchetype(
+      cachedTemplates[this.archetype] ? this.archetype : 'soldier',
+      template.animations ?? []
+    );
+    this.mixer = new THREE.AnimationMixer(this.model);
+    if (clips.idle) this.actions.idle = this.mixer.clipAction(clips.idle);
+    if (clips.walk) this.actions.walk = this.mixer.clipAction(clips.walk);
+    if (clips.run) this.actions.run = this.mixer.clipAction(clips.run);
+    if (clips.shoot) this.actions.shoot = this.mixer.clipAction(clips.shoot);
+    if (clips.dance) this.actions.dance = this.mixer.clipAction(clips.dance);
+    if (clips.sad) this.actions.sad = this.mixer.clipAction(clips.sad);
+    if (clips.agree) this.actions.agree = this.mixer.clipAction(clips.agree);
+
+    const startAction = this.actions.idle ?? this.actions.run ?? this.actions.walk;
+    if (startAction) {
+      startAction.reset().play();
+      this.currentAction = startAction;
+      this.currentRole = this.actions.idle ? 'idle' : this.actions.run ? 'run' : 'walk';
+    }
+  }
+
+  public setAppearance(
+    creatureId: CreatureId,
+    equippedSkins?: Partial<EquippedSkins>,
+    weaponId: WeaponId = 'm416lite',
+    vestLevel = 0,
+    helmetLevel = 0,
+    bagLevel = 0
+  ): void {
+    const eq = normalizeEquippedSkins(equippedSkins);
+    const sig = `${creatureId}|${weaponId}|${helmetLevel}|${bagLevel}|${eq.gun}|${eq.helmet}|${eq.cap}|${eq.bag}`;
+    if (sig === this.lastAppearanceSig) return;
+    this.lastAppearanceSig = sig;
+    this.currentWeaponId = weaponId;
+    this.weaponBundle.setWeapon(
+      weaponId,
+      undefined,
+      resolveSkinTint(eq.gun, parseHexColor(WEAPON_SPECS[weaponId]?.color, 0x334155))
+    );
+    const cSpec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
+    this.gearBundle.setGear({
+      helmetLevel,
+      bagLevel,
+      helmetHex: resolveSkinTint(eq.helmet, 0x374151),
+      capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
+      bagHex: resolveSkinTint(eq.bag, 0x4b5563),
+      accentHex: cSpec.accentHex,
+      showCap: Boolean(cSpec.hasCap),
+      spetsnaz: creatureId === 'survivor_classic' || helmetLevel >= 3,
+    });
+    void vestLevel;
+  }
+
+  public update(
+    dt: number,
+    opts: {
+      speedNorm: number;
+      knocked: boolean;
+      posture: PlayerPosture;
+      parachuting: boolean;
+      peekLean: number;
+      isShooting?: boolean;
+      activeEmote?: EmoteId | null;
+      timeSec?: number;
+    }
+  ): void {
+    if (opts.isShooting) this.shootHoldSec = 0.22;
+    else this.shootHoldSec = Math.max(0, this.shootHoldSec - dt);
+    this.shootBlend = THREE.MathUtils.damp(this.shootBlend, this.shootHoldSec > 0 ? 1 : 0, 14, dt);
+
+    const spd = Math.min(1, Math.max(0, opts.speedNorm));
+    const role: ClipRole =
+      opts.activeEmote === 'victory_dance' && this.actions.dance
+        ? 'dance'
+        : this.shootHoldSec > 0 && this.actions.shoot
+        ? 'shoot'
+        : spd > 0.45 && this.actions.run
+        ? 'run'
+        : spd > 0.06 && (this.actions.walk || this.actions.run)
+        ? this.actions.walk
+          ? 'walk'
+          : 'run'
+        : 'idle';
+
+    const next = this.actions[role];
+    if (next) {
+      next.setEffectiveTimeScale(role === 'run' ? 0.78 + spd * 0.45 : 1);
+      if (next !== this.currentAction || this.currentRole !== role) {
+        next.reset().play();
+        if (this.currentAction && this.currentAction !== next) {
+          this.currentAction.crossFadeTo(next, 0.18, true);
+        }
+        this.currentAction = next;
+        this.currentRole = role;
+      }
+    }
+    this.mixer.update(dt);
+
+    // Outer leanPivot rotates in consistent root (+Z front) space regardless of model flip180!
+    if (opts.knocked || opts.posture === 'prone') {
+      this.leanPivot.rotation.set(Math.PI * 0.46, 0, opts.peekLean * 0.08);
+      this.leanPivot.position.set(0, 0.26, -0.35);
+      this.leanPivot.scale.set(1, 1, 1);
+    } else if (opts.parachuting) {
+      this.leanPivot.rotation.set(0.08, 0, opts.peekLean * 0.12);
+      this.leanPivot.position.set(0, 0.06, 0);
+      this.leanPivot.scale.set(1, 1, 1);
+    } else if (opts.posture === 'crouch') {
+      this.leanPivot.rotation.set(0.12, 0, opts.peekLean * 0.2);
+      this.leanPivot.position.set(-opts.peekLean * 0.06, -0.14, 0);
+      this.leanPivot.scale.set(1, 0.78, 1);
+    } else {
+      this.leanPivot.rotation.set(0, 0, opts.peekLean * 0.22);
+      this.leanPivot.position.set(-opts.peekLean * 0.08, 0, 0);
+      this.leanPivot.scale.set(1, 1, 1);
+    }
+
+    const unarmed = !this.currentWeaponId;
+    const timeSec = opts.timeSec ?? 0;
+    applyBoneEmoteAndWeaponPose(this.root, this.bones, {
+      activeEmote: opts.activeEmote,
+      emotePhaseSec: timeSec,
+      lobbyStance: false,
+      isShooting: this.shootHoldSec > 0,
+      unarmed,
+      parachuting: opts.parachuting,
+      freefalling: false,
+      knocked: opts.knocked,
+      posture: opts.posture,
+      shootBlend: this.shootBlend,
+      timeSec,
+      hasDanceClip: Boolean(this.actions.dance),
+    });
+
+    const showGun = !unarmed && !opts.parachuting && !opts.knocked && !opts.activeEmote;
+    this.weaponBundle.setVisible(showGun);
+    if (showGun) {
+      updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
+        lobbyStance: false,
+        posture: opts.posture,
+        shootBlend: this.shootBlend,
+        peekLean: opts.peekLean,
+      });
+    }
+  }
+
+  public dispose(): void {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.model);
+    this.weaponBundle.dispose();
+    this.gearBundle.dispose();
+    this.orientPivot.remove(this.model);
+    disposeObjectSubtree(this.model);
+  }
 }
 
 export class GlbCharacterController {
   public readonly root = new THREE.Group();
+  private readonly leanPivot = new THREE.Group();
   private readonly orientPivot = new THREE.Group();
   private readonly muzzleAnchor = new THREE.Object3D();
 
   private activeModel: THREE.Object3D | null = null;
+  private activeArchetype: GlbCharacterArchetype | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private actions: Partial<Record<ClipRole, THREE.AnimationAction>> = {};
   private currentRole: ClipRole | null = null;
   private currentAction: THREE.AnimationAction | null = null;
 
-  private spineBone: THREE.Object3D | null = null;
-  private rightShoulderBone: THREE.Object3D | null = null;
-  private rightArmBone: THREE.Object3D | null = null;
-  private rightHandBone: THREE.Object3D | null = null;
+  private bones: SkeletonBoneRefs = {
+    hips: null,
+    spine: null,
+    spine2: null,
+    head: null,
+    leftShoulder: null,
+    leftArm: null,
+    leftForeArm: null,
+    leftHand: null,
+    rightShoulder: null,
+    rightArm: null,
+    rightForeArm: null,
+    rightHand: null,
+    leftUpLeg: null,
+    rightUpLeg: null,
+  };
+  private normScale = 1;
+
+  private weaponBundle: WeaponVisualBundle;
+  private gearBundle: TacticalGearBundle;
+  private loadout: GlbLoadoutConfig = {
+    creatureId: 'commando',
+    skinId: 'default',
+    weaponId: 'm416lite',
+    vestLevel: 0,
+    helmetLevel: 0,
+    bagLevel: 0,
+  };
 
   private loadSeq = 0;
   private castShadow: boolean;
@@ -284,9 +1317,13 @@ export class GlbCharacterController {
     this.onStateChange = onStateChange;
     this.root.name = 'GlbCharacterRoot';
     this.root.visible = false;
+    this.leanPivot.name = 'GlbLeanPivot';
     this.orientPivot.name = 'GlbOrientPivot';
-    this.muzzleAnchor.position.set(0.14, 1.32, 0.72);
-    this.root.add(this.orientPivot, this.muzzleAnchor);
+    this.muzzleAnchor.position.set(-0.14, 1.36, 0.72);
+    this.weaponBundle = createWeaponVisualBundle(castShadow);
+    this.gearBundle = createTacticalGearBundle(castShadow);
+    this.leanPivot.add(this.orientPivot);
+    this.root.add(this.leanPivot, this.muzzleAnchor, this.weaponBundle.group);
   }
 
   public getState(): GlbAvatarState {
@@ -313,18 +1350,71 @@ export class GlbCharacterController {
 
   public setFlip180(flip180: boolean): void {
     this.state.flip180 = flip180;
-    this.orientPivot.rotation.y = flip180 ? Math.PI : 0;
+    this.orientPivot.rotation.set(0, flip180 ? Math.PI : 0, 0);
     this.emitState();
   }
 
   public useBuiltinOperator(): void {
-    this.loadSeq += 1;
-    this.state.enabled = false;
-    this.state.sourceType = 'builtin';
-    this.state.status = this.activeModel ? 'ready' : 'idle';
-    this.state.errorMessage = undefined;
-    this.root.visible = false;
-    this.emitState();
+    this.state.sourceType = 'sample';
+    this.ensurePresetCreatureGlb(this.loadout.creatureId);
+  }
+
+  public setLoadout(next: Partial<GlbLoadoutConfig>): void {
+    const prevCreature = this.loadout.creatureId;
+    this.loadout = { ...this.loadout, ...next };
+    const eq = normalizeEquippedSkins(this.loadout.equippedSkins);
+    const gunTint = resolveSkinTint(
+      eq.gun,
+      parseHexColor(WEAPON_SPECS[this.loadout.weaponId]?.color, 0x334155)
+    );
+    this.weaponBundle.setWeapon(this.loadout.weaponId, this.loadout.attachments, gunTint);
+
+    const cSpec = CREATURE_CATALOG.find((c) => c.id === this.loadout.creatureId) ?? CREATURE_CATALOG[0];
+    this.gearBundle.setGear({
+      helmetLevel: this.loadout.helmetLevel ?? 0,
+      bagLevel: this.loadout.bagLevel ?? 0,
+      helmetHex: resolveSkinTint(eq.helmet, 0x374151),
+      capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
+      bagHex: resolveSkinTint(eq.bag, 0x4b5563),
+      accentHex: cSpec.accentHex,
+      showCap: Boolean(cSpec.hasCap),
+      spetsnaz: this.loadout.creatureId === 'survivor_classic' || (this.loadout.helmetLevel ?? 0) >= 3,
+    });
+
+    if (this.state.sourceType !== 'custom') {
+      const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
+      if (targetArchetype !== this.activeArchetype || !this.activeModel) {
+        this.ensurePresetCreatureGlb(this.loadout.creatureId);
+      } else if (this.activeModel && (prevCreature !== this.loadout.creatureId || next.equippedSkins || next.skinId)) {
+        cloneAndStyleMaterials(this.activeModel, targetArchetype, this.loadout.creatureId, this.loadout.equippedSkins);
+      }
+    }
+  }
+
+  public ensurePresetCreatureGlb(creatureId: CreatureId): void {
+    if (this.state.sourceType === 'custom' && this.activeModel) return;
+    const archetype = getCreatureGlbArchetype(creatureId);
+    const labelMap: Record<GlbCharacterArchetype, string> = {
+      soldier: 'Soldier.glb',
+      michelle: 'Michelle.glb',
+      xbot: 'Xbot.glb',
+    };
+    const tpl = cachedTemplates[archetype];
+    if (tpl) {
+      const cloned = SkeletonUtils.clone(tpl.scene);
+      this.activeArchetype = archetype;
+      this.installLoadedScene(
+        cloned,
+        tpl.animations ?? [],
+        'sample',
+        labelMap[archetype],
+        tpl.flip180,
+        archetype
+      );
+      cloneAndStyleMaterials(cloned, archetype, creatureId, this.loadout.equippedSkins);
+      return;
+    }
+    void this.loadFromUrl(LOCAL_GLB_PATHS[archetype], labelMap[archetype]);
   }
 
   public enableExistingOrReload(
@@ -332,7 +1422,6 @@ export class GlbCharacterController {
   ): void {
     if (this.activeModel) {
       this.state.enabled = true;
-      this.state.sourceType = this.state.sourceLabel === 'Soldier.glb' ? 'sample' : 'custom';
       this.state.status = 'ready';
       this.state.errorMessage = undefined;
       this.root.visible = true;
@@ -345,36 +1434,33 @@ export class GlbCharacterController {
   public async loadFromUrl(
     url: string,
     label: string,
-    autoFlip = true
+    explicitFlip180?: boolean
   ): Promise<boolean> {
     const seq = ++this.loadSeq;
+    const arch: GlbCharacterArchetype = url.includes('Michelle')
+      ? 'michelle'
+      : url.includes('Xbot')
+      ? 'xbot'
+      : 'soldier';
+    const flip =
+      typeof explicitFlip180 === 'boolean'
+        ? explicitFlip180
+        : arch === 'soldier';
+
     this.state = {
       ...this.state,
       sourceType: 'sample',
       sourceLabel: label,
       status: 'loading',
-      flip180: autoFlip,
+      flip180: flip,
       errorMessage: undefined,
     };
     this.emitState();
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      if (seq !== this.loadSeq) return false;
-      this.state = {
-        ...this.state,
-        enabled: false,
-        status: 'fallback',
-        errorMessage: 'Offline — using built-in procedural soldier',
-      };
-      this.root.visible = false;
-      this.emitState();
-      return false;
-    }
-
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 7500);
+    const timeoutId = window.setTimeout(() => controller.abort(), 9000);
     try {
-      const response = await fetch(url, { signal: controller.signal, mode: 'cors' });
+      const response = await fetch(url, { signal: controller.signal });
       window.clearTimeout(timeoutId);
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -386,28 +1472,38 @@ export class GlbCharacterController {
         disposeObjectSubtree(gltf.scene);
         return false;
       }
-      if (!cachedSampleTemplate) {
-        cachedSampleTemplate = {
+      const detectedFlip =
+        typeof explicitFlip180 === 'boolean'
+          ? explicitFlip180
+          : arch === 'soldier'
+          ? true
+          : arch === 'michelle' || arch === 'xbot'
+          ? false
+          : detectModelNeedsFlip180(gltf.scene);
+
+      if (!cachedTemplates[arch]) {
+        cachedTemplates[arch] = {
           scene: SkeletonUtils.clone(gltf.scene),
           animations: gltf.animations ?? [],
+          flip180: detectedFlip,
         };
+        retargetedClipCache.clear();
       }
-      this.installLoadedGltf(gltf, 'sample', label, autoFlip);
+      this.activeArchetype = arch;
+      this.installLoadedScene(gltf.scene, gltf.animations ?? [], 'sample', label, detectedFlip, arch);
+      cloneAndStyleMaterials(gltf.scene, arch, this.loadout.creatureId, this.loadout.equippedSkins);
       return true;
     } catch (err) {
       window.clearTimeout(timeoutId);
       if (seq !== this.loadSeq) return false;
-      const message =
-        err instanceof Error && err.name === 'AbortError'
-          ? 'Soldier.glb timed out — using built-in soldier'
-          : 'Remote Soldier.glb unreachable — using built-in soldier';
+      const message = err instanceof Error ? err.message : 'GLB load failed';
       this.state = {
         ...this.state,
-        enabled: false,
-        status: 'fallback',
+        enabled: this.activeModel !== null,
+        status: this.activeModel ? 'ready' : 'fallback',
         errorMessage: message,
       };
-      this.root.visible = false;
+      this.root.visible = this.activeModel !== null;
       this.emitState();
       return false;
     }
@@ -446,8 +1542,9 @@ export class GlbCharacterController {
         disposeObjectSubtree(gltf.scene);
         return false;
       }
-      // Standard glTF 2.0 character exports typically face +Z; keep user toggleable via Flip 180°
-      this.installLoadedGltf(gltf, 'custom', file.name, false);
+      this.activeArchetype = null;
+      const flip180 = detectModelNeedsFlip180(gltf.scene);
+      this.installLoadedScene(gltf.scene, gltf.animations ?? [], 'custom', file.name, flip180, null);
       return true;
     } catch (err) {
       if (seq !== this.loadSeq) return false;
@@ -458,8 +1555,8 @@ export class GlbCharacterController {
       this.state = {
         ...this.state,
         enabled: prevEnabled,
-        sourceType: this.activeModel ? prevSourceType : 'builtin',
-        sourceLabel: this.activeModel ? prevLabel : 'Built-in Operator',
+        sourceType: this.activeModel ? prevSourceType : 'sample',
+        sourceLabel: this.activeModel ? prevLabel : 'Soldier.glb',
         status: this.activeModel ? prevStatus : 'fallback',
         flip180: prevFlip,
         errorMessage: errMsg,
@@ -483,10 +1580,9 @@ export class GlbCharacterController {
     this.actions = {};
     this.currentRole = null;
     this.currentAction = null;
-    this.spineBone = null;
-    this.rightShoulderBone = null;
-    this.rightArmBone = null;
-    this.rightHandBone = null;
+    this.bones.head?.remove(this.gearBundle.headAnchor);
+    this.bones.spine?.remove(this.gearBundle.backAnchor);
+    this.bones = collectSkeletonBones(new THREE.Group());
     if (this.activeModel) {
       this.orientPivot.remove(this.activeModel);
       disposeObjectSubtree(this.activeModel);
@@ -494,25 +1590,24 @@ export class GlbCharacterController {
     }
   }
 
-  private installLoadedGltf(
-    gltf: GLTF,
+  private installLoadedScene(
+    model: THREE.Object3D,
+    rawClips: THREE.AnimationClip[],
     sourceType: GlbAvatarSourceType,
     sourceLabel: string,
-    flip180: boolean
+    flip180: boolean,
+    archetype: GlbCharacterArchetype | null
   ): void {
     this.clearActiveModel();
 
-    const model = gltf.scene;
     model.updateMatrixWorld(true);
-
-    // Measure raw bounds and normalize upright to ~1.78m grounded at y = 0
     const rawBox = new THREE.Box3().setFromObject(model);
     const rawSize = new THREE.Vector3();
     rawBox.getSize(rawSize);
     const targetHeight = 1.78;
     const heightSpan = Number.isFinite(rawSize.y) && rawSize.y > 0.02 ? rawSize.y : 1.78;
-    const normScale = THREE.MathUtils.clamp(targetHeight / heightSpan, 0.01, 100);
-    model.scale.multiplyScalar(normScale);
+    this.normScale = THREE.MathUtils.clamp(targetHeight / heightSpan, 0.01, 100);
+    model.scale.multiplyScalar(this.normScale);
     model.updateMatrixWorld(true);
 
     const scaledBox = new THREE.Box3().setFromObject(model);
@@ -523,25 +1618,7 @@ export class GlbCharacterController {
     model.position.y -= scaledBox.min.y;
 
     model.traverse((obj) => {
-      // Skinned meshes can animate bones outside bind bounds — never frustum cull
       obj.frustumCulled = false;
-
-      if ((obj as THREE.Bone).isBone || obj.type === 'Bone') {
-        const lowerName = obj.name.toLowerCase();
-        if (!this.spineBone && /spine1|spine2|upperchest|chest|^mixamorigspine$|spine$/.test(lowerName)) {
-          this.spineBone = obj;
-        }
-        if (!this.rightShoulderBone && /(right|r_).*shoulder|clavicle/.test(lowerName)) {
-          this.rightShoulderBone = obj;
-        }
-        if (!this.rightArmBone && /(right|r_).*(arm|upperarm|uparm)/.test(lowerName) && !/forearm|lower/.test(lowerName)) {
-          this.rightArmBone = obj;
-        }
-        if (!this.rightHandBone && /(right|r_).*hand/.test(lowerName)) {
-          this.rightHandBone = obj;
-        }
-      }
-
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = this.castShadow;
@@ -558,36 +1635,36 @@ export class GlbCharacterController {
       }
     });
 
+    this.leanPivot.rotation.set(0, 0, 0);
+    this.leanPivot.position.set(0, 0, 0);
     this.orientPivot.rotation.set(0, flip180 ? Math.PI : 0, 0);
     this.orientPivot.position.set(0, 0, 0);
     this.orientPivot.add(model);
     this.activeModel = model;
+    this.bones = collectSkeletonBones(model);
 
-    // Wire AnimationMixer + smooth clip matching for Idle / Walk / Run / Shoot
-    const clips = gltf.animations ?? [];
+    if (this.bones.head) {
+      this.gearBundle.headAnchor.scale.setScalar(1 / this.normScale);
+      this.bones.head.add(this.gearBundle.headAnchor);
+    }
+    if (this.bones.spine) {
+      this.gearBundle.backAnchor.scale.setScalar(1 / this.normScale);
+      this.bones.spine.add(this.gearBundle.backAnchor);
+    }
+
+    const clips =
+      sourceType === 'custom'
+        ? buildClipsForArchetype(null, rawClips)
+        : buildClipsForArchetype(archetype, rawClips);
     this.mixer = new THREE.AnimationMixer(model);
 
-    const idleClip =
-      matchClip(clips, [/^idle$/i, /idle|stand|breath|wait/i], /tpose|t-pose/i) ??
-      clips.find((c) => !/tpose|t-pose/i.test(c.name)) ??
-      clips[0] ??
-      null;
-    const walkClip = matchClip(clips, [/^walk$/i, /walk|jog/i]);
-    const runClip = matchClip(clips, [/^run$/i, /run|sprint|fast/i]) ?? walkClip;
-    const shootClip = matchClip(clips, [/^shoot$/i, /shoot|fire|attack|rifle|aim|combat/i]);
-
-    if (idleClip) {
-      this.actions.idle = this.mixer.clipAction(idleClip);
-    }
-    if (walkClip) {
-      this.actions.walk = this.mixer.clipAction(walkClip);
-    }
-    if (runClip) {
-      this.actions.run = this.mixer.clipAction(runClip);
-    }
-    if (shootClip) {
-      this.actions.shoot = this.mixer.clipAction(shootClip);
-    }
+    if (clips.idle) this.actions.idle = this.mixer.clipAction(clips.idle);
+    if (clips.walk) this.actions.walk = this.mixer.clipAction(clips.walk);
+    if (clips.run) this.actions.run = this.mixer.clipAction(clips.run);
+    if (clips.shoot) this.actions.shoot = this.mixer.clipAction(clips.shoot);
+    if (clips.dance) this.actions.dance = this.mixer.clipAction(clips.dance);
+    if (clips.sad) this.actions.sad = this.mixer.clipAction(clips.sad);
+    if (clips.agree) this.actions.agree = this.mixer.clipAction(clips.agree);
 
     const startRole: ClipRole = this.actions.idle
       ? 'idle'
@@ -612,7 +1689,7 @@ export class GlbCharacterController {
       sourceType,
       sourceLabel,
       status: 'ready',
-      clipNames: clips.map((c) => c.name || 'Unnamed'),
+      clipNames: rawClips.map((c) => c.name || 'Unnamed'),
       flip180,
       errorMessage: undefined,
     };
@@ -662,7 +1739,10 @@ export class GlbCharacterController {
     let desiredRole: ClipRole = 'idle';
     let targetScale = 1;
 
-    if (shootingActive && this.actions.shoot) {
+    if (u.activeEmote === 'victory_dance' && this.actions.dance) {
+      desiredRole = 'dance';
+      targetScale = 1.08;
+    } else if (shootingActive && this.actions.shoot) {
       desiredRole = 'shoot';
       targetScale = 1.05;
     } else if (speed > 0.45 && this.actions.run) {
@@ -686,96 +1766,109 @@ export class GlbCharacterController {
       this.mixer.update(dt);
     }
 
-    // Smooth posture & peek lean orientation on inner pivot
-    const baseYaw = this.state.flip180 ? Math.PI : 0;
+    // Keep inner orientPivot strictly at facing yaw, while outer leanPivot leans cleanly in root (+Z front) space!
+    this.orientPivot.rotation.set(0, this.state.flip180 ? Math.PI : 0, 0);
+    this.orientPivot.position.set(0, 0, 0);
+
     if (u.knocked || u.posture === 'prone') {
-      this.orientPivot.rotation.set(Math.PI * 0.46, baseYaw, u.peekLean * 0.08);
-      this.orientPivot.position.set(0, 0.26, -0.35);
-      this.orientPivot.scale.set(1, 1, 1);
+      this.leanPivot.rotation.set(Math.PI * 0.46, 0, u.peekLean * 0.08);
+      this.leanPivot.position.set(0, 0.26, -0.35);
+      this.leanPivot.scale.set(1, 1, 1);
     } else if (u.freefalling) {
-      this.orientPivot.rotation.set(Math.PI * 0.42, baseYaw, u.peekLean * 0.14);
-      this.orientPivot.position.set(0, 0.65, -0.25);
-      this.orientPivot.scale.set(1, 1, 1);
+      this.leanPivot.rotation.set(Math.PI * 0.42, 0, u.peekLean * 0.14);
+      this.leanPivot.position.set(0, 0.65, -0.25);
+      this.leanPivot.scale.set(1, 1, 1);
     } else if (u.parachuting) {
-      this.orientPivot.rotation.set(0.08, baseYaw, u.peekLean * 0.12);
-      this.orientPivot.position.set(0, 0.06, 0);
-      this.orientPivot.scale.set(1, 1, 1);
+      this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.12);
+      this.leanPivot.position.set(0, 0.06, 0);
+      this.leanPivot.scale.set(1, 1, 1);
     } else if (u.posture === 'crouch') {
-      this.orientPivot.rotation.set(0.12, baseYaw, u.peekLean * 0.2);
-      this.orientPivot.position.set(-u.peekLean * 0.04, -0.14, 0);
-      this.orientPivot.scale.set(1, 0.78, 1);
+      this.leanPivot.rotation.set(0.12, 0, u.peekLean * 0.22);
+      this.leanPivot.position.set(-u.peekLean * 0.06, -0.14, 0);
+      this.leanPivot.scale.set(1, 0.78, 1);
     } else if (u.activeEmote) {
       const et = u.emotePhaseSec ?? 0;
       if (u.activeEmote === 'victory_dance') {
-        this.orientPivot.rotation.set(0, baseYaw + Math.sin(et * 4.25) * 0.25, Math.sin(et * 8.5) * 0.08);
-        this.orientPivot.position.set(0, Math.abs(Math.cos(et * 8.5)) * 0.14, 0);
+        const extraSpin = this.actions.dance ? 0 : Math.sin(et * 4.25) * 0.35;
+        this.leanPivot.rotation.set(0, extraSpin, Math.sin(et * 7.5) * 0.06);
+        this.leanPivot.position.set(0, this.actions.dance ? 0 : Math.abs(Math.cos(et * 8.5)) * 0.14, 0);
       } else if (u.activeEmote === 'pushups') {
-        const pump = (Math.sin(et * 5.5) + 1) * 0.5;
-        this.orientPivot.rotation.set(Math.PI * 0.42, baseYaw, 0);
-        this.orientPivot.position.set(0, 0.3 + pump * 0.14, -0.24);
+        const pump = (Math.sin(et * 5.2) + 1) * 0.5;
+        // +Math.PI * 0.44 around +X pitches head toward +Z front (face-down plank!)
+        this.leanPivot.rotation.set(Math.PI * 0.44, 0, 0);
+        this.leanPivot.position.set(0, 0.28 + pump * 0.18, -0.24);
       } else if (u.activeEmote === 'salute' || u.activeEmote === 'wave') {
-        this.orientPivot.rotation.set(0, baseYaw, Math.sin(et * 6) * 0.04);
-        this.orientPivot.position.set(0, 0, 0);
+        this.leanPivot.rotation.set(0, 0, Math.sin(et * 5.5) * 0.03);
+        this.leanPivot.position.set(0, 0, 0);
       } else {
-        this.orientPivot.rotation.set(0, baseYaw, Math.sin(et * 5) * 0.05);
-        this.orientPivot.position.set(0, Math.abs(Math.sin(et * 7)) * 0.04, 0);
+        this.leanPivot.rotation.set(0, 0, Math.sin(et * 5.5) * 0.04);
+        this.leanPivot.position.set(0, Math.abs(Math.sin(et * 7)) * 0.04, 0);
       }
-      this.orientPivot.scale.set(1, 1, 1);
+      this.leanPivot.scale.set(1, 1, 1);
     } else {
-      this.orientPivot.rotation.set(0, baseYaw, u.peekLean * 0.22);
-      this.orientPivot.position.set(-u.peekLean * 0.05, 0, 0);
-      this.orientPivot.scale.set(1, 1, 1);
+      // Peek-L (-1): rotation.z = -0.25 leans torso toward +rootX (SCREEN-LEFT); Peek-R (+1): toward -rootX (SCREEN-RIGHT)
+      this.leanPivot.rotation.set(0, 0, u.peekLean * 0.25);
+      this.leanPivot.position.set(-u.peekLean * 0.08, 0, 0);
+      this.leanPivot.scale.set(1, 1, 1);
     }
 
-    if (u.activeEmote && (this.rightArmBone || this.spineBone)) {
-      const et = u.emotePhaseSec ?? 0;
-      if (u.activeEmote === 'salute') {
-        this.rightArmBone?.rotateX(-1.15);
-        this.rightArmBone?.rotateZ(-0.35);
-      } else if (u.activeEmote === 'wave') {
-        this.rightArmBone?.rotateX(-2.1);
-        this.rightArmBone?.rotateZ(0.28 + Math.sin(et * 10.5) * 0.32);
-      } else if (u.activeEmote === 'victory_dance') {
-        this.spineBone?.rotateY(Math.sin(et * 8.5) * 0.22);
-        this.rightArmBone?.rotateX(-1.85 + Math.sin(et * 8.5) * 0.4);
-      } else if (u.activeEmote === 'flex') {
-        this.spineBone?.rotateX(-0.14);
-        this.rightArmBone?.rotateZ(1.05);
-      }
+    const unarmed = Boolean(this.loadout.unarmed) || !this.loadout.weaponId;
+    applyBoneEmoteAndWeaponPose(this.root, this.bones, {
+      activeEmote: u.activeEmote,
+      emotePhaseSec: u.emotePhaseSec,
+      lobbyStance: u.lobbyStance,
+      isShooting: shootingActive,
+      unarmed,
+      parachuting: u.parachuting,
+      freefalling: u.freefalling,
+      knocked: u.knocked,
+      posture: u.posture,
+      shootBlend: this.shootBlend,
+      timeSec: u.timeSec,
+      hasDanceClip: Boolean(this.actions.dance),
+    });
+
+    // Keep real 3D Weapon visible and cleanly gripped in front of torso unless unarmed / airborne / knocked / emoting
+    const showGun =
+      !unarmed &&
+      !u.knocked &&
+      !u.parachuting &&
+      !u.freefalling &&
+      !u.activeEmote &&
+      !u.seated;
+    this.weaponBundle.setVisible(showGun);
+
+    if (showGun) {
+      updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
+        lobbyStance: u.lobbyStance,
+        posture: u.posture,
+        drawDrop: u.drawDrop,
+        drawTilt: u.drawTilt,
+        recoilZ: u.recoilZ,
+        recoilPitch: u.recoilPitch,
+        shootBlend: this.shootBlend,
+        peekLean: u.peekLean,
+      });
     }
 
-    // Layer additive shoulder/recoil motion after AnimationMixer update when firing
-    if (this.shootBlend > 0.01) {
-      const kickPulse = shootingActive
-        ? Math.sin(u.timeSec * 44) * 0.08 + 0.12
-        : 0;
-      const recoilAngle = (this.shootBlend * 0.16 + kickPulse) * (this.actions.shoot ? 0.35 : 1.0);
-      if (this.spineBone) {
-        this.spineBone.rotateX(-recoilAngle * 0.45);
-      }
-      if (this.rightShoulderBone) {
-        this.rightShoulderBone.rotateX(-recoilAngle * 0.65);
-      }
-      if (this.rightArmBone) {
-        this.rightArmBone.rotateX(-recoilAngle * 0.95);
-      }
-    }
-
-    // Update shoulder/hand-height muzzle anchor in local +Z space
     const anchorY =
       u.posture === 'prone' || u.knocked
         ? 0.42
         : u.posture === 'crouch'
         ? 0.95
-        : 1.32;
-    this.muzzleAnchor.position.set(0.16 - u.peekLean * 0.15, anchorY, 0.68);
+        : 1.36;
+    this.muzzleAnchor.position.set(-0.14 - u.peekLean * 0.22, anchorY, 0.72);
   }
 
   public getMuzzleWorldPosition(target: THREE.Vector3): boolean {
     if (!this.hasActiveModel()) return false;
     this.root.updateMatrixWorld(true);
-    if (this.rightHandBone) {
-      this.rightHandBone.getWorldPosition(target);
+    if (this.weaponBundle.group.visible) {
+      this.weaponBundle.muzzlePoint.getWorldPosition(target);
+      return true;
+    }
+    if (this.bones.rightHand) {
+      this.bones.rightHand.getWorldPosition(target);
       _tmpQuat.setFromRotationMatrix(this.root.matrixWorld);
       _tmpVec.set(0, 0.04, 0.36).applyQuaternion(_tmpQuat);
       target.add(_tmpVec);
@@ -788,5 +1881,7 @@ export class GlbCharacterController {
   public dispose(): void {
     this.loadSeq += 1;
     this.clearActiveModel();
+    this.weaponBundle.dispose();
+    this.gearBundle.dispose();
   }
 }

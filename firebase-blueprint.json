@@ -1,0 +1,104 @@
+{
+  "entities": {
+    "PlayerCloudProfile": {
+      "title": "PlayerCloudProfile",
+      "description": "Cloud-synced player progression and loadout record for an authenticated Himachal Royale Lite account.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Warrior display callsign.",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "district": {
+          "type": "string",
+          "description": "Home Himachal Pradesh district.",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "level": {
+          "type": "integer",
+          "description": "Player progression level (1-100)."
+        },
+        "xp": {
+          "type": "integer",
+          "description": "Total earned XP."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "In-game coins balance."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total wins."
+        },
+        "kills": {
+          "type": "integer",
+          "description": "Total eliminations."
+        },
+        "equippedSkin": {
+          "type": "string",
+          "description": "Active outfit skin ID.",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatureId": {
+          "type": "string",
+          "description": "Selected 3D GLB character archetype ID.",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "preferredWeapon": {
+          "type": "string",
+          "description": "Preferred primary weapon ID.",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "displayName",
+        "district",
+        "level",
+        "xp",
+        "coins",
+        "wins",
+        "kills",
+        "equippedSkin",
+        "creatureId",
+        "preferredWeapon",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerCloudProfile"
+      },
+      "description": "Owner-only cloud profile for signed-in players."
+    }
+  }
+}

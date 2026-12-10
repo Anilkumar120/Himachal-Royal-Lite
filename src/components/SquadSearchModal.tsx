@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  DoorOpen,
+  Radio,
   RefreshCw,
   Search,
   UserPlus,
@@ -10,11 +12,23 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  GameModeVariant,
   MatchModeId,
+  MatchPhase,
   PlayerProfile,
   PlayerSearchEntry,
   SquadInviteItem,
 } from '../shared/types.ts';
+
+interface ActiveRoomEntry {
+  id: string;
+  mode: MatchModeId;
+  modeVariant: GameModeVariant;
+  matchPhase: MatchPhase;
+  humanCount: number;
+  aliveCount: number;
+  hostName: string;
+}
 
 interface SquadSearchModalProps {
   open: boolean;
@@ -23,6 +37,12 @@ interface SquadSearchModalProps {
   isOnline: boolean;
   roomCode: string;
   matchMode: MatchModeId;
+  onChangeRoomCode?: (roomCode: string) => void;
+  onJoinRoom?: (
+    roomCode: string,
+    matchMode?: MatchModeId,
+    modeVariant?: GameModeVariant
+  ) => void;
   onAcceptInvite: (roomCode: string, matchMode: MatchModeId) => void;
   onClose: () => void;
 }
@@ -34,16 +54,25 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
   isOnline,
   roomCode,
   matchMode,
+  onChangeRoomCode,
+  onJoinRoom,
   onAcceptInvite,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
+  const [roomInput, setRoomInput] = useState(roomCode || 'HIMACHAL-1');
   const [results, setResults] = useState<PlayerSearchEntry[]>([]);
   const [invites, setInvites] = useState<SquadInviteItem[]>([]);
+  const [liveRooms, setLiveRooms] = useState<ActiveRoomEntry[]>([]);
   const [searching, setSearching] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedRoom, setCopiedRoom] = useState(false);
   const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRoomInput(roomCode || 'HIMACHAL-1');
+  }, [roomCode]);
 
   const loadPlayersAndInvites = useCallback(
     async (qText: string) => {
@@ -53,8 +82,9 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
         const headers: Record<string, string> = {};
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-        const [pRes, iRes] = await Promise.all([
+        const [pRes, rRes, iRes] = await Promise.all([
           fetch(`/api/players/search?q=${encodeURIComponent(qText.trim())}`, { headers }),
+          fetch('/api/rooms'),
           authToken
             ? fetch('/api/squad/invites', { headers })
             : Promise.resolve(null),
@@ -63,6 +93,10 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
         if (pRes.ok) {
           const pData = (await pRes.json()) as { players?: PlayerSearchEntry[] };
           setResults((pData.players ?? []).filter((p) => p.id !== user?.id));
+        }
+        if (rRes.ok) {
+          const rData = (await rRes.json()) as { rooms?: ActiveRoomEntry[] };
+          setLiveRooms(rData.rooms ?? []);
         }
         if (iRes && iRes.ok) {
           const iData = (await iRes.json()) as { invites?: SquadInviteItem[] };
@@ -92,11 +126,31 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
     setTimeout(() => setCopiedId(false), 1800);
   };
 
+  const copyRoomCode = () => {
+    const code = (roomInput || roomCode || 'HIMACHAL-1').trim().toUpperCase();
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedRoom(true);
+    setTimeout(() => setCopiedRoom(false), 1800);
+  };
+
+  const applyRoomCode = () => {
+    const cleaned = roomInput
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 24);
+    const finalCode = cleaned || 'HIMACHAL-1';
+    setRoomInput(finalCode);
+    onChangeRoomCode?.(finalCode);
+    setNotice(`Room Code set to ${finalCode}. Share it or invite friends to deploy together!`);
+  };
+
   const handleInvite = async (target: PlayerSearchEntry) => {
     if (!authToken) {
-      setNotice('Sign in or register an account first to send live squad invites.');
+      setNotice('Sign in or continue as Guest first to send live squad invites.');
       return;
     }
+    const cleanRoom = (roomCode || 'HIMACHAL-1').trim().toUpperCase();
     try {
       const res = await fetch('/api/squad/invite', {
         method: 'POST',
@@ -105,14 +159,14 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          toId: target.id,
-          roomCode: roomCode || 'HIMACHAL-1',
+          toUserId: target.id,
+          roomCode: cleanRoom,
           matchMode,
         }),
       });
       if (res.ok) {
         setInvitedIds((prev) => ({ ...prev, [target.id]: true }));
-        setNotice(`Squad invite sent to ${target.name} (Room ${roomCode}).`);
+        setNotice(`Squad invite sent to ${target.name} (Room ${cleanRoom}).`);
       } else {
         const err = (await res.json()) as { error?: string };
         setNotice(err.error ?? 'Failed to send invite.');
@@ -154,10 +208,10 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
             <Users className="h-5 w-5 text-amber-400" />
             <div>
               <h2 className="text-sm font-black uppercase tracking-wider">
-                Squad Finder &amp; Team Invites
+                Squad Finder &amp; Live Friend Rooms
               </h2>
               <div className="text-[10px] font-bold text-slate-400">
-                Search players by Warrior Name or ID to team up in Duo / Squad
+                Share a Room Code, join live lobbies, or invite friends directly
               </div>
             </div>
           </div>
@@ -170,22 +224,50 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
           </button>
         </div>
 
-        {/* Own Player ID Banner */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
-          <div>
-            <span className="text-[10px] font-bold uppercase text-slate-400">Your Warrior ID: </span>
-            <span className="font-mono font-bold text-amber-300">{user?.id ?? 'Sign in to get ID'}</span>
+        {/* Own Player ID & Shared Room Code Banner */}
+        <div className="space-y-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase text-slate-400">Your Warrior ID: </span>
+              <span className="font-mono font-bold text-amber-300">{user?.id ?? 'Sign in to get ID'}</span>
+            </div>
+            {user?.id && (
+              <button
+                type="button"
+                onClick={copyMyId}
+                className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-extrabold uppercase text-sky-300 hover:border-sky-400"
+              >
+                {copiedId ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                {copiedId ? 'Copied!' : 'Copy ID'}
+              </button>
+            )}
           </div>
-          {user?.id && (
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold uppercase text-slate-400">Room Code:</span>
+            <input
+              type="text"
+              value={roomInput}
+              onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+              placeholder="HIMACHAL-1"
+              className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold uppercase text-emerald-300 focus:border-amber-400 focus:outline-none"
+            />
             <button
               type="button"
-              onClick={copyMyId}
-              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-extrabold uppercase text-sky-300 hover:border-sky-400"
+              onClick={applyRoomCode}
+              className="rounded bg-amber-500 px-2.5 py-1 text-[10px] font-black uppercase text-slate-950 hover:bg-amber-400"
             >
-              {copiedId ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-              {copiedId ? 'Copied!' : 'Copy ID'}
+              Set Room
             </button>
-          )}
+            <button
+              type="button"
+              onClick={copyRoomCode}
+              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-extrabold uppercase text-amber-200 hover:border-amber-400"
+            >
+              {copiedRoom ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+              {copiedRoom ? 'Copied!' : 'Copy Room'}
+            </button>
+          </div>
         </div>
 
         {/* Body */}
@@ -238,6 +320,53 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Live Active Friend Rooms */}
+          {liveRooms.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                <Radio className="h-3.5 w-3.5 text-emerald-400" />
+                Live Online Rooms ({liveRooms.length})
+              </div>
+              <div className="space-y-1.5">
+                {liveRooms.map((rm) => (
+                  <div
+                    key={rm.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/90 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-black text-amber-300">{rm.id}</span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-black uppercase text-sky-300">
+                          {rm.modeVariant === 'classic' ? `BR · ${rm.mode}` : rm.modeVariant.replace('_', ' ')}
+                        </span>
+                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-300">
+                          {rm.humanCount} Online · {rm.matchPhase}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-400">
+                        Host: {rm.hostName} · {rm.aliveCount} Active Actors
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onJoinRoom) {
+                          onJoinRoom(rm.id, rm.mode, rm.modeVariant);
+                        } else {
+                          onAcceptInvite(rm.id, rm.mode);
+                        }
+                      }}
+                      className="flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-[10px] font-black uppercase text-slate-950 hover:bg-emerald-400"
+                    >
+                      <DoorOpen className="h-3 w-3" />
+                      Join Room
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

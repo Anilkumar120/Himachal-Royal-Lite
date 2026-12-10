@@ -1,0 +1,128 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlayerProfile(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'displayName',
+          'district',
+          'level',
+          'xp',
+          'coins',
+          'wins',
+          'kills',
+          'equippedSkin',
+          'creatureId',
+          'preferredWeapon',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'displayName',
+          'district',
+          'level',
+          'xp',
+          'coins',
+          'wins',
+          'kills',
+          'equippedSkin',
+          'creatureId',
+          'preferredWeapon',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 24
+        && data.district is string
+        && data.district.size() >= 2
+        && data.district.size() <= 32
+        && data.level is int
+        && data.level >= 1
+        && data.level <= 100
+        && data.xp is int
+        && data.xp >= 0
+        && data.xp <= 10000000
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 10000000
+        && data.wins is int
+        && data.wins >= 0
+        && data.wins <= 1000000
+        && data.kills is int
+        && data.kills >= 0
+        && data.kills <= 10000000
+        && isValidId(data.equippedSkin)
+        && data.equippedSkin.size() <= 48
+        && isValidId(data.creatureId)
+        && data.creatureId.size() <= 48
+        && isValidId(data.preferredWeapon)
+        && data.preferredWeapon.size() <= 48
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /players/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidPlayerProfile(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'district',
+          'level',
+          'xp',
+          'coins',
+          'wins',
+          'kills',
+          'equippedSkin',
+          'creatureId',
+          'preferredWeapon',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

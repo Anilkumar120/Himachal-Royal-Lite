@@ -25,15 +25,14 @@ export const HIMACHAL_DISTRICT_COORDS: Record<
 > = {
   Shimla: { lat: 31.1048, lon: 77.1734, elevationM: 2276 },
   Manali: { lat: 32.2396, lon: 77.1887, elevationM: 2050 },
-  Kangra: { lat: 32.0998, lon: 76.2691, elevationM: 733 },
-  Dharamshala: { lat: 32.219, lon: 76.3234, elevationM: 1457 },
+  Kangra: { lat: 32.0998, lon: 76.2691, elevationM: 1020 },
   Chamba: { lat: 32.5534, lon: 76.1258, elevationM: 1920 },
   Hamirpur: { lat: 31.6862, lon: 76.5213, elevationM: 785 },
   Una: { lat: 31.4685, lon: 76.2708, elevationM: 369 },
-  Sujanpur: { lat: 31.835, lon: 76.506, elevationM: 562 },
   Mandi: { lat: 31.7088, lon: 76.9318, elevationM: 764 },
   Bilaspur: { lat: 31.3396, lon: 76.7568, elevationM: 673 },
   Solan: { lat: 30.9045, lon: 77.0967, elevationM: 1550 },
+  Sirmaur: { lat: 30.5594, lon: 77.2952, elevationM: 932 },
   Kinnaur: { lat: 31.5844, lon: 78.2738, elevationM: 2960 },
   LahaulSpiti: { lat: 32.5712, lon: 77.032, elevationM: 3800 },
 };

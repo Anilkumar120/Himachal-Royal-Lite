@@ -110,8 +110,10 @@ const PLATEAUS: PlateauSpec[] = [
   { x: -72, z: 105, targetY: 6.5, innerR: 24, outerR: 52 },
   // Una Foothill Plains & Depot
   { x: 6, z: 184, targetY: 2.8, innerR: 34, outerR: 66 },
-  // Solan / Sirmaur Pine Hills
-  { x: 142, z: 165, targetY: 12.0, innerR: 24, outerR: 52 },
+  // Solan Pine Hills
+  { x: 112, z: 158, targetY: 12.0, innerR: 24, outerR: 52 },
+  // Sirmaur Nahan & Renuka Valley
+  { x: 192, z: 168, targetY: 9.2, innerR: 24, outerR: 52 },
 ];
 
 export function groundHeightAt(x: number, z: number): number {

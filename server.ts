@@ -5,6 +5,8 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getApp as getAdminApp, getApps as getAdminApps, initializeApp as initAdminApp } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { createServer as createViteServer } from 'vite';
 import {
   ALL_SKIN_CATALOG,
@@ -60,17 +62,100 @@ const APP_BUILD_ID = (() => {
   return process.env.K_REVISION ?? `${APP_VERSION}-${Date.now()}`;
 })();
 
+interface PendingOAuthState {
+  provider: 'google' | 'facebook';
+  redirectUri: string;
+  district: HimachalDistrict;
+  expiresAt: number;
+}
+
+const oauthGlobal = globalThis as typeof globalThis & {
+  __hrPendingOAuthStates?: Map<string, PendingOAuthState>;
+};
+const pendingOAuthStates = (oauthGlobal.__hrPendingOAuthStates ??= new Map<string, PendingOAuthState>());
+
+function createOAuthStateEntry(
+  provider: 'google' | 'facebook',
+  redirectUri: string,
+  district: HimachalDistrict
+): string {
+  const now = Date.now();
+  for (const [k, v] of pendingOAuthStates.entries()) {
+    if (v.expiresAt <= now) pendingOAuthStates.delete(k);
+  }
+  while (pendingOAuthStates.size >= 500) {
+    const first = pendingOAuthStates.keys().next().value;
+    if (!first) break;
+    pendingOAuthStates.delete(first);
+  }
+  const state = crypto.randomBytes(24).toString('hex');
+  pendingOAuthStates.set(state, {
+    provider,
+    redirectUri,
+    district,
+    expiresAt: now + 10 * 60 * 1000,
+  });
+  return state;
+}
+
+function consumeOAuthStateEntry(
+  provider: 'google' | 'facebook',
+  state: unknown
+): PendingOAuthState | null {
+  if (typeof state !== 'string' || !state) return null;
+  const entry = pendingOAuthStates.get(state);
+  if (entry) {
+    pendingOAuthStates.delete(state);
+    if (entry.provider === provider && entry.expiresAt > Date.now()) {
+      return entry;
+    }
+    return null;
+  }
+  return null;
+}
+
 function getAppBaseUrl(req?: Request): string {
+  const raw = process.env.APP_URL?.trim();
+  if (raw && /^https?:\/\//i.test(raw) && !raw.includes('MY_APP_URL')) {
+    return raw.replace(/\/+$/, '');
+  }
   const fwdHost = req?.get('x-forwarded-host') || req?.get('host');
   const fwdProto = req?.get('x-forwarded-proto') || req?.protocol || 'https';
   if (fwdHost && !fwdHost.startsWith('localhost') && !fwdHost.startsWith('127.0.0.1')) {
     return `${fwdProto.split(',')[0].trim()}://${fwdHost.split(',')[0].trim()}`;
   }
-  const raw = process.env.APP_URL;
-  if (raw && raw.startsWith('http')) {
-    return raw.replace(/\/+$/, '');
-  }
   return `http://localhost:${PORT}`;
+}
+
+function getCandidateCallbackUrls(req: Request, callbackPath: string): string[] {
+  const urls = new Set<string>();
+  const primary = `${getAppBaseUrl(req)}${callbackPath}`;
+  urls.add(primary);
+  if (primary.includes('ais-dev-')) {
+    urls.add(primary.replace('ais-dev-', 'ais-pre-'));
+  } else if (primary.includes('ais-pre-')) {
+    urls.add(primary.replace('ais-pre-', 'ais-dev-'));
+  }
+  const fwdHost = req.get('x-forwarded-host') || req.get('host');
+  const fwdProto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  if (fwdHost && !fwdHost.startsWith('localhost') && !fwdHost.startsWith('127.0.0.1')) {
+    const reqUrl = `${fwdProto.split(',')[0].trim()}://${fwdHost.split(',')[0].trim()}${callbackPath}`;
+    urls.add(reqUrl);
+  }
+  return Array.from(urls);
+}
+
+function getFirebaseProjectId(): string | null {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+    const pid = typeof raw.projectId === 'string' ? raw.projectId.trim() : '';
+    if (!pid || pid === 'remixed-project-id') return null;
+    return pid;
+  } catch {
+    return null;
+  }
 }
 
 function getBearerUser(req: Request) {
@@ -89,7 +174,7 @@ function oauthCallbackHtml(payload: Record<string, unknown>): string {
     <p>Authentication complete. Returning to Himachal Royale Lite...</p>
     <script>
       if (window.opener) {
-        window.opener.postMessage(${safeJson}, '*');
+        window.opener.postMessage(${safeJson}, window.location.origin);
         window.close();
       } else {
         window.location.href = '/';
@@ -118,10 +203,16 @@ async function startServer() {
 
   app.get('/api/auth/providers', (req: Request, res: Response) => {
     const baseUrl = getAppBaseUrl(req);
+    const googleCallbackUrls = getCandidateCallbackUrls(req, '/auth/google/callback');
+    const firebaseGoogleEnabled = Boolean(getFirebaseProjectId());
     res.json({
-      googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+      googleConfigured: Boolean(
+        firebaseGoogleEnabled || (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
+      ),
+      firebaseGoogleEnabled,
       facebookConfigured: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
       googleCallbackUrl: `${baseUrl}/auth/google/callback`,
+      googleCallbackUrls,
       facebookCallbackUrl: `${baseUrl}/auth/facebook/callback`,
     });
   });
@@ -169,6 +260,42 @@ async function startServer() {
     res.json({ token, user });
   });
 
+  app.post('/api/auth/firebase', async (req: Request, res: Response) => {
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    const district = sanitizeDistrict(req.body?.district);
+    const projectId = getFirebaseProjectId();
+    if (!projectId) {
+      res.status(503).json({ error: 'Firebase Authentication is not configured for this environment.' });
+      return;
+    }
+    if (!idToken) {
+      res.status(400).json({ error: 'Missing Firebase ID token.' });
+      return;
+    }
+    try {
+      const adminApp = getAdminApps().length ? getAdminApp() : initAdminApp({ projectId });
+      const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
+      const safeUid = decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28);
+      const fallbackName =
+        typeof decoded.email === 'string' && decoded.email.includes('@')
+          ? decoded.email.split('@')[0]
+          : 'GoogleWarrior';
+      const displayName = sanitizeName(
+        typeof decoded.name === 'string' && decoded.name.trim() ? decoded.name : fallbackName
+      );
+      const user = createOrUpdateUser({
+        id: `google_${safeUid}`,
+        name: displayName,
+        provider: 'google',
+        district,
+      });
+      const token = signSessionToken(user.id);
+      res.json({ token, user });
+    } catch {
+      res.status(401).json({ error: 'Could not verify Google Sign-In token. Please try again.' });
+    }
+  });
+
   app.get('/api/auth/me', (req: Request, res: Response) => {
     const user = getBearerUser(req);
     if (!user) {
@@ -180,43 +307,64 @@ async function startServer() {
 
   app.get('/api/auth/google/url', (req: Request, res: Response) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
-    const baseUrl = getAppBaseUrl(req);
-    if (!clientId) {
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    const redirectUri = `${getAppBaseUrl(req)}/auth/google/callback`;
+    const callbackUrls = getCandidateCallbackUrls(req, '/auth/google/callback');
+    if (!clientId || !clientSecret) {
       res.status(503).json({
-        error: 'Google OAuth requires GOOGLE_CLIENT_ID in Secrets (free Guest Login works anytime).',
-        callbackUrl: `${baseUrl}/auth/google/callback`,
+        error: 'Google OAuth requires GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Secrets (Guest Login works free anytime).',
+        callbackUrl: redirectUri,
+        callbackUrls,
       });
       return;
     }
     const district = sanitizeDistrict(req.query.district);
-    const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
+    const state = createOAuthStateEntry('google', redirectUri, district);
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: `${baseUrl}/auth/google/callback`,
+      redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'openid profile email',
       state,
       prompt: 'select_account',
     });
-    res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
+    res.json({
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      redirectUri,
+      callbackUrls,
+    });
   });
 
   app.get(['/auth/google/callback', '/auth/google/callback/'], async (req: Request, res: Response) => {
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    if (!code || !clientId || !clientSecret) {
-      res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Missing Google OAuth credentials or code.' }));
+    const stateEntry = consumeOAuthStateEntry('google', req.query.state);
+    const redirectUri = stateEntry?.redirectUri ?? `${getAppBaseUrl(req)}/auth/google/callback`;
+    const district: HimachalDistrict = stateEntry?.district ?? 'Shimla';
+
+    if (oauthErr) {
+      res.status(400).send(
+        oauthCallbackHtml({
+          type: 'OAUTH_AUTH_ERROR',
+          error: `Google OAuth rejected (${oauthErr}). Authorized Redirect URI: ${redirectUri}`,
+          callbackUrl: redirectUri,
+        })
+      );
       return;
     }
-    let district: HimachalDistrict = 'Shimla';
-    try {
-      if (typeof req.query.state === 'string') {
-        const parsed = JSON.parse(Buffer.from(req.query.state, 'base64url').toString('utf8')) as { district?: string };
-        district = sanitizeDistrict(parsed.district);
-      }
-    } catch {
-      // default district
+    if (!code || !clientId || !clientSecret || !stateEntry) {
+      res.status(400).send(
+        oauthCallbackHtml({
+          type: 'OAUTH_AUTH_ERROR',
+          error: !stateEntry
+            ? 'Invalid or expired Google OAuth session state. Please tap Google Login again.'
+            : 'Missing Google OAuth credentials or authorization code.',
+          callbackUrl: redirectUri,
+        })
+      );
+      return;
     }
     try {
       const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
@@ -226,13 +374,27 @@ async function startServer() {
           code,
           client_id: clientId,
           client_secret: clientSecret,
-          redirect_uri: `${getAppBaseUrl(req)}/auth/google/callback`,
+          redirect_uri: redirectUri,
           grant_type: 'authorization_code',
         }),
       });
-      const tokenData = (await tokenResp.json()) as { access_token?: string };
-      if (!tokenData.access_token) {
-        res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Google token exchange failed.' }));
+      const tokenData = (await tokenResp.json()) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        const msg =
+          tokenData.error === 'redirect_uri_mismatch'
+            ? `redirect_uri_mismatch — Add this exact URI in Google Cloud Console: ${redirectUri}`
+            : tokenData.error_description || tokenData.error || 'Google token exchange failed.';
+        res.status(400).send(
+          oauthCallbackHtml({
+            type: 'OAUTH_AUTH_ERROR',
+            error: msg,
+            callbackUrl: redirectUri,
+          })
+        );
         return;
       }
       const userResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
@@ -248,53 +410,62 @@ async function startServer() {
       const token = signSessionToken(user.id);
       res.send(oauthCallbackHtml({ type: 'OAUTH_AUTH_SUCCESS', token, user }));
     } catch {
-      res.status(500).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Google OAuth error.' }));
+      res.status(500).send(
+        oauthCallbackHtml({
+          type: 'OAUTH_AUTH_ERROR',
+          error: 'Google OAuth network error during token exchange.',
+          callbackUrl: redirectUri,
+        })
+      );
     }
   });
 
   app.get('/api/auth/facebook/url', (req: Request, res: Response) => {
     const appId = process.env.FACEBOOK_APP_ID;
-    const baseUrl = getAppBaseUrl(req);
-    if (!appId) {
+    const appSecret = process.env.FACEBOOK_APP_SECRET;
+    const redirectUri = `${getAppBaseUrl(req)}/auth/facebook/callback`;
+    if (!appId || !appSecret) {
       res.status(503).json({
-        error: 'Facebook OAuth requires FACEBOOK_APP_ID in Secrets (free Guest Login works anytime).',
-        callbackUrl: `${baseUrl}/auth/facebook/callback`,
+        error: 'Facebook OAuth requires FACEBOOK_APP_ID & FACEBOOK_APP_SECRET in Secrets (Guest Login works free anytime).',
+        callbackUrl: redirectUri,
       });
       return;
     }
     const district = sanitizeDistrict(req.query.district);
-    const state = Buffer.from(JSON.stringify({ district }), 'utf8').toString('base64url');
+    const state = createOAuthStateEntry('facebook', redirectUri, district);
     const params = new URLSearchParams({
       client_id: appId,
-      redirect_uri: `${baseUrl}/auth/facebook/callback`,
+      redirect_uri: redirectUri,
       response_type: 'code',
       scope: 'public_profile',
       state,
     });
-    res.json({ url: `https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}` });
+    res.json({ url: `https://www.facebook.com/v19.0/dialog/oauth?${params.toString()}`, redirectUri });
   });
 
   app.get(['/auth/facebook/callback', '/auth/facebook/callback/'], async (req: Request, res: Response) => {
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const appId = process.env.FACEBOOK_APP_ID;
     const appSecret = process.env.FACEBOOK_APP_SECRET;
-    if (!code || !appId || !appSecret) {
-      res.status(400).send(oauthCallbackHtml({ type: 'OAUTH_AUTH_ERROR', error: 'Missing Facebook App credentials or code.' }));
+    const stateEntry = consumeOAuthStateEntry('facebook', req.query.state);
+    const redirectUri = stateEntry?.redirectUri ?? `${getAppBaseUrl(req)}/auth/facebook/callback`;
+    const district: HimachalDistrict = stateEntry?.district ?? 'Manali';
+
+    if (oauthErr || !code || !appId || !appSecret || !stateEntry) {
+      res.status(400).send(
+        oauthCallbackHtml({
+          type: 'OAUTH_AUTH_ERROR',
+          error: oauthErr ? `Facebook OAuth error: ${oauthErr}` : 'Missing Facebook App credentials or code.',
+          callbackUrl: redirectUri,
+        })
+      );
       return;
-    }
-    let district: HimachalDistrict = 'Manali';
-    try {
-      if (typeof req.query.state === 'string') {
-        const parsed = JSON.parse(Buffer.from(req.query.state, 'base64url').toString('utf8')) as { district?: string };
-        district = sanitizeDistrict(parsed.district);
-      }
-    } catch {
-      // default district
     }
     try {
       const tokenParams = new URLSearchParams({
         client_id: appId,
-        redirect_uri: `${getAppBaseUrl(req)}/auth/facebook/callback`,
+        redirect_uri: redirectUri,
         client_secret: appSecret,
         code,
       });
@@ -404,7 +575,12 @@ async function startServer() {
       res.status(401).json({ error: 'Sign in required to send squad invites.' });
       return;
     }
-    const toUserId = typeof req.body?.toUserId === 'string' ? req.body.toUserId : '';
+    const toUserId =
+      typeof req.body?.toUserId === 'string'
+        ? req.body.toUserId
+        : typeof req.body?.toId === 'string'
+        ? req.body.toId
+        : '';
     const roomCode = typeof req.body?.roomCode === 'string' ? req.body.roomCode : 'HIMACHAL-1';
     const rawMode = typeof req.body?.matchMode === 'string' ? req.body.matchMode : 'squad';
     const matchMode = (MATCH_MODES.some((m) => m.id === rawMode) ? rawMode : 'squad') as MatchModeId;
@@ -508,7 +684,12 @@ async function startServer() {
   });
 
   const httpServer = http.createServer(app);
-  attachMultiplayerServer(httpServer);
+  const mpServer = attachMultiplayerServer(httpServer);
+
+  app.get('/api/rooms', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({ rooms: mpServer.getActiveRooms() });
+  });
 
   app.use((req, res, next) => {
     if (

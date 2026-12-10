@@ -22,43 +22,92 @@ import {
 } from '../shared/types.ts';
 
 interface SplashScreenProps {
+  sessionChecked: boolean;
+  hasSavedSession: boolean;
   onComplete: () => void;
 }
 
-export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
-  const [progress, setProgress] = useState(18);
+export const SplashScreen: React.FC<SplashScreenProps> = ({
+  sessionChecked,
+  hasSavedSession,
+  onComplete,
+}) => {
+  const [progress, setProgress] = useState(14);
+  const [statusLabel, setStatusLabel] = useState('Checking for updates...');
+  const [updateCheckDone, setUpdateCheckDone] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const runBootChecks = async () => {
+      try {
+        const res = await window.__himachalCheckUpdate?.();
+        if (cancelled) return;
+        if (res === 'update_ready') {
+          setStatusLabel('Installing latest game update...');
+          await window.__himachalApplyUpdate?.(true);
+          return;
+        }
+        setStatusLabel(
+          res === 'offline'
+            ? 'Offline mode ready · Loading Himalayan Valley...'
+            : 'Resources verified · Syncing player session...'
+        );
+      } catch {
+        if (!cancelled) {
+          setStatusLabel('Syncing Alpine Terrain & Tactical Gear...');
+        }
+      } finally {
+        if (!cancelled) {
+          setUpdateCheckDone(true);
+        }
+      }
+    };
+    void runBootChecks();
+    const safetyTimer = window.setTimeout(() => {
+      if (!cancelled) setUpdateCheckDone(true);
+    }, 1800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(safetyTimer);
+    };
+  }, []);
 
   useEffect(() => {
     const start = performance.now();
-    const duration = 1500;
+    const duration = 1400;
     let rafId = 0;
+    let doneTimer = 0;
+    let completed = false;
 
     const tick = (now: number) => {
-      const pct = Math.min(100, 18 + ((now - start) / duration) * 82);
+      const elapsedRatio = Math.min(1, (now - start) / duration);
+      const readyToFinish = updateCheckDone && sessionChecked && elapsedRatio >= 0.85;
+      const cap = readyToFinish ? 100 : 94;
+      const pct = Math.min(cap, 14 + elapsedRatio * 86);
       setProgress(pct);
-      if (pct < 100) {
-        rafId = requestAnimationFrame(tick);
+
+      if (pct >= 100 && readyToFinish && !completed) {
+        completed = true;
+        setStatusLabel(hasSavedSession ? 'Welcome back · Entering Lobby...' : 'Ready · Opening Sign-In...');
+        doneTimer = window.setTimeout(() => {
+          onComplete();
+        }, 220);
+        return;
       }
+      rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
 
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        onComplete();
-      }
-    };
-    window.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener('keydown', onKey);
+      if (doneTimer) window.clearTimeout(doneTimer);
     };
-  }, [onComplete]);
+  }, [hasSavedSession, onComplete, sessionChecked, updateCheckDone]);
 
   return (
-    <div className="fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/20 to-slate-950/88 px-5 py-4 text-slate-100 select-none sm:py-6">
+    <div className="fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/78 via-slate-950/22 to-slate-950/90 px-5 py-4 text-slate-100 select-none sm:py-6">
       <div className="flex w-full max-w-5xl items-center justify-between text-[11px] font-bold uppercase tracking-widest text-slate-300">
-        <span>Himachal Pradesh · 13 Districts</span>
+        <span>Himachal Pradesh · 12 Districts</span>
         <span className="font-mono text-amber-300">v1.5.0</span>
       </div>
 
@@ -70,29 +119,19 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
         </p>
       </div>
 
-      {/* Bottom PRESS TO START CTA + Slim Engine Sync Bar */}
-      <div className="flex w-full max-w-sm flex-col items-center gap-3 pb-2">
-        <button
-          type="button"
-          onClick={() => {
-            if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-              void requestAppFullscreen(true);
-            }
-            onComplete();
-          }}
-          className="font-display w-full max-w-[270px] rounded-md border-2 border-amber-300/85 bg-slate-950/80 px-8 py-3 text-2xl font-extrabold uppercase tracking-[0.2em] text-white shadow-[0_0_24px_rgba(245,158,11,0.45)] transition hover:border-amber-200 hover:bg-amber-500 hover:text-slate-950 active:scale-95"
-        >
-          PRESS TO START
-        </button>
-
-        <div className="w-full space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-300">
-            <span>{progress >= 100 ? 'Himachal Engine Ready' : 'Synchronizing Alpine Terrain'}</span>
+      {/* Bottom Auto-Update & Loading Progress Bar (No Press To Start) */}
+      <div className="flex w-full max-w-md flex-col items-center gap-2 pb-4">
+        <div className="w-full space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-200">
+            <span className="flex items-center gap-1.5">
+              <RefreshCw className={`h-3.5 w-3.5 text-amber-300 ${progress < 100 ? 'animate-spin' : ''}`} />
+              {statusLabel}
+            </span>
             <span className="font-mono text-amber-300">{Math.round(progress)}%</span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full border border-slate-700/80 bg-slate-950/90">
+          <div className="h-2 w-full overflow-hidden rounded-full border border-slate-700/80 bg-slate-950/90 shadow-inner">
             <div
-              className="h-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-75"
+              className="h-full bg-gradient-to-r from-amber-500 via-amber-400 to-yellow-300 transition-all duration-100"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -108,7 +147,10 @@ interface FullScreenLoginProps {
   language: LanguageRegionSettings['uiLanguage'];
   providers: {
     googleConfigured: boolean;
+    firebaseGoogleEnabled?: boolean;
     facebookConfigured: boolean;
+    googleCallbackUrl?: string;
+    googleCallbackUrls?: string[];
   } | null;
   authError: string | null;
   onChangeLanguage: (lang: LanguageRegionSettings['uiLanguage']) => void;
@@ -297,9 +339,33 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
           )}
 
           {(policyWarning || authError) && (
-            <div className="mt-2 flex items-center gap-1.5 rounded border border-rose-500/60 bg-rose-950/85 px-2.5 py-1.5 text-[10px] font-bold text-rose-200">
-              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-              <span>{policyWarning ?? authError}</span>
+            <div className="mt-2 space-y-1.5 rounded border border-rose-500/60 bg-rose-950/85 px-2.5 py-1.5 text-[10px] font-bold text-rose-200">
+              <div className="flex items-start gap-1.5">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{policyWarning ?? authError}</span>
+              </div>
+              {!policyWarning && authError && providers?.googleCallbackUrl && !providers.firebaseGoogleEnabled && (
+                <div className="space-y-1 border-t border-rose-500/30 pt-1 font-mono text-[9px] font-normal text-slate-200">
+                  <div className="font-sans font-bold uppercase text-amber-300">
+                    Google Redirect URI:
+                  </div>
+                  {(providers.googleCallbackUrls?.length
+                    ? providers.googleCallbackUrls
+                    : [providers.googleCallbackUrl]
+                  ).map((cbUrl) => (
+                    <div key={cbUrl} className="flex items-center justify-between gap-1.5 rounded bg-slate-950/80 px-1.5 py-0.5">
+                      <span className="truncate">{cbUrl}</span>
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(cbUrl).catch(() => {})}
+                        className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase text-sky-300"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

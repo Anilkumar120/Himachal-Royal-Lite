@@ -2,8 +2,10 @@ import React from 'react';
 import {
   ALL_SKIN_CATALOG,
   CREATURE_CATALOG,
+  EMOTE_CATALOG,
   PET_CATALOG,
   type CreatureSpec,
+  type EmoteId,
   type LootKind,
   type PetId,
   type PetVariantId,
@@ -566,3 +568,64 @@ export const MatchItemIcon: React.FC<{
       );
   }
 };
+
+export const EmoteIcon: React.FC<{ emoteId: EmoteId; className?: string }> = ({
+  emoteId,
+  className = 'h-5 w-5',
+}) => {
+  const accent = EMOTE_CATALOG.find((e) => e.id === emoteId)?.accentHex ?? '#f59e0b';
+  switch (emoteId) {
+    case 'salute':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="14" cy="9" r="4" fill="#e2e8f0" stroke={accent} strokeWidth="1.4" />
+          <path d="M9 26 V18 C9 15.5 11 14 14 14 H17 L24 10" fill="none" stroke={accent} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M18 8 H24" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+          <rect x="10" y="15" width="8" height="11" rx="2" fill={accent} fillOpacity="0.28" stroke={accent} strokeWidth="1.3" />
+        </svg>
+      );
+    case 'victory_dance':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="16" cy="8" r="3.6" fill="#fef3c7" stroke={accent} strokeWidth="1.4" />
+          <path d="M7 11 L13 15 L19 15 L25 9" fill="none" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M16 14 V21 L11 28 M16 21 L22 27" fill="none" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M6 7 L8 5 M26 6 L28 4" stroke="#fde047" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'clap':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M10 24 L14 12 C14.5 10.5 16.5 11 16.2 12.6 L14.5 22 Z" fill={accent} fillOpacity="0.85" />
+          <path d="M22 24 L18 12 C17.5 10.5 15.5 11 15.8 12.6 L17.5 22 Z" fill="#fef08a" fillOpacity="0.9" />
+          <path d="M12 7 L10 4 M16 6 V3 M20 7 L22 4" stroke={accent} strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'wave':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M11 26 V15 C11 13.8 12.6 13.8 12.8 15 V19 L14 10 C14.2 8.8 15.8 8.8 16 10 V17 L17.5 9.5 C17.8 8.3 19.4 8.5 19.3 9.8 L18.3 17.5 L20.5 11.5 C21 10.4 22.4 11 22 12.2 L19.5 22 C18.8 25 16.6 26.5 14 26.5 Z" fill={accent} fillOpacity="0.3" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M7 12 Q5 9 7 6 M24 10 Q26 7 24 4" fill="none" stroke={accent} strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      );
+    case 'flex':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="16" cy="9" r="3.4" fill="#e2e8f0" stroke={accent} strokeWidth="1.4" />
+          <path d="M6 15 L9 9 L12 14 L20 14 L23 9 L26 15" fill="none" stroke={accent} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M12 14 L13 24 H19 L20 14" fill={accent} fillOpacity="0.3" stroke={accent} strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'pushups':
+    default:
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="24" cy="14" r="3.2" fill="#e2e8f0" stroke={accent} strokeWidth="1.4" />
+          <path d="M5 23 L13 18 L22 16" fill="none" stroke={accent} strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M20 17 V24 M11 19 V24" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="4" y1="25" x2="28" y2="25" stroke="#64748b" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+  }
+};
+

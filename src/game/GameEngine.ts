@@ -97,10 +97,13 @@ import {
   type PetRig,
 } from './characters.ts';
 import {
-  DEFAULT_SAMPLE_SOLDIER_GLB_URL,
   GlbBotAnimator,
   GlbCharacterController,
+  GlbPetAnimator,
+  hasCachedPetGlbTemplate,
   hasCachedSampleGltfTemplate,
+  onGlbTemplatesReady,
+  preloadAllGlbTemplates,
   type GlbAvatarState,
 } from './glbCharacter.ts';
 import { getVehicleSeatLocalOffsets, type VehicleRig } from './vehicles.ts';
@@ -341,6 +344,8 @@ interface LocalBotState extends RemoteActorState {
 interface PooledRigSlot {
   rig: CharacterRig;
   glbBot?: GlbBotAnimator | null;
+  glbCreatureId?: CreatureId;
+  glbOutfitSkin?: string;
   assignedActorId: string | null;
   curX: number;
   curY: number;
@@ -433,6 +438,7 @@ export class GameEngine {
 
   private localRig!: CharacterRig;
   private glbController: GlbCharacterController | null = null;
+  private unsubGlbReady: (() => void) | null = null;
   private lobbyGarageRig: VehicleRig | null = null;
   private lobbyGarageKind: VehicleKind | null = null;
   private lobbyShowcaseGroup?: THREE.Group;
@@ -1086,7 +1092,14 @@ export class GameEngine {
       this.callbacks.onGlbAvatarChange?.(state);
     });
     this.localRig.root.add(this.glbController.root);
-    void this.loadSampleSoldierGlb();
+    this.syncGlbLoadout();
+    void preloadAllGlbTemplates();
+    this.unsubGlbReady = onGlbTemplatesReady(() => {
+      if (this.disposed) return;
+      this.syncGlbLoadout();
+      this.rebuildPetRigs();
+      this.localRig?.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
+    });
 
     // 3D Lobby Showcase Mountain Overlook Road Pad (clear of Shimla Church colliders & grounded on plaza pad)
     const pedGroup = new THREE.Group();
@@ -1721,23 +1734,48 @@ export class GameEngine {
     }
   }
 
+  private createBestPetRig(
+    petId: Exclude<PetId, 'none'>,
+    variantId: PetVariantId,
+    castShadow: boolean
+  ): PetRig {
+    if (hasCachedPetGlbTemplate(petId)) {
+      const glbPet = new GlbPetAnimator(petId, variantId, castShadow);
+      let lastTime = 0;
+      return {
+        petId,
+        root: glbPet.root,
+        setVariant: (v) => glbPet.setVariant(v),
+        animate: (timeSec, anim, speedNorm = 0) => {
+          const dt = lastTime > 0 ? Math.min(0.06, Math.max(0.001, timeSec - lastTime)) : 0.016;
+          lastTime = timeSec;
+          glbPet.animate(dt, timeSec, anim, speedNorm);
+        },
+        dispose: () => glbPet.dispose(),
+      };
+    }
+    return createPetRig(petId, variantId, castShadow);
+  }
+
   private rebuildPetRigs(): void {
     if (!this.scene) return;
     if (this.lobbyPetRig) {
       this.scene.remove(this.lobbyPetRig.root);
+      this.lobbyPetRig.dispose?.();
       this.lobbyPetRig = null;
     }
     if (this.inGamePetRig) {
       this.scene.remove(this.inGamePetRig.root);
+      this.inGamePetRig.dispose?.();
       this.inGamePetRig = null;
     }
     if (this.localPet !== 'none') {
       const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
-      this.lobbyPetRig = createPetRig(this.localPet, this.localPetVariant, !isLite);
-      this.lobbyPetRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby';
+      this.lobbyPetRig = this.createBestPetRig(this.localPet, this.localPetVariant, !isLite);
+      this.lobbyPetRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby' && !this.lobbyGarageRig?.root.visible;
       this.scene.add(this.lobbyPetRig.root);
 
-      this.inGamePetRig = createPetRig(this.localPet, this.localPetVariant, false);
+      this.inGamePetRig = this.createBestPetRig(this.localPet, this.localPetVariant, false);
       this.inGamePetRig.root.visible = false;
       this.scene.add(this.inGamePetRig.root);
     }
@@ -2059,13 +2097,37 @@ export class GameEngine {
     };
   }
 
+  private syncGlbLoadout(): void {
+    if (!this.glbController) return;
+    const isMatchActive = this.mode === 'playing';
+    const armed = isMatchActive ? this.getArmedWeapon() : this.weapon;
+    const effectiveWeapon: WeaponId = armed ?? this.weapon;
+    const lobbyHelm =
+      this.localCreature === 'survivor_classic' ||
+      this.localEquippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet
+        ? 3
+        : 0;
+    const lobbyBag = this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0;
+
+    this.glbController.setLoadout({
+      creatureId: this.localCreature,
+      skinId: this.localSkin,
+      equippedSkins: this.localEquippedSkins,
+      weaponId: effectiveWeapon,
+      unarmed: isMatchActive && armed === null,
+      attachments: this.attachments,
+      vestLevel: isMatchActive ? this.vestLevel : 0,
+      helmetLevel: isMatchActive ? this.helmetLevel : lobbyHelm,
+      bagLevel: isMatchActive ? this.bagLevel : lobbyBag,
+    });
+  }
+
   public async loadSampleSoldierGlb(): Promise<boolean> {
     if (!this.glbController) return false;
-    return this.glbController.loadFromUrl(
-      DEFAULT_SAMPLE_SOLDIER_GLB_URL,
-      'Soldier.glb',
-      true
-    );
+    await preloadAllGlbTemplates();
+    this.glbController.useBuiltinOperator();
+    this.syncGlbLoadout();
+    return this.glbController.hasActiveModel();
   }
 
   public async uploadCustomGlbFile(file: File): Promise<boolean> {
@@ -2075,6 +2137,7 @@ export class GameEngine {
 
   public useBuiltinOperatorAvatar(): void {
     this.glbController?.useBuiltinOperator();
+    this.syncGlbLoadout();
   }
 
   public toggleGlbFlip(): void {
@@ -2119,9 +2182,6 @@ export class GameEngine {
     this.localCreature = creatureId;
     if (equippedSkins) {
       this.localEquippedSkins = normalizeEquippedSkins(equippedSkins);
-    }
-    if (characterLookChanged && this.glbController?.getState().sourceType !== 'custom') {
-      this.glbController?.useBuiltinOperator();
     }
     if (attachments) {
       this.attachments = { ...attachments };
@@ -2170,6 +2230,7 @@ export class GameEngine {
         this.triggerEquipFlourish();
       }
     }
+    this.syncGlbLoadout();
   }
 
   private applyLobbyGearLevels(): void {
@@ -2179,6 +2240,7 @@ export class GameEngine {
       this.localEquippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet;
     const showBag = this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0;
     this.localRig.setGearLevels(0, showHelm ? 3 : 0, showBag, false);
+    this.syncGlbLoadout();
   }
 
   private getRenderedTerrainHeightAt(x: number, z: number): number {
@@ -2551,6 +2613,7 @@ export class GameEngine {
     }
 
     this.mode = 'playing';
+    this.syncGlbLoadout();
     this.emitHudNow();
   }
 
@@ -2659,15 +2722,14 @@ export class GameEngine {
       Manali: ['snowmobile', 'thar', 'snowbike'],
       LahaulSpiti: ['snowmobile', 'zima', 'utv'],
       Kinnaur: ['thar', 'quad_atv', 'uaz_closed'],
-      Kangra: ['uaz_open', 'mirado', 'motorcycle'],
-      Dharamshala: ['dacia', 'coupe_rb', 'scooter'],
+      Kangra: ['uaz_open', 'mirado', 'dacia', 'coupe_rb'],
       Chamba: ['horse', 'mountain_bike', 'uaz_soft'],
       Mandi: ['pickup_open', 'tukshai', 'airboat'],
-      Sujanpur: ['thar', 'moto_sidecar', 'bicycle_2seat'],
-      Hamirpur: ['rony', 'pickup_closed', 'buggy'],
+      Hamirpur: ['thar', 'rony', 'pickup_closed', 'moto_sidecar'],
       Bilaspur: ['airboat', 'mini_bus', 'utv'],
       Una: ['monster_truck', 'mirado_open', 'dacia'],
       Solan: ['buggy', 'motorcycle', 'quad_atv'],
+      Sirmaur: ['buggy', 'thar', 'scooter'],
     };
 
     let idx = 0;
@@ -3581,6 +3643,9 @@ export class GameEngine {
     if (this.isOffline || this.mode !== 'playing') return;
     const prevPhase = this.matchPhase;
     this.matchMode = snapshot.mode;
+    if (snapshot.modeVariant) this.modeVariant = snapshot.modeVariant;
+    if (typeof snapshot.tdmBlueScore === 'number') this.tdmBlueScore = snapshot.tdmBlueScore;
+    if (typeof snapshot.tdmRedScore === 'number') this.tdmRedScore = snapshot.tdmRedScore;
     if (snapshot.matchTierName) this.matchTierName = snapshot.matchTierName;
     this.matchPhase = snapshot.matchPhase;
     this.phaseTimerSec = snapshot.phaseCountdownSec;
@@ -3619,27 +3684,48 @@ export class GameEngine {
     snapshot.vehicles?.forEach((v) => this.upsertVehicle(v));
     snapshot.doors?.forEach((ds) => this.syncDoorFromServer(ds.id, ds.open));
 
+    const isTdmMode = this.modeVariant.startsWith('tdm_');
     const me = snapshot.actors.find((a) => a.id === this.localPlayerId);
     if (!me && this.alive) {
-      this.hp = 0;
-      this.alive = false;
-      this.mode = 'ended';
-      this.callbacks.onMatchEnd(
-        this.buildMatchEndResult(
-          false,
-          snapshot.aliveCount + 1,
-          snapshot.winnerName ?? 'Himachal Survivor',
-          false,
-          snapshot
-        )
-      );
-      return;
+      if (isTdmMode && snapshot.phase !== 'ended') {
+        this.hp = 0;
+        this.alive = false;
+        this.knocked = false;
+        this.tdmRespawnSec = 3.0;
+      } else if (!isTdmMode) {
+        this.hp = 0;
+        this.alive = false;
+        this.mode = 'ended';
+        this.callbacks.onMatchEnd(
+          this.buildMatchEndResult(
+            false,
+            snapshot.aliveCount + 1,
+            snapshot.winnerName ?? 'Himachal Survivor',
+            false,
+            snapshot
+          )
+        );
+        return;
+      }
     }
     if (prevPhase !== 'plane' && snapshot.matchPhase === 'plane') {
       this.planeRenderX = snapshot.planeX;
       this.planeRenderZ = snapshot.planeZ;
     }
     if (me) {
+      if (isTdmMode && !this.alive && me.alive) {
+        this.alive = true;
+        this.hp = me.hp;
+        this.knocked = false;
+        this.px = me.x;
+        this.py = me.y;
+        this.visualPy = me.y;
+        this.pz = me.z;
+        this.tdmRespawnSec = 0;
+        this.localRig.setKnockState(false);
+        this.mags = this.buildFullMagMap();
+        this.reserveAmmo = 400;
+      }
       const recentLocalHeal = performance.now() - this.lastLocalHealMs < 650;
       this.hp = me.knocked
         ? me.hp
@@ -3694,13 +3780,23 @@ export class GameEngine {
 
     if (snapshot.phase === 'ended' && this.mode === 'playing') {
       const winner = snapshot.actors.find((a) => a.id === snapshot.winnerId);
-      const teamWon = winner ? winner.teamId === this.localTeamId : false;
+      const teamWon = isTdmMode
+        ? (this.localTeamId === 'team_player' ? this.tdmBlueScore >= this.tdmRedScore : this.tdmRedScore > this.tdmBlueScore)
+        : winner
+        ? winner.teamId === this.localTeamId
+        : false;
+      this.mode = 'ended';
+      const res = this.buildMatchEndResult(
+        teamWon,
+        teamWon ? 1 : isTdmMode ? 2 : snapshot.aliveCount + 1,
+        snapshot.winnerName ?? this.localName,
+        isTdmMode,
+        snapshot
+      );
       if (teamWon) {
-        this.mode = 'ended';
-        const res = this.buildMatchEndResult(true, 1, snapshot.winnerName ?? this.localName, false, snapshot);
         this.showVictoryPodium(res.winningTeam ?? []);
-        this.callbacks.onMatchEnd(res);
       }
+      this.callbacks.onMatchEnd(res);
     }
   }
 
@@ -4264,6 +4360,7 @@ export class GameEngine {
       this.localRig.setUnarmed(true);
       this.reloadTimerMs = 0;
       this.scoped = false;
+      this.syncGlbLoadout();
       gameAudio.playUiClick();
       this.emitHudNow();
       return;
@@ -4274,6 +4371,7 @@ export class GameEngine {
       this.localRig.setUnarmed(true);
       this.reloadTimerMs = 0;
       this.scoped = false;
+      this.syncGlbLoadout();
       this.emitHudNow();
       return;
     }
@@ -4288,6 +4386,7 @@ export class GameEngine {
       { drawDrop: -0.14, drawTilt: -0.34 },
       { drawDrop: 0, drawTilt: 0, duration: 0.28, ease: 'back.out(1.7)', overwrite: 'auto' }
     );
+    this.syncGlbLoadout();
     gameAudio.playUiClick();
     this.emitHudNow();
   }
@@ -4738,6 +4837,7 @@ export class GameEngine {
     this.reserveAmmo = Math.min(500, this.reserveAmmo + 120);
     this.mags[rewardWeapon] = this.getEffectiveMagSize(rewardWeapon);
     this.localRig.setGearLevels(3, 3, 3, true);
+    this.syncGlbLoadout();
 
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'airdrop:claim', dropId: drop.id });
@@ -4928,6 +5028,7 @@ export class GameEngine {
         }
       }
     }
+    this.syncGlbLoadout();
   }
 
   private equipPickedUpWeapon(picked: WeaponId): void {
@@ -5152,23 +5253,65 @@ export class GameEngine {
       this.py + (this.posture === 'prone' ? 0.55 : this.posture === 'crouch' ? 1.05 : 1.45);
     const playerEyeZ = this.pz - sinY * (this.peekLean * 0.48);
 
+    // Stage 1: Find exact crosshair convergence point along center camera ray
+    this.camera.getWorldDirection(_rayDir);
+    const camPlayerT = Math.max(
+      0,
+      (playerEyeX - _rayOrig.x) * _rayDir.x +
+        (playerEyeY - _rayOrig.y) * _rayDir.y +
+        (playerEyeZ - _rayOrig.z) * _rayDir.z
+    );
+    const obstacleMinT = isFppGround || this.scoped ? 0.08 : Math.max(0.08, camPlayerT + 0.12);
+    const centerObsDist = this.raycastWorldObstacle(
+      _rayOrig.x,
+      _rayOrig.y,
+      _rayOrig.z,
+      _rayDir.x,
+      _rayDir.y,
+      _rayDir.z,
+      spec.range + obstacleMinT,
+      obstacleMinT
+    );
+    const enemyList = this.isOffline ? this.offlineBots : this.remoteActors;
+    let centerEnemyDist = centerObsDist;
+    for (const a of enemyList) {
+      if (!a.alive || a.inPlane || a.inVehicleId || a.teamId === this.localTeamId) continue;
+      _v3.set(a.x, a.y + (a.posture === 'prone' || a.knocked ? 0.38 : a.posture === 'crouch' ? 0.92 : 1.28), a.z);
+      const toT = _v1.copy(_v3).sub(_rayOrig);
+      const proj = toT.dot(_rayDir);
+      if (proj > obstacleMinT && proj < centerEnemyDist && toT.lengthSq() - proj * proj < 0.78 * 0.78) {
+        centerEnemyDist = proj;
+      }
+    }
+    const aimPointX = _rayOrig.x + _rayDir.x * centerEnemyDist;
+    const aimPointY = _rayOrig.y + _rayDir.y * centerEnemyDist;
+    const aimPointZ = _rayOrig.z + _rayDir.z * centerEnemyDist;
+
+    const isMoving =
+      Math.hypot(this.mobileMoveX, this.mobileMoveZ) > 0.12 ||
+      this.heldKeys.has('KeyW') ||
+      this.heldKeys.has('KeyA') ||
+      this.heldKeys.has('KeyS') ||
+      this.heldKeys.has('KeyD');
+    const moveSpreadMult = isMoving && !this.scoped ? 1.24 : 1.0;
+
     for (let p = 0; p < pellets; p++) {
-      this.camera.getWorldDirection(_rayDir);
-      const spread = (this.scoped ? spec.spread * 0.22 : spec.spread) * recoilMult * postureMult;
+      // Stage 2: Cast from player eye/muzzle convergence toward exact crosshair target with crisp ADS precision
+      _rayOrig.set(playerEyeX, playerEyeY, playerEyeZ);
+      _rayDir.set(aimPointX - playerEyeX, aimPointY - playerEyeY, aimPointZ - playerEyeZ);
+      if (_rayDir.lengthSq() < 0.0001) {
+        this.camera.getWorldDirection(_rayDir);
+      } else {
+        _rayDir.normalize();
+      }
+      const spread =
+        (this.scoped ? spec.spread * 0.08 : spec.spread * 0.42) * recoilMult * postureMult * moveSpreadMult;
       _rayDir.x += (Math.random() - 0.5) * spread;
       _rayDir.y += (Math.random() - 0.5) * spread;
       _rayDir.z += (Math.random() - 0.5) * spread;
       _rayDir.normalize();
 
-      const camPlayerT = Math.max(
-        0,
-        (playerEyeX - _rayOrig.x) * _rayDir.x +
-          (playerEyeY - _rayOrig.y) * _rayDir.y +
-          (playerEyeZ - _rayOrig.z) * _rayDir.z
-      );
-      const obstacleMinT = isFppGround || this.scoped ? 0.08 : Math.max(0.08, camPlayerT + 0.12);
-      const targetMinT = isFppGround || this.scoped ? 0.08 : Math.max(0.08, camPlayerT - 0.65);
-
+      const targetMinT = 0.08;
       const obstacleDist = this.raycastWorldObstacle(
         _rayOrig.x,
         _rayOrig.y,
@@ -5176,8 +5319,8 @@ export class GameEngine {
         _rayDir.x,
         _rayDir.y,
         _rayDir.z,
-        spec.range + obstacleMinT,
-        obstacleMinT
+        spec.range,
+        targetMinT
       );
 
       let hitId: string | null = null;
@@ -5186,9 +5329,8 @@ export class GameEngine {
       let isHeadshot = false;
       let hitDummy = false;
 
-      const enemyList = this.isOffline ? this.offlineBots : this.remoteActors;
-      const bodyRadius = this.settings.basic.aimAssist ? 0.88 : 0.72;
-      const headRadius = this.settings.basic.aimAssist ? 0.54 : 0.45;
+      const bodyRadius = this.settings.basic.aimAssist ? 0.84 : 0.68;
+      const headRadius = this.settings.basic.aimAssist ? 0.5 : 0.4;
       const bodyConeSq = bodyRadius * bodyRadius;
       const headConeSq = headRadius * headRadius;
 
@@ -5736,16 +5878,32 @@ export class GameEngine {
       if (!slot) return;
       const off = offsets[idx];
       slot.assignedActorId = m.id;
-      slot.rig.setAppearance(m.skinId ?? 'default', m.creatureId ?? 'commando', m.equippedSkins);
+      const cid = m.creatureId ?? 'commando';
+      slot.rig.setAppearance(m.skinId ?? 'default', cid, m.equippedSkins);
       slot.rig.setPosture('stand');
       slot.rig.setKnockState(false);
       slot.rig.setParachuteOpen(false);
       slot.rig.setLobbyPose(true);
-      slot.rig.setGearLevels(0, m.creatureId === 'survivor_classic' ? 3 : 0, 0, false);
+      slot.rig.setGearLevels(0, cid === 'survivor_classic' ? 3 : 0, 0, false);
       slot.rig.setTeamMarker(true, false);
       slot.rig.root.visible = true;
       slot.rig.root.position.set(px + off.x, py + off.y, pz + off.z);
       slot.rig.root.rotation.y = idx === 0 ? 0.18 : idx === 1 ? -0.18 : 0.28;
+      if (hasCachedSampleGltfTemplate()) {
+        if (!slot.glbBot || slot.glbCreatureId !== cid) {
+          if (slot.glbBot) {
+            slot.rig.root.remove(slot.glbBot.root);
+            slot.glbBot.dispose();
+          }
+          slot.glbBot = new GlbBotAnimator(this.settings.shadowsEnabled, cid, m.equippedSkins);
+          slot.glbCreatureId = cid;
+          slot.glbOutfitSkin = m.equippedSkins?.outfit ?? '';
+          slot.rig.root.add(slot.glbBot.root);
+        }
+        slot.glbBot.setAppearance(cid, m.equippedSkins, 'm416lite', 0, cid === 'survivor_classic' ? 3 : 0, 0);
+        slot.glbBot.root.visible = true;
+        slot.rig.setProceduralBodyVisible?.(false);
+      }
     });
   }
 
@@ -6121,13 +6279,32 @@ export class GameEngine {
         : Math.min(1, (moveDist / Math.max(dt, 0.001)) / 6.5);
 
       const useGlbBot = hasCachedSampleGltfTemplate();
-      if (useGlbBot && !slot.glbBot) {
+      const targetCreature: CreatureId = actor.creatureId ?? 'commando';
+      const targetOutfit = actor.equippedSkins?.outfit ?? '';
+      if (useGlbBot && (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit)) {
+        if (slot.glbBot) {
+          slot.rig.root.remove(slot.glbBot.root);
+          slot.glbBot.dispose();
+        }
         const isLiteBot = this.settings.quality === 'lite' || this.isSoftwareGl;
-        slot.glbBot = new GlbBotAnimator(!isLiteBot && this.settings.shadowsEnabled);
+        slot.glbBot = new GlbBotAnimator(!isLiteBot && this.settings.shadowsEnabled, targetCreature, actor.equippedSkins);
+        slot.glbCreatureId = targetCreature;
+        slot.glbOutfitSkin = targetOutfit;
         slot.rig.root.add(slot.glbBot.root);
       }
       if (slot.glbBot && useGlbBot) {
         slot.rig.setProceduralBodyVisible?.(false);
+        slot.glbBot.setAppearance(
+          targetCreature,
+          actor.equippedSkins,
+          actor.weapon,
+          actor.vestLevel ?? 0,
+          actor.helmetLevel ?? 0,
+          actor.teamId === this.localTeamId ? 1 : 0
+        );
+        const recentGunPing = this.gunfirePings.find(
+          (gp) => gp.id === actor.id && gp.expiresAt - this.elapsedSec > 1.2
+        );
         slot.glbBot.root.visible = true;
         slot.glbBot.update(dt, {
           speedNorm,
@@ -6135,6 +6312,9 @@ export class GameEngine {
           posture: actor.posture ?? 'stand',
           parachuting: actor.parachuting,
           peekLean: actor.peekLean,
+          isShooting: Boolean(recentGunPing),
+          activeEmote: actor.activeEmote ?? null,
+          timeSec: this.elapsedSec,
         });
       } else {
         slot.rig.setProceduralBodyVisible?.(true);
@@ -6173,6 +6353,7 @@ export class GameEngine {
             this.activeEmote = null;
             this.emoteRemainSec = 0;
             this.localRig.setEmote?.(null);
+            this.emitHudNow();
           } else {
             this.localRig.setEmote?.(this.activeEmote, this.emoteElapsedSec);
           }
@@ -6194,6 +6375,10 @@ export class GameEngine {
           timeSec: this.elapsedSec,
           activeEmote: this.activeEmote,
           emotePhaseSec: this.emoteElapsedSec,
+          drawDrop: this.weaponSpringState.drawDrop,
+          drawTilt: this.weaponSpringState.drawTilt + this.weaponSpringState.inspectTilt,
+          recoilZ: this.weaponSpringState.recoilZ,
+          recoilPitch: this.weaponSpringState.recoilPitch,
         });
         this.localRig.gunGroup.rotation.set(
           0.24 + this.weaponSpringState.inspectTilt,
@@ -6294,9 +6479,26 @@ export class GameEngine {
         swimming: false,
         seated: false,
         peekLean: 0,
-        lobbyStance: true,
+        lobbyStance: false,
         timeSec: this.elapsedSec,
+        activeEmote: 'victory_dance',
+        emotePhaseSec: this.elapsedSec,
       });
+      for (const slot of this.rigPool) {
+        if (slot.rig.root.visible && slot.glbBot) {
+          slot.rig.setProceduralBodyVisible?.(false);
+          slot.glbBot.root.visible = true;
+          slot.glbBot.update(dt, {
+            speedNorm: 0,
+            knocked: false,
+            posture: 'stand',
+            parachuting: false,
+            peekLean: 0,
+            activeEmote: 'victory_dance',
+            timeSec: this.elapsedSec,
+          });
+        }
+      }
       if (this.inGamePetRig) {
         this.inGamePetRig.animate(this.elapsedSec, this.localPet === 'parrot' ? 'dance' : 'jump', 0.4);
       }
@@ -6659,21 +6861,21 @@ export class GameEngine {
         : this.parachuting
         ? 16
         : this.slideTimerSec > 0
-        ? 13.8
+        ? 11.4
         : this.knocked
-        ? 2.4
+        ? 1.9
         : this.posture === 'prone'
-        ? 2.9
+        ? 2.1
         : this.posture === 'crouch'
-        ? 4.8
+        ? 3.8
         : this.scoped
-        ? 4.0
+        ? 3.5
         : sprinting
-        ? 10.6
-        : 7.4;
+        ? 8.4
+        : 5.8;
       const moveSpeed =
         !this.freefalling && !this.parachuting && !this.knocked && this.boost >= 60
-          ? baseMoveSpeed * 1.12
+          ? baseMoveSpeed * 1.1
           : baseMoveSpeed;
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
@@ -6762,7 +6964,14 @@ export class GameEngine {
         }
       }
 
-      this.localRig.root.visible = this.perspective === 'tpp' || this.parachuting || this.freefalling;
+      const zoomedScopeOverlay =
+        this.scoped &&
+        !this.cantedActive &&
+        this.activeScope !== 'iron' &&
+        this.activeScope !== 'red_dot' &&
+        this.activeScope !== 'holo';
+      this.localRig.root.visible =
+        (this.perspective === 'tpp' && !zoomedScopeOverlay) || this.parachuting || this.freefalling;
       this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
       this.localRig.setSkydivingState(this.freefalling, this.parachuting);
       this.localRig.setPosture(this.posture);
@@ -6780,6 +6989,7 @@ export class GameEngine {
           this.activeEmote = null;
           this.emoteRemainSec = 0;
           this.localRig.setEmote?.(null);
+          this.emitHudNow();
         } else {
           this.emoteElapsedSec += dt;
           this.emoteRemainSec -= dt;
@@ -6787,6 +6997,7 @@ export class GameEngine {
             this.activeEmote = null;
             this.emoteRemainSec = 0;
             this.localRig.setEmote?.(null);
+            this.emitHudNow();
           } else {
             this.localRig.setEmote?.(this.activeEmote, this.emoteElapsedSec);
           }
@@ -6795,8 +7006,16 @@ export class GameEngine {
         this.localRig.setEmote?.(null);
       }
       this.localRig.animateStride(strideSpeedNorm, this.elapsedSec);
+      const glbSpeedNorm =
+        this.freefalling || this.parachuting
+          ? 0.25
+          : this.knocked || this.posture === 'prone'
+          ? len * 0.35
+          : sprinting
+          ? len
+          : Math.min(0.42, len * 0.55);
       this.glbController?.update(dt, {
-        speedNorm: this.freefalling || this.parachuting ? 0.25 : strideSpeedNorm,
+        speedNorm: glbSpeedNorm,
         isShooting: this.muzzleTimer > 0 || isFiringNow,
         posture: this.posture,
         knocked: this.knocked,
@@ -6809,6 +7028,10 @@ export class GameEngine {
         timeSec: this.elapsedSec,
         activeEmote: this.activeEmote,
         emotePhaseSec: this.emoteElapsedSec,
+        recoilZ: this.weaponSpringState.recoilZ,
+        recoilPitch: this.weaponSpringState.recoilPitch,
+        drawDrop: this.weaponSpringState.drawDrop,
+        drawTilt: this.weaponSpringState.drawTilt,
       });
       this.localRig.gunGroup.position.y += this.weaponSpringState.drawDrop;
       this.localRig.gunGroup.position.z = 0.32 + this.weaponSpringState.recoilZ;
@@ -7644,11 +7867,11 @@ export class GameEngine {
         ? this.peekLean * 0.44
         : this.scoped
         ? this.peekLean < 0
-          ? THREE.MathUtils.lerp(0.42, -0.78, -this.peekLean)
-          : 0.42 + this.peekLean * 0.48
+          ? THREE.MathUtils.lerp(0.52, -0.92, -this.peekLean)
+          : 0.52 + this.peekLean * 0.56
         : this.peekLean < 0
-        ? THREE.MathUtils.lerp(0.72, -1.06, -this.peekLean)
-        : 0.72 + this.peekLean * 0.62;
+        ? THREE.MathUtils.lerp(0.74, -1.16, -this.peekLean)
+        : 0.74 + this.peekLean * 0.68;
     const camHeight = this.inPlane
       ? 5.5
       : this.freefalling
@@ -7684,7 +7907,7 @@ export class GameEngine {
     let desiredCamY = anchorY + camHeight - Math.sin(this.pitch) * camDist + shakeY;
 
     // Peek & shoulder camera raycast anti-clip clamp against OBB + AABB walls/rocks BEFORE floor clamp
-    if (!this.inPlane && !this.freefalling && !this.parachuting) {
+    if (!this.inPlane && !this.freefalling && !this.parachuting && !isFppGround) {
       const headX = anchorX + cosY * (this.peekLean * 0.34);
       const headY = anchorY + camHeight;
       const headZ = anchorZ - sinY * (this.peekLean * 0.34);
@@ -7695,7 +7918,8 @@ export class GameEngine {
       if (cLen > 0.25) {
         const hitDist = this.raycastWorldObstacle(headX, headY, headZ, cdx / cLen, cdy / cLen, cdz / cLen, cLen);
         if (hitDist < cLen) {
-          const safeRatio = Math.max(0.28, (hitDist - 0.24) / cLen);
+          const minCamClearance = this.scoped ? 0.64 : 0.86;
+          const safeRatio = Math.max(Math.min(0.95, minCamClearance / cLen), (hitDist - 0.24) / cLen);
           desiredCamX = headX + cdx * safeRatio;
           desiredCamY = headY + cdy * safeRatio;
           desiredCamZ = headZ + cdz * safeRatio;
@@ -7760,6 +7984,7 @@ export class GameEngine {
           posture: this.posture,
           inVehicleId: this.activeVehicleId,
           weapon: this.weapon,
+          activeEmote: this.activeEmote,
         });
       }
     }
@@ -7973,6 +8198,7 @@ export class GameEngine {
       this.helmetLevel = res.nextHelmetLevel;
       this.helmetHp = res.nextHelmetHp;
       this.localRig.setGearLevels(this.vestLevel, this.helmetLevel, this.bagLevel, this.hasScope4x);
+      this.syncGlbLoadout();
     }
     this.hp = Math.max(0, this.hp - dealtDmg);
     this.cameraShake = Math.max(this.cameraShake, 0.24);
@@ -8563,8 +8789,16 @@ export class GameEngine {
     this.previewRenderTarget?.dispose();
     this.previewRenderTarget = null;
     this.mapPreviewCache.clear();
-    if (this.lobbyPetRig) this.scene?.remove(this.lobbyPetRig.root);
-    if (this.inGamePetRig) this.scene?.remove(this.inGamePetRig.root);
+    if (this.lobbyPetRig) {
+      this.scene?.remove(this.lobbyPetRig.root);
+      this.lobbyPetRig.dispose?.();
+    }
+    if (this.inGamePetRig) {
+      this.scene?.remove(this.inGamePetRig.root);
+      this.inGamePetRig.dispose?.();
+    }
+    this.unsubGlbReady?.();
+    this.unsubGlbReady = null;
     for (const slot of this.rigPool) {
       slot.glbBot?.dispose();
     }

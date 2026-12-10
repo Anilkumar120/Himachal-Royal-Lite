@@ -49,7 +49,7 @@ import {
   type PetId,
   type PlayerProfile,
 } from '../shared/types.ts';
-import { PetPortraitIcon } from './GameItemIcons.tsx';
+import { EmoteIcon, PetPortraitIcon } from './GameItemIcons.tsx';
 import type { LiveWeatherState } from '../shared/weather.ts';
 
 function getLobbyReliefFallback(variant: GameModeVariant, zone: HimachalDistrict): string {
@@ -103,6 +103,7 @@ interface LobbyHudProps {
   onUseBuiltinHero?: () => void;
   onToggleGlbFlip?: () => void;
   onPlayEmote?: (emoteId: EmoteId) => void;
+  activeEmote?: EmoteId | null;
 }
 
 export const LobbyHud: React.FC<LobbyHudProps> = ({
@@ -141,6 +142,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onUseBuiltinHero,
   onToggleGlbFlip,
   onPlayEmote,
+  activeEmote,
 }) => {
   const dragPointerRef = useRef<number | null>(null);
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -677,20 +679,20 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                     <button
                       type="button"
                       onClick={onUseBuiltinHero}
-                      title="Switch back to built-in procedural operator"
+                      title="Reset back to active creature GLB preset"
                       className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 transition hover:bg-slate-700 hover:text-amber-300"
                     >
-                      Built-in
+                      Preset .GLB
                     </button>
                   </>
                 ) : (
                   <button
                     type="button"
                     onClick={onUseSampleSoldierGlb}
-                    title={glbAvatarState.errorMessage || 'Load default Soldier.glb sample model'}
+                    title={glbAvatarState.errorMessage || 'Load Creature .GLB 3D model'}
                     className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-sky-300 transition hover:bg-slate-700"
                   >
-                    Soldier .GLB
+                    Creature .GLB
                   </button>
                 )}
                 {glbAvatarState.errorMessage &&
@@ -703,8 +705,19 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               </div>
             )}
             <div className="relative">
+              {activeEmote && (() => {
+                const activeSpec = EMOTE_CATALOG.find((e) => e.id === activeEmote) ?? EMOTE_CATALOG[0];
+                return (
+                  <div className="mb-1.5 flex items-center gap-1.5 rounded-full border border-amber-400/80 bg-slate-950/92 px-2.5 py-1 shadow-xl backdrop-blur-sm">
+                    <EmoteIcon emoteId={activeEmote} className="h-5 w-5 animate-bounce" />
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      {activeSpec.shortLabel}
+                    </span>
+                  </div>
+                );
+              })()}
               {emoteMenuOpen && (
-                <div className="absolute bottom-full right-0 mb-1.5 flex w-56 flex-wrap gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
+                <div className="absolute bottom-full right-0 mb-1.5 flex w-60 flex-wrap gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
                   <div className="w-full px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
                     Emotes · Hero &amp; Pet
                   </div>
@@ -716,12 +729,13 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                         onPlayEmote?.(em.id);
                         setEmoteMenuOpen(false);
                       }}
-                      className="flex flex-1 min-w-[78px] items-center justify-center gap-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[9.5px] font-extrabold uppercase text-slate-100 transition hover:border-amber-400 hover:bg-amber-500/20 hover:text-amber-300"
+                      className={`flex flex-1 min-w-[82px] items-center justify-start gap-1.5 rounded border px-2 py-1.5 text-[9.5px] font-extrabold uppercase transition ${
+                        activeEmote === em.id
+                          ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                          : 'border-slate-700 bg-slate-900 text-slate-100 hover:border-amber-400 hover:bg-amber-500/20 hover:text-amber-300'
+                      }`}
                     >
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: em.accentHex }}
-                      />
+                      <EmoteIcon emoteId={em.id} className="h-5 w-5 shrink-0" />
                       <span className="truncate">{em.shortLabel}</span>
                     </button>
                   ))}
@@ -731,7 +745,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 type="button"
                 onClick={() => setEmoteMenuOpen((v) => !v)}
                 className={`flex items-center gap-1 rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
-                  emoteMenuOpen
+                  emoteMenuOpen || activeEmote
                     ? 'border-amber-400 bg-amber-500 text-slate-950'
                     : 'border-slate-700/90 bg-slate-950/88 text-amber-300 hover:border-amber-400'
                 }`}

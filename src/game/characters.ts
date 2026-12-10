@@ -3731,6 +3731,7 @@ export interface PetRig {
   root: THREE.Group;
   setVariant: (variantId: PetVariantId) => void;
   animate: (timeSec: number, anim: PetAnimationState, speedNorm?: number) => void;
+  dispose?: () => void;
 }
 
 const cachedLeopardFurMap = new Map<string, THREE.CanvasTexture>();
@@ -4139,3 +4140,374 @@ export function createPetRig(
     },
   };
 }
+
+export interface WeaponVisualBundle {
+  group: THREE.Group;
+  muzzlePoint: THREE.Object3D;
+  setWeapon: (
+    weaponId: WeaponId,
+    attachments?: Partial<EquippedAttachments>,
+    gunTintHex?: number | null
+  ) => void;
+  setVisible: (visible: boolean) => void;
+  dispose: () => void;
+}
+
+export function createWeaponVisualBundle(castShadow = false): WeaponVisualBundle {
+  const group = new THREE.Group();
+  const gunBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.42,
+    metalness: 0.65,
+  });
+  const gunMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.34,
+    metalness: 0.84,
+  });
+  const magMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.52,
+    metalness: 0.45,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x7c3f18,
+    roughness: 0.68,
+    metalness: 0.14,
+  });
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.32,
+    metalness: 0.82,
+  });
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.2,
+    metalness: 0.92,
+  });
+
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.09, 0.36), gunBodyMat);
+  const lowerReceiver = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.046, 0.26), gunMetalMat);
+  lowerReceiver.position.set(0, -0.025, -0.03);
+  const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.056, 0.28), gunBodyMat);
+  handguard.position.set(0, 0.014, 0.26);
+  const upperRail = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.016, 0.54), gunMetalMat);
+  upperRail.position.set(0, 0.05, 0.11);
+  const pistolGrip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.125, 0.048), magMat);
+  pistolGrip.position.set(0, -0.078, -0.125);
+  pistolGrip.rotation.x = 0.32;
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.48, 10), gunMetalMat);
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.018, 0.45);
+  const muzzleBrake = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.075, 10), gunMetalMat);
+  muzzleBrake.rotation.x = Math.PI / 2;
+  muzzleBrake.position.set(0, 0.018, 0.69);
+
+  const stockTactical = new THREE.Group();
+  const bufTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.23, 8), gunMetalMat);
+  bufTube.rotation.x = Math.PI / 2;
+  bufTube.position.set(0, 0.018, -0.33);
+  const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, 0.085), magMat);
+  buttPad.position.set(0, -0.015, -0.44);
+  stockTactical.add(bufTube, buttPad);
+
+  const stockWood = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.28), woodMat);
+  stockWood.position.set(0, -0.025, -0.35);
+  stockWood.rotation.x = 0.15;
+
+  const woodForearm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.25), woodMat);
+  woodForearm.position.set(0, 0.01, 0.29);
+
+  const magStandard = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.16, 0.075), magMat);
+  magStandard.position.set(0, -0.095, 0.065);
+  magStandard.rotation.x = 0.15;
+
+  const magCurved = new THREE.Group();
+  const mc1 = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.11, 0.07), woodMat);
+  mc1.position.set(0, -0.075, 0.055);
+  mc1.rotation.x = 0.22;
+  const mc2 = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.11, 0.066), woodMat);
+  mc2.position.set(0, -0.16, 0.1);
+  mc2.rotation.x = 0.48;
+  magCurved.add(mc1, mc2);
+
+  const magDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.11, 12), gunBodyMat);
+  magDrum.rotation.z = Math.PI / 2;
+  magDrum.position.set(0.03, -0.085, 0.055);
+
+  const sniperScope = new THREE.Group();
+  const sTube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.3, 10), gunMetalMat);
+  sTube.rotation.x = Math.PI / 2;
+  const sFront = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.028, 0.07, 10), gunMetalMat);
+  sFront.rotation.x = Math.PI / 2;
+  sFront.position.z = 0.15;
+  sniperScope.add(sTube, sFront);
+  sniperScope.position.set(0, 0.1, 0.02);
+
+  const opticHolo = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.042, 0.075), gunMetalMat);
+  opticHolo.position.set(0, 0.092, 0.01);
+
+  const attSuppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.21, 10), magMat);
+  attSuppressor.rotation.x = Math.PI / 2;
+  attSuppressor.position.set(0, 0.022, 0.78);
+
+  const attForegrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.04), magMat);
+  attForegrip.position.set(0, -0.075, 0.28);
+
+  const pistolGroup = new THREE.Group();
+  const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.05, 0.22), gunBodyMat);
+  pSlide.position.set(0, 0.028, 0.055);
+  const pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.052), magMat);
+  pGrip.position.set(0, -0.07, -0.02);
+  pGrip.rotation.x = 0.24;
+  pistolGroup.add(pSlide, pGrip);
+
+  const meleeGroup = new THREE.Group();
+  const panHandle = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.026, 0.2), magMat);
+  panHandle.position.set(0, 0, 0.05);
+  const panDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.13, 0.032, 16), gunMetalMat);
+  panDisc.rotation.z = Math.PI / 2;
+  panDisc.position.set(0, 0.01, 0.28);
+  const bladeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.052, 0.34), bladeMat);
+  bladeMesh.position.set(0, 0.01, 0.26);
+  meleeGroup.add(panHandle, panDisc, bladeMesh);
+
+  const dp28Pan = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.04, 14), gunMetalMat);
+  dp28Pan.position.set(0, 0.088, 0.05);
+
+  const crossbowLimb = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.016, 6, 14, Math.PI * 0.85), brassMat);
+  crossbowLimb.rotation.x = Math.PI / 2;
+  crossbowLimb.rotation.z = -Math.PI * 0.42;
+  crossbowLimb.position.set(0, 0.02, 0.35);
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.position.set(0, 0.022, 0.74);
+
+  group.add(
+    receiver,
+    lowerReceiver,
+    handguard,
+    upperRail,
+    pistolGrip,
+    barrel,
+    muzzleBrake,
+    stockTactical,
+    stockWood,
+    woodForearm,
+    magStandard,
+    magCurved,
+    magDrum,
+    sniperScope,
+    opticHolo,
+    attSuppressor,
+    attForegrip,
+    pistolGroup,
+    meleeGroup,
+    dp28Pan,
+    crossbowLimb,
+    muzzlePoint
+  );
+
+  group.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) {
+      o.castShadow = castShadow;
+      o.receiveShadow = true;
+    }
+  });
+
+  const setWeapon = (
+    weaponId: WeaponId,
+    attachments?: Partial<EquippedAttachments>,
+    gunTintHex?: number | null
+  ) => {
+    const spec = WEAPON_SPECS[weaponId] ?? WEAPON_SPECS.m416lite;
+    gunBodyMat.color.set(gunTintHex != null ? gunTintHex : spec.color);
+    const cat = spec.category;
+    const isMelee = cat === 'Melee';
+    const isPistol = cat === 'Pistol' || weaponId === 'flare_gun' || weaponId === 'sawed_off';
+    const isLongGun = !isPistol && !isMelee;
+    const isSniper = cat === 'SR' || cat === 'DMR';
+    const isSmg = cat === 'SMG';
+    const isLmg = cat === 'LMG';
+    const isCrossbow = weaponId === 'crossbow' || weaponId === 'tactical_crossbow';
+    const isWood =
+      weaponId === 'akm47' ||
+      weaponId === 'kar98k' ||
+      weaponId === 'win94' ||
+      weaponId === 'mosin_nagant' ||
+      weaponId === 'sks' ||
+      weaponId === 'dp28' ||
+      weaponId === 'thompson' ||
+      weaponId === 's686' ||
+      weaponId === 's1897';
+
+    receiver.visible = isLongGun;
+    lowerReceiver.visible = isLongGun;
+    upperRail.visible = isLongGun && !isCrossbow;
+    pistolGrip.visible = isLongGun;
+    barrel.visible = isLongGun && !isCrossbow;
+    handguard.visible = isLongGun && !isWood && !isCrossbow;
+    woodForearm.visible = isLongGun && isWood;
+    stockTactical.visible = isLongGun && !isWood;
+    stockWood.visible = isLongGun && isWood;
+    crossbowLimb.visible = isCrossbow;
+    dp28Pan.visible = weaponId === 'dp28';
+
+    magCurved.visible =
+      isLongGun && (weaponId === 'akm47' || weaponId === 'beryl_m762' || weaponId === 'ace32' || weaponId === 'groza');
+    magDrum.visible = isLongGun && (isLmg && weaponId !== 'dp28');
+    magStandard.visible = isLongGun && !isCrossbow && !magCurved.visible && !magDrum.visible && !dp28Pan.visible;
+
+    pistolGroup.visible = isPistol;
+    meleeGroup.visible = isMelee;
+    panDisc.visible = weaponId === 'pan';
+    bladeMesh.visible = isMelee && weaponId !== 'pan';
+
+    const opt = attachments?.optic;
+    const hasHighScope =
+      isSniper || opt === 'scope_2x' || opt === 'scope_3x' || opt === 'scope_4x' || opt === 'scope_6x' || opt === 'scope_8x' || opt === 'scope_15x';
+    sniperScope.visible = isLongGun && hasHighScope;
+    opticHolo.visible = isLongGun && !hasHighScope && Boolean(opt);
+    const hasSup = attachments?.muzzle === 'suppressor' || Boolean(spec.suppressedByDefault);
+    attSuppressor.visible = isLongGun && !isCrossbow && hasSup;
+    muzzleBrake.visible = isLongGun && !isCrossbow && !hasSup;
+    attForegrip.visible = isLongGun && !isCrossbow && Boolean(attachments?.grip);
+
+    barrel.scale.set(1, isSniper ? 1.48 : isSmg ? 0.56 : isLmg ? 1.25 : 1.0, 1);
+    barrel.position.z = isSniper ? 0.56 : isSmg ? 0.32 : 0.44;
+    muzzleBrake.position.z = isSniper ? 0.87 : isSmg ? 0.52 : 0.69;
+    attSuppressor.position.z = isSniper ? 0.94 : isSmg ? 0.58 : 0.78;
+    muzzlePoint.position.set(0, 0.022, isMelee ? 0.34 : isPistol ? 0.24 : isSniper ? 0.92 : isSmg ? 0.5 : 0.74);
+  };
+
+  setWeapon('m416lite');
+
+  return {
+    group,
+    muzzlePoint,
+    setWeapon,
+    setVisible: (v) => {
+      group.visible = v;
+    },
+    dispose: () => {
+      gunBodyMat.dispose();
+      gunMetalMat.dispose();
+      magMat.dispose();
+      woodMat.dispose();
+      brassMat.dispose();
+      bladeMat.dispose();
+      group.traverse((o) => {
+        const m = (o as THREE.Mesh).geometry;
+        if (m) m.dispose();
+      });
+    },
+  };
+}
+
+export interface TacticalGearBundle {
+  headAnchor: THREE.Group;
+  backAnchor: THREE.Group;
+  setGear: (opts: {
+    helmetLevel: number;
+    bagLevel: number;
+    helmetHex: number;
+    capHex: number;
+    bagHex: number;
+    accentHex: number;
+    showCap: boolean;
+    spetsnaz: boolean;
+  }) => void;
+  dispose: () => void;
+}
+
+export function createTacticalGearBundle(castShadow = false): TacticalGearBundle {
+  const headAnchor = new THREE.Group();
+  const backAnchor = new THREE.Group();
+
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.35 });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.24, metalness: 0.75 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.72, metalness: 0.08 });
+  const bagMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.74, metalness: 0.14 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38, metalness: 0.55 });
+
+  const helmetShell = new THREE.Mesh(
+    new THREE.SphereGeometry(0.145, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    helmetMat
+  );
+  helmetShell.position.set(0, 0.055, 0);
+  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.016, 8, 18), visorMat);
+  helmetRim.rotation.x = Math.PI / 2;
+  helmetRim.position.set(0, 0.032, 0);
+  const spetsnazVisor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.06), visorMat);
+  spetsnazVisor.position.set(0, 0.01, 0.135);
+  const helmetGroup = new THREE.Group();
+  helmetGroup.add(helmetShell, helmetRim, spetsnazVisor);
+
+  const capDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.125, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    capMat
+  );
+  capDome.position.set(0, 0.052, 0);
+  const capTrim = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.015, 6, 18), trimMat);
+  capTrim.rotation.x = Math.PI / 2;
+  capTrim.position.set(0, 0.05, 0);
+  const capVisor = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.012, 12, 1, false, -0.9, 1.8), capMat);
+  capVisor.position.set(0, 0.044, 0.065);
+  const capGroup = new THREE.Group();
+  capGroup.add(capDome, capTrim, capVisor);
+
+  headAnchor.add(helmetGroup, capGroup);
+
+  const packBody = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.36, 0.15), bagMat);
+  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.16), trimMat);
+  packFlap.position.set(0, 0.145, 0);
+  const bagGroup = new THREE.Group();
+  bagGroup.add(packBody, packFlap);
+  bagGroup.position.set(0, 0.02, -0.155);
+  backAnchor.add(bagGroup);
+
+  for (const grp of [headAnchor, backAnchor]) {
+    grp.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = castShadow;
+        o.receiveShadow = true;
+      }
+    });
+  }
+
+  return {
+    headAnchor,
+    backAnchor,
+    setGear: (opts) => {
+      helmetMat.color.setHex(opts.helmetHex);
+      capMat.color.setHex(opts.capHex);
+      bagMat.color.setHex(opts.bagHex);
+      trimMat.color.setHex(opts.accentHex);
+
+      helmetGroup.visible = opts.helmetLevel > 0;
+      const hs = 0.94 + opts.helmetLevel * 0.04;
+      helmetGroup.scale.setScalar(hs);
+      spetsnazVisor.visible = opts.helmetLevel >= 3 || opts.spetsnaz;
+
+      capGroup.visible = opts.helmetLevel === 0 && opts.showCap;
+
+      bagGroup.visible = opts.bagLevel > 0;
+      const bs = opts.bagLevel === 1 ? 0.86 : opts.bagLevel === 2 ? 1.04 : 1.22;
+      bagGroup.scale.setScalar(bs);
+    },
+    dispose: () => {
+      helmetMat.dispose();
+      visorMat.dispose();
+      capMat.dispose();
+      bagMat.dispose();
+      trimMat.dispose();
+      for (const grp of [headAnchor, backAnchor]) {
+        grp.traverse((o) => {
+          const g = (o as THREE.Mesh).geometry;
+          if (g) g.dispose();
+        });
+      }
+    },
+  };
+}
+

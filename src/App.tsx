@@ -31,6 +31,13 @@ import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
 import type { GlbAvatarState } from './game/glbCharacter.ts';
+import {
+  auth,
+  signInWithGooglePopup,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+  syncPlayerProfileToCloud,
+} from './firebase.ts';
 import { useOnlineStatus } from './hooks/useOnlineStatus.ts';
 import { requestAppFullscreen } from './utils/fullscreen.ts';
 import {
@@ -155,7 +162,7 @@ const INITIAL_HUD: HudSnapshot = {
   repairKits: 0,
   attachments: { ...DEFAULT_EQUIPPED_ATTACHMENTS },
   availableAttachments: [],
-  district: 'Sujanpur',
+  district: 'Hamirpur',
   matchMode: 'squad',
   playerLevel: 1,
   matchTierName: getMatchTierForLevel(1).name,
@@ -187,6 +194,7 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 const PROFILE_CACHE_KEY = 'himachal_profile_cache_v2';
+const AUTH_TOKEN_CACHE_KEY = 'himachal_auth_token_v1';
 const FACE_CACHE_KEY = 'himachal_player_face_v1';
 const SETTINGS_CACHE_KEY = 'himachal_game_settings_v2';
 const MISSIONS_CACHE_KEY = 'himachal_missions_v1';
@@ -216,17 +224,31 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const wsJoinedActorIdRef = useRef<string>('');
+  const oauthPopupPollRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
 
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(AUTH_TOKEN_CACHE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [sessionCheckDone, setSessionCheckDone] = useState(false);
   const [user, setUser] = useState<PlayerProfile | null>(() => {
     try {
       const raw = localStorage.getItem(PROFILE_CACHE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as PlayerProfile;
+      const legacyDistrict = (parsed.district as string) === 'Dharamshala'
+        ? 'Kangra'
+        : (parsed.district as string) === 'Sujanpur'
+        ? 'Hamirpur'
+        : parsed.district;
       return {
         ...parsed,
+        district: legacyDistrict,
         unlockedSkins: Array.from(
           new Set([...DEFAULT_UNLOCKED_SKINS, ...(parsed.unlockedSkins ?? [])])
         ),
@@ -346,10 +368,16 @@ export default function App() {
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
+    firebaseGoogleEnabled?: boolean;
     facebookConfigured: boolean;
     googleCallbackUrl: string;
+    googleCallbackUrls?: string[];
     facebookCallbackUrl: string;
   } | null>(null);
+  const [firebaseAuthState, setFirebaseAuthState] = useState<{
+    ready: boolean;
+    uid: string | null;
+  }>({ ready: false, uid: null });
   const [authError, setAuthError] = useState<string | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => {
     try {
@@ -363,6 +391,110 @@ export default function App() {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
   useEffect(() => {
+    return subscribeFirebaseAuth((next) => setFirebaseAuthState(next));
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (authToken) localStorage.setItem(AUTH_TOKEN_CACHE_KEY, authToken);
+      else localStorage.removeItem(AUTH_TOKEN_CACHE_KEY);
+    } catch {
+      // ignore
+    }
+  }, [authToken]);
+
+  useEffect(() => {
+    const safetyTimer = window.setTimeout(() => {
+      setSessionCheckDone(true);
+    }, 1800);
+    return () => window.clearTimeout(safetyTimer);
+  }, []);
+
+  const bootSessionVerifiedRef = useRef(false);
+  useEffect(() => {
+    if (!firebaseAuthState.ready || bootSessionVerifiedRef.current) return;
+    bootSessionVerifiedRef.current = true;
+    let cancelled = false;
+
+    const verifyExistingSession = async () => {
+      const storedToken = (() => {
+        try {
+          return localStorage.getItem(AUTH_TOKEN_CACHE_KEY);
+        } catch {
+          return authToken;
+        }
+      })();
+
+      if (!navigator.onLine) {
+        if (!cancelled) setSessionCheckDone(true);
+        return;
+      }
+
+      if (storedToken) {
+        try {
+          const res = await fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${storedToken}` },
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { user?: PlayerProfile };
+            if (!cancelled && data.user) {
+              setAuthToken(storedToken);
+              setUser(data.user);
+              setSelectedZone(data.user.district);
+              setSessionCheckDone(true);
+              return;
+            }
+          }
+        } catch {
+          // try Firebase fallback below
+        }
+      }
+
+      const fbUser = auth.currentUser;
+      if (fbUser) {
+        try {
+          const idToken = await fbUser.getIdToken();
+          const res = await fetch('/api/auth/firebase', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken, district: selectedZone }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { token?: string; user?: PlayerProfile };
+            if (!cancelled && data.token && data.user) {
+              setAuthToken(data.token);
+              setUser(data.user);
+              setSelectedZone(data.user.district);
+              setSessionCheckDone(true);
+              return;
+            }
+          }
+        } catch {
+          // fall through to login screen
+        }
+      }
+
+      if (!cancelled) {
+        if (storedToken) {
+          setAuthToken(null);
+          setUser(null);
+          try {
+            localStorage.removeItem(PROFILE_CACHE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+        setSessionCheckDone(true);
+      }
+    };
+
+    void verifyExistingSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, firebaseAuthState.ready, selectedZone]);
+
+  useEffect(() => {
     if (user) {
       setEquippedSkins(normalizeEquippedSkins(user.equippedSkins));
       if (user.equippedPet) setSelectedPet(user.equippedPet);
@@ -374,6 +506,35 @@ export default function App() {
       }
     }
   }, [user]);
+
+  useEffect(() => {
+    if (
+      !firebaseAuthState.ready ||
+      !firebaseAuthState.uid ||
+      !user ||
+      user.provider !== 'google'
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncPlayerProfileToCloud(user).catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [
+    firebaseAuthState.ready,
+    firebaseAuthState.uid,
+    user?.id,
+    user?.name,
+    user?.district,
+    user?.level,
+    user?.xp,
+    user?.coins,
+    user?.wins,
+    user?.kills,
+    user?.equippedSkin,
+    user?.creatureId,
+    user?.preferredWeapon,
+  ]);
 
   useEffect(() => {
     try {
@@ -638,9 +799,12 @@ export default function App() {
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost') && origin !== window.location.origin) {
+      if (event.origin !== window.location.origin) {
         return;
+      }
+      if (oauthPopupPollRef.current !== null) {
+        window.clearInterval(oauthPopupPollRef.current);
+        oauthPopupPollRef.current = null;
       }
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
         setAuthToken(event.data.token);
@@ -653,7 +817,13 @@ export default function App() {
       }
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      if (oauthPopupPollRef.current !== null) {
+        window.clearInterval(oauthPopupPollRef.current);
+        oauthPopupPollRef.current = null;
+      }
+    };
   }, []);
 
   const handleMatchCompleted = useCallback(
@@ -944,8 +1114,10 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     setEntryStage('login');
+    void signOutFirebase();
     try {
       localStorage.removeItem(PROFILE_CACHE_KEY);
+      localStorage.removeItem(AUTH_TOKEN_CACHE_KEY);
     } catch {
       // ignore
     }
@@ -1043,8 +1215,8 @@ export default function App() {
 
     let activeToken = authToken;
     let activeUser = user;
-    const isArenaOrTraining = activeVariant !== 'classic';
-    if (!activeToken && navigator.onLine && !offlineMode && !isArenaOrTraining) {
+    const isTrainingOnly = activeVariant === 'training';
+    if (!activeToken && navigator.onLine && !offlineMode && !isTrainingOnly) {
       const session = await ensureGuestSession();
       activeToken = session.token;
       activeUser = session.profile;
@@ -1053,7 +1225,7 @@ export default function App() {
     const activeEquipped = normalizeEquippedSkins(activeUser.equippedSkins ?? equippedSkins);
     const activeLevel = activeUser.level ?? 1;
 
-    const useOffline = isArenaOrTraining || offlineMode || !navigator.onLine;
+    const useOffline = isTrainingOnly || offlineMode || !navigator.onLine;
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -1091,6 +1263,7 @@ export default function App() {
           token: activeToken ?? '',
           roomId: roomCode || 'HIMACHAL-1',
           mode: selectedMode,
+          modeVariant: activeVariant,
           dropZone: selectedZone,
           name: activeUser?.name ?? 'PahadiScout',
           level: activeLevel,
@@ -1114,6 +1287,7 @@ export default function App() {
           engine.startMatch({
             offline: false,
             matchMode: (msg.mode as MatchModeId) ?? selectedMode,
+            modeVariant: (msg.modeVariant as GameModeVariant) ?? activeVariant,
             playerId: String(msg.actorId),
             teamId: String(msg.teamId ?? 'team_player'),
             playerName: activeUser?.name ?? 'PahadiScout',
@@ -1252,6 +1426,7 @@ export default function App() {
       engine.startMatch({
         offline: true,
         matchMode: selectedMode,
+        modeVariant: activeVariant,
         playerId: activeUser?.id ?? 'local_player',
         playerName: activeUser?.name ?? 'PahadiScout',
         playerLevel: activeLevel,
@@ -1326,15 +1501,90 @@ export default function App() {
 
   const handleOAuthLogin = async (provider: 'google' | 'facebook', district: HimachalDistrict) => {
     setAuthError(null);
+    if (oauthPopupPollRef.current !== null) {
+      window.clearInterval(oauthPopupPollRef.current);
+      oauthPopupPollRef.current = null;
+    }
+
+    if (provider === 'google' && providers?.firebaseGoogleEnabled !== false) {
+      try {
+        const fbCred = await signInWithGooglePopup();
+        const res = await fetch('/api/auth/firebase', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: fbCred.idToken, district }),
+        });
+        const data = (await res.json()) as {
+          token?: string;
+          user?: PlayerProfile;
+          error?: string;
+        };
+        if (!res.ok || !data.token || !data.user) {
+          setAuthError(data.error ?? 'Could not complete Google Sign-In.');
+          return;
+        }
+        setAuthToken(data.token);
+        setUser(data.user);
+        setAuthError(null);
+        setAuthModalOpen(false);
+        setEntryStage('lobby');
+        void syncPlayerProfileToCloud(data.user).catch(() => {});
+        return;
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setAuthError('Google Sign-In popup was closed. Please try again.');
+          return;
+        }
+        if (code === 'auth/popup-blocked') {
+          setAuthError('Popup blocked. Please allow popups in your browser and try again.');
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+        setAuthError(msg);
+        return;
+      }
+    }
+
     try {
       const res = await fetch(`/api/auth/${provider}/url?district=${encodeURIComponent(district)}`);
-      const data = (await res.json()) as { url?: string; error?: string };
+      const data = (await res.json()) as {
+        url?: string;
+        error?: string;
+        redirectUri?: string;
+        candidateRedirectUris?: string[];
+      };
+      if (data.candidateRedirectUris?.length) {
+        setProviders((prev) =>
+          prev
+            ? {
+                ...prev,
+                googleCallbackUrl: data.redirectUri ?? prev.googleCallbackUrl,
+                googleCallbackUrls: data.candidateRedirectUris,
+              }
+            : prev
+        );
+      }
       if (!res.ok || !data.url) {
         setAuthError(data.error ?? 'OAuth client keys not configured yet.');
         return;
       }
       const popup = window.open(data.url, `${provider}_oauth`, 'width=560,height=660');
-      if (!popup) setAuthError('Popup blocked. Please allow popups to sign in.');
+      if (!popup) {
+        setAuthError('Popup blocked. Please allow popups to sign in.');
+        return;
+      }
+      oauthPopupPollRef.current = window.setInterval(() => {
+        if (popup.closed) {
+          if (oauthPopupPollRef.current !== null) {
+            window.clearInterval(oauthPopupPollRef.current);
+            oauthPopupPollRef.current = null;
+          }
+        }
+      }, 500);
     } catch {
       setAuthError('Network error connecting to authentication service.');
     }
@@ -1593,7 +1843,9 @@ export default function App() {
 
       {screenMode === 'title' && entryStage === 'splash' && (
         <SplashScreen
-          onComplete={() => setEntryStage(authToken ? 'lobby' : 'login')}
+          sessionChecked={sessionCheckDone}
+          hasSavedSession={Boolean(authToken && user)}
+          onComplete={() => setEntryStage(authToken && user ? 'lobby' : 'login')}
         />
       )}
 
@@ -1689,7 +1941,7 @@ export default function App() {
             void engineRef.current?.uploadCustomGlbFile(file);
           }}
           onUseSampleSoldierGlb={() => {
-            void engineRef.current?.loadSampleSoldierGlb();
+            engineRef.current?.useBuiltinOperatorAvatar();
           }}
           onUseBuiltinHero={() => {
             engineRef.current?.useBuiltinOperatorAvatar();
@@ -1700,6 +1952,7 @@ export default function App() {
           onPlayEmote={(emoteId) => {
             engineRef.current?.playEmote(emoteId);
           }}
+          activeEmote={hud.activeEmote}
         />
       )}
 
@@ -2223,11 +2476,23 @@ export default function App() {
         isOnline={isOnline}
         roomCode={roomCode}
         matchMode={selectedMode}
+        onChangeRoomCode={(nextRoom) => {
+          setRoomCode(nextRoom);
+          setOfflineMode(false);
+        }}
+        onJoinRoom={(nextRoom, nextMode, nextVariant) => {
+          setRoomCode(nextRoom);
+          if (nextMode) setSelectedMode(nextMode);
+          if (nextVariant) setSelectedModeVariant(nextVariant);
+          setOfflineMode(false);
+          setSquadSearchOpen(false);
+        }}
         onAcceptInvite={(nextRoom, nextMode) => {
           setRoomCode(nextRoom);
           setSelectedMode(nextMode);
           setSelectedModeVariant('classic');
           setOfflineMode(false);
+          setSquadSearchOpen(false);
         }}
         onClose={() => setSquadSearchOpen(false)}
       />
@@ -2276,7 +2541,6 @@ export default function App() {
         onClose={() => setArmoryModalOpen(false)}
         onSelectZone={setSelectedZone}
         onSelectCreature={(c) => {
-          engineRef.current?.useBuiltinOperatorAvatar();
           setLobbyFocus('hero');
           engineRef.current?.setLobbyCameraFocus('hero');
           setSelectedCreature(c);

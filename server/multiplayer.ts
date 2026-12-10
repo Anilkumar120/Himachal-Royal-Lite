@@ -31,8 +31,11 @@ import {
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
   type AirDropState,
+  type CreatureId,
   type DoorSyncState,
+  type EmoteId,
   type EquippedSkins,
+  type GameModeVariant,
   type HimachalDistrict,
   type IndoorSpot,
   type LootKind,
@@ -58,6 +61,17 @@ import {
   verifySessionToken,
 } from './store.ts';
 
+export interface ActiveRoomSummary {
+  roomId: string;
+  mode: MatchModeId;
+  modeVariant: GameModeVariant;
+  matchPhase: MatchPhase;
+  humanCount: number;
+  aliveCount: number;
+  tierName: string;
+  hostName: string;
+}
+
 interface ServerActor extends RemoteActorState {
   patrolTargetX: number;
   patrolTargetZ: number;
@@ -71,6 +85,7 @@ interface ServerActor extends RemoteActorState {
   lastDamagedAtMs?: number;
   lastAttackerId?: string;
   lastAttackerWeapon?: string;
+  respawnAtMs?: number;
   ws?: WebSocket;
   recordedResult?: boolean;
 }
@@ -78,6 +93,10 @@ interface ServerActor extends RemoteActorState {
 interface GameRoom {
   id: string;
   mode: MatchModeId;
+  modeVariant: GameModeVariant;
+  tdmBlueScore: number;
+  tdmRedScore: number;
+  tdmCenter: { x: number; z: number };
   targetLevel: number;
   matchTierName: string;
   phase: 'active' | 'ended';
@@ -139,6 +158,24 @@ function sanitizeMode(raw: unknown): MatchModeId {
     return raw as MatchModeId;
   }
   return 'squad';
+}
+
+function sanitizeModeVariant(raw: unknown): GameModeVariant {
+  if (
+    raw === 'classic' ||
+    raw === 'tdm_warehouse' ||
+    raw === 'tdm_hangar' ||
+    raw === 'tdm_ruins'
+  ) {
+    return raw;
+  }
+  return 'classic';
+}
+
+function getTdmArenaCenter(variant: GameModeVariant): { x: number; z: number } {
+  if (variant === 'tdm_hangar') return { x: 168, z: -152 };
+  if (variant === 'tdm_ruins') return { x: 0, z: -12 };
+  return { x: -176, z: 36 };
 }
 
 function pickBotEquippedSkins(seed: number, targetLevel: number): EquippedSkins {
@@ -275,7 +312,9 @@ function computeZoneState(elapsedSec: number): {
   };
 }
 
-export function attachMultiplayerServer(httpServer: HttpServer): void {
+export function attachMultiplayerServer(httpServer: HttpServer): {
+  getActiveRooms: () => ActiveRoomSummary[];
+} {
   const wss = new WebSocketServer({ noServer: true });
   const worldData = buildWorldCollisionData();
   const doorEntries: Array<{ id: string; x: number; y: number; z: number }> = [
@@ -303,29 +342,50 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
   });
   const rooms = new Map<string, GameRoom>();
 
-  function getOrCreateRoom(rawRoomId: string, requestedMode: MatchModeId): GameRoom {
+  function getOrCreateRoom(
+    rawRoomId: string,
+    requestedMode: MatchModeId,
+    requestedVariant: GameModeVariant = 'classic'
+  ): GameRoom {
     const cleanId =
       rawRoomId.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) || 'HIMACHAL-1';
     const existing = rooms.get(cleanId);
     if (existing && existing.phase === 'active') {
-      return existing;
+      const connectedHumans = Array.from(existing.actors.values()).filter(
+        (a) => !a.isBot && a.ws && a.ws.readyState === WebSocket.OPEN
+      );
+      if (
+        connectedHumans.length > 0 ||
+        (existing.matchPhase === 'warmup' &&
+          existing.mode === requestedMode &&
+          existing.modeVariant === requestedVariant)
+      ) {
+        return existing;
+      }
+      rooms.delete(cleanId);
     }
 
+    const isTdm = requestedVariant.startsWith('tdm_');
+    const tdmCenter = getTdmArenaCenter(requestedVariant);
     const modeSpec = MATCH_MODES.find((m) => m.id === requestedMode) ?? MATCH_MODES[0];
     const centerDz = HIMACHAL_DROP_ZONES[Math.floor(Math.random() * HIMACHAL_DROP_ZONES.length)];
     const route = createPlaneRoute();
-    const initNextX = centerDz.x * 0.35;
-    const initNextZ = centerDz.z * 0.35;
+    const initNextX = isTdm ? tdmCenter.x : centerDz.x * 0.35;
+    const initNextZ = isTdm ? tdmCenter.z : centerDz.z * 0.35;
     const initTier = getMatchTierForLevel(1);
     const room: GameRoom = {
       id: cleanId,
       mode: modeSpec.id,
+      modeVariant: requestedVariant,
+      tdmBlueScore: 0,
+      tdmRedScore: 0,
+      tdmCenter,
       targetLevel: 1,
       matchTierName: initTier.name,
       phase: 'active',
-      matchPhase: 'warmup',
-      phaseTimerSec: WARMUP_DURATION_SEC,
-      planeProgress: 0,
+      matchPhase: isTdm ? 'plane' : 'warmup',
+      phaseTimerSec: isTdm ? 0 : WARMUP_DURATION_SEC,
+      planeProgress: isTdm ? 1 : 0,
       planeStartX: route.startX,
       planeStartZ: route.startZ,
       planeEndX: route.endX,
@@ -337,12 +397,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       createdAt: Date.now(),
       elapsedSec: 0,
       zoneStage: 1,
-      zoneX: initNextX,
-      zoneZ: initNextZ,
-      zoneRadius: ZONE_SCHEDULE_10MIN[0].startRadius,
+      zoneX: isTdm ? tdmCenter.x : initNextX,
+      zoneZ: isTdm ? tdmCenter.z : initNextZ,
+      zoneRadius: isTdm ? 52 : ZONE_SCHEDULE_10MIN[0].startRadius,
       nextZoneX: initNextX,
       nextZoneZ: initNextZ,
-      nextZoneRadius: ZONE_SCHEDULE_10MIN[0].endRadius,
+      nextZoneRadius: isTdm ? 52 : ZONE_SCHEDULE_10MIN[0].endRadius,
       spawnedDropStages: new Set(),
       airdrops: new Map(),
       redZone: {
@@ -355,8 +415,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       },
       artilleryAccumSec: 0,
       actors: new Map(),
-      vehicles: createVehiclesForRoom(worldData),
-      loot: createLootForRoom(worldData.indoorSpots),
+      vehicles: isTdm ? new Map() : createVehiclesForRoom(worldData),
+      loot: isTdm ? new Map() : createLootForRoom(worldData.indoorSpots),
       doors: createDoorsForRoom(doorEntries),
       winnerId: null,
       winnerName: null,
@@ -374,6 +434,66 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       room.weather = w;
       room.lastWeatherRefreshMs = Date.now();
     });
+
+    if (isTdm) {
+      // Spawn 3 Blue Team bots + 4 Red Team bots (8-player 4v4 arena with human taking 1st Blue slot)
+      for (let i = 0; i < 7; i++) {
+        const isBlue = i < 3;
+        const teamId = isBlue ? 'team_player' : 'team_tdm_red';
+        const lane = isBlue ? i + 1 : i - 3;
+        const rawX = tdmCenter.x + (isBlue ? -18 : 18);
+        const rawZ = tdmCenter.z + (lane - 1.5) * 6;
+        const safe = resolveEntityCollisions(
+          worldData.colliders,
+          () => true,
+          rawX,
+          rawZ,
+          walkHeightAt(rawX, rawZ),
+          0.55
+        );
+        const id = `bot_${cleanId}_tdm_${i}`;
+        const botLevel = Math.max(1, Math.min(100, room.targetLevel + ((i % 7) - 3)));
+        room.actors.set(id, {
+          id,
+          teamId,
+          name: isBlue ? `Blue_${BOT_CALLSIGNS[i].slice(0, 7)}` : `Red_${BOT_CALLSIGNS[i + 5].slice(0, 7)}`,
+          district: HIMACHAL_DROP_ZONES[i % HIMACHAL_DROP_ZONES.length].id,
+          skinId: COSMETIC_CATALOG[i % COSMETIC_CATALOG.length].id,
+          equippedSkins: pickBotEquippedSkins(i, botLevel),
+          level: botLevel,
+          creatureId: CREATURE_CATALOG[i % CREATURE_CATALOG.length].id,
+          isBot: true,
+          x: safe.x,
+          y: walkHeightAt(safe.x, safe.z),
+          z: safe.z,
+          yaw: isBlue ? -Math.PI / 2 : Math.PI / 2,
+          hp: 100,
+          armor: 75,
+          vestLevel: 2,
+          helmetLevel: 2,
+          helmetHp: 75,
+          alive: true,
+          knocked: false,
+          bleedHp: 100,
+          parachuting: false,
+          inPlane: false,
+          posture: 'stand',
+          inVehicleId: null,
+          weapon: ALL_WEAPON_IDS[i % 6],
+          peekLean: 0,
+          kills: 0,
+          damageDealt: 0,
+          patrolTargetX: tdmCenter.x + (Math.random() - 0.5) * 14,
+          patrolTargetZ: tdmCenter.z + (Math.random() - 0.5) * 14,
+          fireCooldownMs: 650 + i * 180,
+          botJumpProgress: 1,
+          zoneDmgAccum: 0,
+          botStuckSec: 0,
+        });
+      }
+      rooms.set(cleanId, room);
+      return room;
+    }
 
     // Reserve playerTeamSize slots for Team 0 ("team_player") and fill rest up to 100
     const botTotal = TARGET_ROOM_POPULATION - 1;
@@ -508,6 +628,46 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
 
   function checkTeamVictory(room: GameRoom): void {
     if (room.phase !== 'active') return;
+    if (room.modeVariant.startsWith('tdm_')) {
+      const winBlue = room.tdmBlueScore >= 40;
+      const winRed = room.tdmRedScore >= 40;
+      if (!winBlue && !winRed) return;
+      const winTeamId = winBlue ? 'team_player' : 'team_tdm_red';
+      room.phase = 'ended';
+      const allActors = Array.from(room.actors.values());
+      const teamPool = allActors.filter((a) => a.teamId === winTeamId);
+      const mvpPool = allActors
+        .slice()
+        .sort((a, b) => (b.kills * 120 + b.damageDealt) - (a.kills * 120 + a.damageDealt));
+      const mvpActor = mvpPool[0] ?? teamPool[0] ?? allActors[0];
+      room.winnerId = teamPool[0]?.id ?? null;
+      room.winnerName = winBlue ? 'Blue Squad (TDM)' : 'Red Squad (TDM)';
+      room.mvpName = mvpActor?.name ?? room.winnerName;
+      room.mvpKills = mvpActor?.kills ?? 0;
+      room.mvpDamage = Math.round(mvpActor?.damageDealt ?? 0);
+      room.winningTeam = teamPool.slice(0, 4).map((m) => ({
+        id: m.id,
+        name: m.name,
+        kills: m.kills,
+        damageDealt: Math.round(m.damageDealt),
+        alive: true,
+        isMvp: m.id === mvpActor?.id,
+        isLocal: false,
+        creatureId: m.creatureId,
+        skinId: m.skinId,
+        equippedSkins: m.equippedSkins,
+      }));
+      room.medals = [
+        winBlue ? '4v4 Arena Champions' : 'Red Squad Victory',
+        `MVP: ${room.mvpName}`,
+      ];
+      for (const a of allActors) {
+        if (!a.isBot) {
+          finalizePlayer(a, a.teamId === winTeamId, a.teamId === winTeamId ? 1 : 2);
+        }
+      }
+      return;
+    }
     const allActors = Array.from(room.actors.values());
     const aliveActors = allActors.filter((a) => a.alive);
     const livingTeams = new Set(aliveActors.map((a) => a.teamId));
@@ -578,6 +738,24 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     const attacker = room.actors.get(attackerId);
     if (attacker && attacker.id !== target.id && attacker.teamId !== target.teamId) {
       attacker.kills += 1;
+    }
+
+    if (room.modeVariant.startsWith('tdm_')) {
+      if (target.teamId === 'team_player') room.tdmRedScore += 1;
+      else room.tdmBlueScore += 1;
+      target.respawnAtMs = Date.now() + 3000;
+      broadcast(room, {
+        type: 'kill',
+        id: `k_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        attackerId: attacker ? attacker.id : null,
+        killer: attacker ? attacker.name : 'Arena',
+        victim: target.name,
+        victimId: target.id,
+        weapon: weaponName,
+        headshot,
+      });
+      checkTeamVictory(room);
+      return;
     }
 
     const aliveList = Array.from(room.actors.values()).filter((a) => a.alive);
@@ -728,10 +906,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
     target.hp = Math.max(0, target.hp - dealt);
 
     if (target.hp <= 0) {
-      // Check if an un-knocked teammate is alive to allow BGMI Knockdown
-      const hasStandingTeammate = Array.from(room.actors.values()).some(
-        (a) => a.alive && !a.knocked && a.id !== target.id && a.teamId === target.teamId
-      );
+      // No knockdown state in TDM (instant kill + 3s respawn)
+      const hasStandingTeammate =
+        !room.modeVariant.startsWith('tdm_') &&
+        Array.from(room.actors.values()).some(
+          (a) => a.alive && !a.knocked && a.id !== target.id && a.teamId === target.teamId
+        );
       if (hasStandingTeammate) {
         target.knocked = true;
         target.hp = 100;
@@ -800,22 +980,41 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         const user = uid ? getUserById(uid) : null;
         const roomId = typeof msg.roomId === 'string' ? msg.roomId : 'HIMACHAL-1';
         const requestedMode = sanitizeMode(msg.mode);
+        const requestedVariant = sanitizeModeVariant(msg.modeVariant);
         const dropId = sanitizeDistrict(msg.dropZone);
         const dropZone = HIMACHAL_DROP_ZONES.find((d) => d.id === dropId) ?? HIMACHAL_DROP_ZONES[0];
 
-        const room = getOrCreateRoom(roomId, requestedMode);
+        const room = getOrCreateRoom(roomId, requestedMode, requestedVariant);
         currentRoom = room;
         const actorId = user ? user.id : `anon_${Math.random().toString(36).slice(2, 10)}`;
         currentActorId = actorId;
 
+        const isTdmRoom = room.modeVariant.startsWith('tdm_');
         const modeSpec = MATCH_MODES.find((m) => m.id === room.mode) ?? MATCH_MODES[0];
 
-        // Assign player to 'team_player' if open slot exists, else create a squad
+        // Assign player to 'team_player' if open slot exists, else create a squad (or Red team in TDM)
         const playerTeamMembers = Array.from(room.actors.values()).filter(
           (a) => !a.isBot && a.teamId === 'team_player' && a.alive
         );
         let assignedTeamId = 'team_player';
-        if (playerTeamMembers.length >= modeSpec.playerTeamSize) {
+        if (isTdmRoom) {
+          if (playerTeamMembers.length >= 4) {
+            assignedTeamId = 'team_tdm_red';
+            for (const [bId, bActor] of room.actors.entries()) {
+              if (bActor.isBot && bActor.teamId === 'team_tdm_red') {
+                room.actors.delete(bId);
+                break;
+              }
+            }
+          } else {
+            for (const [bId, bActor] of room.actors.entries()) {
+              if (bActor.isBot && bActor.teamId === 'team_player') {
+                room.actors.delete(bId);
+                break;
+              }
+            }
+          }
+        } else if (playerTeamMembers.length >= modeSpec.playerTeamSize) {
           assignedTeamId = `team_h_${actorId.slice(0, 8)}`;
         } else if (playerTeamMembers.length > 0) {
           // Replace one teammate AI bot to make room for real human friend in same room!
@@ -828,7 +1027,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         }
 
         // Keep total actors <= 100
-        if (room.actors.size >= TARGET_ROOM_POPULATION) {
+        if (!isTdmRoom && room.actors.size >= TARGET_ROOM_POPULATION) {
           for (const [bId, bActor] of room.actors.entries()) {
             if (bActor.isBot && bActor.teamId !== assignedTeamId) {
               room.actors.delete(bId);
@@ -837,36 +1036,42 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           }
         }
 
-        const isWarmup = room.matchPhase === 'warmup';
-        const isInPlanePhase = room.matchPhase === 'boarding' || room.matchPhase === 'plane';
+        const isWarmup = !isTdmRoom && room.matchPhase === 'warmup';
+        const isInPlanePhase = !isTdmRoom && (room.matchPhase === 'boarding' || room.matchPhase === 'plane');
         const spawnOffsetAngle = Math.random() * Math.PI * 2;
-        const rawSx = isWarmup
+        const rawSx = isTdmRoom
+          ? room.tdmCenter.x + (assignedTeamId === 'team_player' ? -18 : 18)
+          : isWarmup
           ? Math.cos(spawnOffsetAngle) * 11
           : isInPlanePhase
           ? room.planeX
           : dropZone.x + Math.cos(spawnOffsetAngle) * 14;
-        const rawSz = isWarmup
+        const rawSz = isTdmRoom
+          ? room.tdmCenter.z + (Math.random() - 0.5) * 10
+          : isWarmup
           ? -12 + Math.sin(spawnOffsetAngle) * 11
           : isInPlanePhase
           ? room.planeZ
           : dropZone.z + Math.sin(spawnOffsetAngle) * 14;
-        const resolvedHuman = isWarmup
-          ? resolveEntityCollisions(
-              worldData.colliders,
-              roomDoorChecker(room),
-              rawSx,
-              rawSz,
-              walkHeightAt(rawSx, rawSz),
-              0.58
-            )
-          : { x: rawSx, z: rawSz };
+        const resolvedHuman =
+          isWarmup || isTdmRoom
+            ? resolveEntityCollisions(
+                worldData.colliders,
+                roomDoorChecker(room),
+                rawSx,
+                rawSz,
+                walkHeightAt(rawSx, rawSz),
+                0.58
+              )
+            : { x: rawSx, z: rawSz };
         const sx = resolvedHuman.x;
         const sz = resolvedHuman.z;
-        const sy = isWarmup
-          ? walkHeightAt(sx, sz)
-          : isInPlanePhase
-          ? room.planeY
-          : walkHeightAt(sx, sz) + 48;
+        const sy =
+          isWarmup || isTdmRoom
+            ? walkHeightAt(sx, sz)
+            : isInPlanePhase
+            ? room.planeY
+            : walkHeightAt(sx, sz) + 48;
 
         const joinedLevel = user?.level ?? (typeof msg.level === 'number' ? Math.max(1, Math.min(100, Math.round(msg.level))) : 1);
         const existingHumanCount = Array.from(room.actors.values()).filter((a) => !a.isBot).length;
@@ -879,10 +1084,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             if (b.isBot) {
               const blv = Math.max(1, Math.min(100, joinedLevel + ((idx % 9) - 4)));
               b.level = blv;
-              b.armor = 0;
-              b.vestLevel = 0;
-              b.helmetLevel = 0;
-              b.helmetHp = 0;
+              if (!isTdmRoom) {
+                b.armor = 0;
+                b.vestLevel = 0;
+                b.helmetLevel = 0;
+                b.helmetHp = 0;
+              }
               b.equippedSkins = pickBotEquippedSkins(idx, blv);
               idx += 1;
             }
@@ -904,21 +1111,22 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           x: sx,
           y: sy,
           z: sz,
-          yaw: 0,
+          yaw: isTdmRoom ? (assignedTeamId === 'team_player' ? -Math.PI / 2 : Math.PI / 2) : 0,
           hp: 100,
-          armor: 0,
-          vestLevel: 0,
-          helmetLevel: 0,
-          helmetHp: 0,
+          armor: isTdmRoom ? 75 : 0,
+          vestLevel: isTdmRoom ? 2 : 0,
+          helmetLevel: isTdmRoom ? 2 : 0,
+          helmetHp: isTdmRoom ? 75 : 0,
           alive: true,
           knocked: false,
           bleedHp: 100,
-          parachuting: !isWarmup && !isInPlanePhase,
+          parachuting: !isTdmRoom && !isWarmup && !isInPlanePhase,
           inPlane: isInPlanePhase,
           posture: 'stand',
           inVehicleId: null,
           weapon: sanitizeWeapon(msg.weapon ?? user?.preferredWeapon),
           peekLean: 0,
+          activeEmote: null,
           kills: 0,
           damageDealt: 0,
           patrolTargetX: sx,
@@ -937,7 +1145,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             actorId,
             teamId: assignedTeamId,
             mode: room.mode,
+            modeVariant: room.modeVariant,
             roomId: room.id,
+            targetLevel: room.targetLevel,
             matchPhase: room.matchPhase,
             phaseCountdownSec: Math.ceil(room.phaseTimerSec),
             planeRoute: {
@@ -1064,6 +1274,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         }
         if (typeof msg.weapon === 'string' && msg.weapon in WEAPON_SPECS) {
           actor.weapon = msg.weapon as WeaponId;
+        }
+        if (
+          msg.activeEmote === null ||
+          msg.activeEmote === 'salute' ||
+          msg.activeEmote === 'victory_dance' ||
+          msg.activeEmote === 'clap' ||
+          msg.activeEmote === 'wave' ||
+          msg.activeEmote === 'flex' ||
+          msg.activeEmote === 'pushups'
+        ) {
+          actor.activeEmote = msg.activeEmote as EmoteId | null;
         }
       } else if (msg.type === 'heal' && actor.alive && !actor.knocked && !actor.inPlane) {
         if (typeof msg.hp === 'number' && Number.isFinite(msg.hp)) {
@@ -1364,45 +1585,81 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
           }
         } else if (room.matchPhase === 'plane') {
+          const isTdmRoom = room.modeVariant.startsWith('tdm_');
           room.elapsedSec += dt;
-          room.planeProgress = Math.min(1, room.planeProgress + dt / PLANE_DURATION_SEC);
-          room.planeX = room.planeStartX + (room.planeEndX - room.planeStartX) * room.planeProgress;
-          room.planeZ = room.planeStartZ + (room.planeEndZ - room.planeStartZ) * room.planeProgress;
-          room.phaseTimerSec = Math.max(0, Math.round((1 - room.planeProgress) * PLANE_DURATION_SEC));
 
-          const zone = computeZoneState(room.elapsedSec);
-          if (room.zoneStage !== zone.stage) {
-            room.zoneStage = zone.stage;
-            const targetDz = HIMACHAL_DROP_ZONES[(zone.stage * 3) % HIMACHAL_DROP_ZONES.length];
-            const sf = zone.stage >= 3 ? 0.14 : 0.28;
-            room.nextZoneX = room.zoneX + (targetDz.x * sf - room.zoneX) * 0.5;
-            room.nextZoneZ = room.zoneZ + (targetDz.z * sf - room.zoneZ) * 0.5;
+          // Process 3s TDM respawns
+          if (isTdmRoom) {
+            for (const a of actors) {
+              if (!a.alive && a.respawnAtMs && now >= a.respawnAtMs) {
+                a.respawnAtMs = undefined;
+                const isBlue = a.teamId === 'team_player';
+                const rx = room.tdmCenter.x + (isBlue ? -18 : 18);
+                const rz = room.tdmCenter.z + (Math.random() - 0.5) * 14;
+                const safeR = resolveEntityCollisions(
+                  worldData.colliders,
+                  roomDoorChecker(room),
+                  rx,
+                  rz,
+                  walkHeightAt(rx, rz),
+                  0.55
+                );
+                a.x = safeR.x;
+                a.z = safeR.z;
+                a.y = walkHeightAt(a.x, a.z);
+                a.hp = 100;
+                a.armor = 75;
+                a.vestLevel = 2;
+                a.helmetLevel = 2;
+                a.helmetHp = 75;
+                a.alive = true;
+                a.knocked = false;
+                a.inPlane = false;
+                a.parachuting = false;
+              }
+            }
           }
-          room.zoneX += (room.nextZoneX - room.zoneX) * Math.min(1, dt * 0.1);
-          room.zoneZ += (room.nextZoneZ - room.zoneZ) * Math.min(1, dt * 0.1);
-          room.zoneRadius = zone.radius;
-          room.nextZoneRadius = zone.nextRadius;
 
-          // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1..4)
-          if (!room.spawnedDropStages.has(zone.stage)) {
-            room.spawnedDropStages.add(zone.stage);
-            const ang = Math.random() * Math.PI * 2;
-            const rad = Math.random() * Math.max(15, room.nextZoneRadius * 0.55);
-            const dx = Math.max(-230, Math.min(230, room.nextZoneX + Math.cos(ang) * rad));
-            const dz = Math.max(-230, Math.min(230, room.nextZoneZ + Math.sin(ang) * rad));
-            const targetY = surfaceHeightAt(dx, dz);
-            const dropId = `drop_z${zone.stage}_${Date.now()}`;
-            room.airdrops.set(dropId, {
-              id: dropId,
-              x: dx,
-              y: targetY + 95,
-              z: dz,
-              targetY,
-              landed: false,
-              looted: false,
-              parachuteOpen: true,
-              zoneStage: zone.stage,
-            });
+          if (!isTdmRoom) {
+            room.planeProgress = Math.min(1, room.planeProgress + dt / PLANE_DURATION_SEC);
+            room.planeX = room.planeStartX + (room.planeEndX - room.planeStartX) * room.planeProgress;
+            room.planeZ = room.planeStartZ + (room.planeEndZ - room.planeStartZ) * room.planeProgress;
+            room.phaseTimerSec = Math.max(0, Math.round((1 - room.planeProgress) * PLANE_DURATION_SEC));
+
+            const zone = computeZoneState(room.elapsedSec);
+            if (room.zoneStage !== zone.stage) {
+              room.zoneStage = zone.stage;
+              const targetDz = HIMACHAL_DROP_ZONES[(zone.stage * 3) % HIMACHAL_DROP_ZONES.length];
+              const sf = zone.stage >= 3 ? 0.14 : 0.28;
+              room.nextZoneX = room.zoneX + (targetDz.x * sf - room.zoneX) * 0.5;
+              room.nextZoneZ = room.zoneZ + (targetDz.z * sf - room.zoneZ) * 0.5;
+            }
+            room.zoneX += (room.nextZoneX - room.zoneX) * Math.min(1, dt * 0.1);
+            room.zoneZ += (room.nextZoneZ - room.zoneZ) * Math.min(1, dt * 0.1);
+            room.zoneRadius = zone.radius;
+            room.nextZoneRadius = zone.nextRadius;
+
+            // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1..4)
+            if (!room.spawnedDropStages.has(zone.stage)) {
+              room.spawnedDropStages.add(zone.stage);
+              const ang = Math.random() * Math.PI * 2;
+              const rad = Math.random() * Math.max(15, room.nextZoneRadius * 0.55);
+              const dx = Math.max(-230, Math.min(230, room.nextZoneX + Math.cos(ang) * rad));
+              const dz = Math.max(-230, Math.min(230, room.nextZoneZ + Math.sin(ang) * rad));
+              const targetY = surfaceHeightAt(dx, dz);
+              const dropId = `drop_z${zone.stage}_${Date.now()}`;
+              room.airdrops.set(dropId, {
+                id: dropId,
+                x: dx,
+                y: targetY + 95,
+                z: dz,
+                targetY,
+                landed: false,
+                looted: false,
+                parachuteOpen: true,
+                zoneStage: zone.stage,
+              });
+            }
           }
 
           for (const ad of room.airdrops.values()) {
@@ -1416,8 +1673,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
           }
 
-          // Cyclic Red Bombing Zone Artillery Strikes
-          if (room.planeProgress > 0.2) {
+          // Cyclic Red Bombing Zone Artillery Strikes (Classic BR only)
+          if (!isTdmRoom && room.planeProgress > 0.2) {
             if (room.redZone.active) {
               room.redZone.timerSec = Math.max(0, room.redZone.timerSec - dt);
               room.artilleryAccumSec += dt;
@@ -1547,12 +1804,14 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
             }
 
             const distFromZone = Math.hypot(actor.x - room.zoneX, actor.z - room.zoneZ);
-            if (distFromZone > room.zoneRadius && !actor.parachuting && !actor.inPlane) {
-              actor.zoneDmgAccum += zone.dpsOutside * dt;
+            if (!isTdmRoom && distFromZone > room.zoneRadius && !actor.parachuting && !actor.inPlane) {
+              const zoneDps = computeZoneState(room.elapsedSec).dpsOutside;
+              const zoneStageNow = computeZoneState(room.elapsedSec).stage;
+              actor.zoneDmgAccum += zoneDps * dt;
               if (actor.zoneDmgAccum >= 1) {
                 const tickDmg = Math.floor(actor.zoneDmgAccum);
                 actor.zoneDmgAccum -= tickDmg;
-                applyDamage(room, 'zone', actor, tickDmg, `Zone ${zone.stage}`, { bypassArmor: true });
+                applyDamage(room, 'zone', actor, tickDmg, `Zone ${zoneStageNow}`, { bypassArmor: true });
                 if (!actor.alive) continue;
               }
             } else {
@@ -1799,6 +2058,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
         roomId: room.id,
         mapName: 'Himachal Pradesh',
         mode: room.mode,
+        modeVariant: room.modeVariant,
+        tdmBlueScore: room.tdmBlueScore,
+        tdmRedScore: room.tdmRedScore,
         matchTierName: room.matchTierName,
         targetLevel: room.targetLevel,
         matchPhase: room.matchPhase,
@@ -1863,6 +2125,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
           inVehicleId: a.inVehicleId,
           weapon: a.weapon,
           peekLean: Math.round(a.peekLean * 100) / 100,
+          activeEmote: a.activeEmote ?? null,
           kills: a.kills,
           damageDealt: Math.round(a.damageDealt),
         })),
@@ -1885,4 +2148,29 @@ export function attachMultiplayerServer(httpServer: HttpServer): void {
       }
     }
   }, 100);
+
+  return {
+    getActiveRooms: () => {
+      const summaries: ActiveRoomSummary[] = [];
+      for (const room of rooms.values()) {
+        if (room.phase !== 'active') continue;
+        const actors = Array.from(room.actors.values());
+        const connectedHumans = actors.filter(
+          (a) => !a.isBot && a.ws && a.ws.readyState === WebSocket.OPEN
+        );
+        if (connectedHumans.length === 0) continue;
+        summaries.push({
+          roomId: room.id,
+          mode: room.mode,
+          modeVariant: room.modeVariant,
+          matchPhase: room.matchPhase,
+          humanCount: connectedHumans.length,
+          aliveCount: actors.filter((a) => a.alive).length,
+          tierName: room.matchTierName,
+          hostName: connectedHumans[0]?.name ?? 'Squad Host',
+        });
+      }
+      return summaries;
+    },
+  };
 }

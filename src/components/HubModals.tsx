@@ -64,8 +64,10 @@ import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 
 interface AuthProvidersStatus {
   googleConfigured: boolean;
+  firebaseGoogleEnabled?: boolean;
   facebookConfigured: boolean;
   googleCallbackUrl: string;
+  googleCallbackUrls?: string[];
   facebookCallbackUrl: string;
 }
 
@@ -191,11 +193,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="mt-4 space-y-3">
           {authError && (
             <div className="rounded-lg border border-rose-500/50 bg-rose-950/50 p-2.5 text-xs text-rose-200">
-              {authError}
-              {providers && authTab === 'quick' && (
-                <div className="mt-1.5 space-y-0.5 font-mono text-[10px] text-slate-300">
-                  <div>Google Callback: {providers.googleCallbackUrl}</div>
-                  <div>Facebook Callback: {providers.facebookCallbackUrl}</div>
+              <div>{authError}</div>
+              {providers && !providers.firebaseGoogleEnabled && (
+                <div className="mt-2 space-y-1 border-t border-rose-500/30 pt-2 font-mono text-[10px] text-slate-200">
+                  <div className="font-sans text-[10px] font-bold uppercase text-amber-300">
+                    Authorized Google Redirect URI(s) (add to Google Cloud Console):
+                  </div>
+                  {(providers.googleCallbackUrls?.length
+                    ? providers.googleCallbackUrls
+                    : [providers.googleCallbackUrl]
+                  ).map((cbUrl) => (
+                    <div key={cbUrl} className="flex items-center justify-between gap-2 rounded bg-slate-950/80 px-2 py-1">
+                      <span className="truncate">{cbUrl}</span>
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(cbUrl).catch(() => {})}
+                        className="shrink-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] font-sans font-bold uppercase text-sky-300 hover:border-sky-400"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -565,7 +583,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'weapons' | 'skins' | 'operators' | 'pets' | 'face'>('skins');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
-  const [charFilter, setCharFilter] = useState<'all' | 'boy' | 'girl' | 'adult'>('all');
+  const [charFilter, setCharFilter] = useState<'all' | 'woman' | 'man' | 'girl' | 'boy'>('all');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
   const [renameBusy, setRenameBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -1090,9 +1108,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   {(
                     [
                       { id: 'all', label: 'All' },
-                      { id: 'boy', label: 'Boys' },
+                      { id: 'woman', label: 'Women' },
+                      { id: 'man', label: 'Men' },
                       { id: 'girl', label: 'Girls' },
-                      { id: 'adult', label: 'Men & Women' },
+                      { id: 'boy', label: 'Boys' },
                     ] as const
                   ).map((f) => (
                     <button
@@ -1113,7 +1132,6 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 <div className="grid grid-cols-2 gap-1.5">
                   {CREATURE_CATALOG.filter((c) => {
                     if (charFilter === 'all') return true;
-                    if (charFilter === 'adult') return c.gender === 'man' || c.gender === 'woman';
                     return c.gender === charFilter;
                   }).map((c) => {
                     const active = selectedCreature === c.id;
@@ -1414,7 +1432,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
           <div className="flex items-center gap-2">
             <MapPin className="h-5 w-5 text-amber-400" />
             <h2 className="text-base font-extrabold uppercase tracking-wider">
-              Himachal Pradesh Map (13 Districts) · 45s Warmup + 1,400m C-130 Drop
+              Himachal Pradesh Map (12 Districts) · 45s Warmup + 1,400m C-130 Drop
             </h2>
           </div>
           <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">

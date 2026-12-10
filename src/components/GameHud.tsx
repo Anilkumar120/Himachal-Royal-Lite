@@ -56,7 +56,7 @@ import {
   type WeaponId,
 } from '../shared/types.ts';
 import { ControlButtonIcon } from './ControlIcons.tsx';
-import { MatchItemIcon } from './GameItemIcons.tsx';
+import { EmoteIcon, MatchItemIcon } from './GameItemIcons.tsx';
 import { HimachalCrest } from './HimachalCrest.tsx';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 import { useFullscreenStatus } from '../utils/fullscreen.ts';
@@ -219,6 +219,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleAutoSprint,
 }) => {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
+  const [joyAnchorPct, setJoyAnchorPct] = useState<{ xPct: number; yPct: number } | null>(null);
   const [voicePackOpen, setVoicePackOpen] = useState(false);
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
@@ -246,22 +247,13 @@ export const GameHud: React.FC<GameHudProps> = ({
   const useMobileControls =
     settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
 
-  const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    joyPointerIdRef.current = e.pointerId;
-    const rect = e.currentTarget.getBoundingClientRect();
-    joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-  };
-
-  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== e.pointerId || !joyOrigin.current) return;
-    e.stopPropagation();
-    const rawDx = e.clientX - joyOrigin.current.x;
-    const rawDy = e.clientY - joyOrigin.current.y;
+  const updateJoyFromPointer = (clientX: number, clientY: number) => {
+    if (!joyOrigin.current) return;
+    const rawDx = clientX - joyOrigin.current.x;
+    const rawDy = clientY - joyOrigin.current.y;
     const dx = isRotatedPortrait ? rawDy : rawDx;
     const dy = isRotatedPortrait ? -rawDx : rawDy;
-    const maxR = 38;
+    const maxR = 40;
     const dist = Math.hypot(dx, dy);
     const clamped = dist > maxR ? maxR / dist : 1;
     const nx = dx * clamped;
@@ -270,18 +262,57 @@ export const GameHud: React.FC<GameHudProps> = ({
     onMobileMove(nx / maxR, ny / maxR);
   };
 
-  const handleJoyEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== e.pointerId) return;
-    e.stopPropagation();
+  const resetJoyState = () => {
     joyPointerIdRef.current = null;
     joyOrigin.current = null;
+    setJoyAnchorPct(null);
     setJoyOffset({ x: 0, y: 0 });
     onMobileMove(0, 0);
   };
 
-  // Full-Viewport 360-Degree Touch Camera Look (tracks independent pointerId)
+  const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (joyPointerIdRef.current !== null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    joyPointerIdRef.current = e.pointerId;
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    updateJoyFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleJoyMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoyFromPointer(e.clientX, e.clientY);
+  };
+
+  const handleJoyEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    resetJoyState();
+  };
+
+  // Full-Viewport Touch Controls: Left Half = Dynamic Floating Movement Joystick, Right Half = 360 Camera Look
   const handleViewportTouchDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!useMobileControls) return;
+    const winW = Math.max(1, window.innerWidth);
+    const winH = Math.max(1, window.innerHeight);
+    const xFrac = isRotatedPortrait ? e.clientY / winH : e.clientX / winW;
+    const yFrac = isRotatedPortrait ? (winW - e.clientX) / winW : e.clientY / winH;
+
+    if (!hud.inPlane && xFrac < 0.5 && joyPointerIdRef.current === null) {
+      joyPointerIdRef.current = e.pointerId;
+      joyOrigin.current = { x: e.clientX, y: e.clientY };
+      setJoyAnchorPct({
+        xPct: Math.max(7, Math.min(46, xFrac * 100)),
+        yPct: Math.max(14, Math.min(88, yFrac * 100)),
+      });
+      setJoyOffset({ x: 0, y: 0 });
+      onMobileMove(0, 0);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (aimPointerIdRef.current !== null) return;
     aimPointerIdRef.current = e.pointerId;
     aimLast.current = { x: e.clientX, y: e.clientY };
@@ -289,6 +320,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   };
 
   const handleViewportTouchMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current === e.pointerId) {
+      updateJoyFromPointer(e.clientX, e.clientY);
+      return;
+    }
     if (aimPointerIdRef.current !== e.pointerId || !aimLast.current) return;
     const rawDx = e.clientX - aimLast.current.x;
     const rawDy = e.clientY - aimLast.current.y;
@@ -299,6 +334,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   };
 
   const handleViewportTouchEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current === e.pointerId) {
+      resetJoyState();
+      return;
+    }
     if (aimPointerIdRef.current !== e.pointerId) return;
     aimPointerIdRef.current = null;
     aimLast.current = null;
@@ -1197,10 +1236,22 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
+        {hud.activeEmote && (() => {
+          const activeSpec = EMOTE_CATALOG.find((e) => e.id === hud.activeEmote) ?? EMOTE_CATALOG[0];
+          return (
+            <div className="flex items-center gap-1.5 rounded-full border border-amber-400/85 bg-slate-950/92 px-2.5 py-1 shadow-xl">
+              <EmoteIcon emoteId={hud.activeEmote} className="h-5 w-5 animate-bounce" />
+              <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-300">
+                {activeSpec.shortLabel}
+              </span>
+            </div>
+          );
+        })()}
+
         {emoteMenuOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto grid w-52 grid-cols-2 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
+            className="pointer-events-auto grid w-56 grid-cols-2 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
           >
             <div className="col-span-2 px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
               Emotes [J]
@@ -1213,12 +1264,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPlayEmote(em.id);
                   setEmoteMenuOpen(false);
                 }}
-                className="flex items-center gap-1.5 rounded bg-slate-900 px-2 py-1.5 text-left text-[10.5px] font-bold text-slate-200 hover:bg-amber-500/20 hover:text-amber-300"
+                className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-left text-[10.5px] font-bold ${
+                  hud.activeEmote === em.id
+                    ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400'
+                    : 'bg-slate-900 text-slate-200 hover:bg-amber-500/20 hover:text-amber-300'
+                }`}
               >
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: em.accentHex }}
-                />
+                <EmoteIcon emoteId={em.id} className="h-5 w-5 shrink-0" />
                 <span className="truncate">{em.shortLabel}</span>
               </button>
             ))}
@@ -2003,11 +2055,13 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       ) : (
         <div className="pointer-events-none fixed inset-0 z-10">
-          {/* Virtual Joystick: Concentric Golden-Ring Pad + 4 Directional Triangle Notches */}
+          {/* Virtual Joystick: Touch anywhere on Left Half to anchor dynamically + fixed visual ring */}
           {!hud.inPlane &&
             (() => {
               const j = getLayout('joystick');
               const sz = Math.round(96 * j.scale * mobileScale);
+              const activeXPct = joyAnchorPct ? joyAnchorPct.xPct : j.xPct;
+              const activeYPct = joyAnchorPct ? joyAnchorPct.yPct : j.yPct;
               return (
                 <div
                   onPointerDown={handleJoyStart}
@@ -2015,14 +2069,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPointerUp={handleJoyEnd}
                   onPointerCancel={handleJoyEnd}
                   style={{
-                    left: `${j.xPct}%`,
-                    top: `${j.yPct}%`,
+                    left: `${activeXPct}%`,
+                    top: `${activeYPct}%`,
                     width: `${sz}px`,
                     height: `${sz}px`,
-                    opacity: j.opacity ?? 0.92,
+                    opacity: joyAnchorPct ? 0.96 : j.opacity ?? 0.92,
                     transform: 'translate(-50%, -50%)',
                   }}
-                  className="pointer-events-auto fixed flex touch-none items-center justify-center rounded-full border-2 border-amber-400/90 bg-slate-950/70 shadow-[0_0_16px_rgba(245,158,11,0.4)] ring-2 ring-amber-300/25"
+                  className={`pointer-events-auto fixed flex touch-none items-center justify-center rounded-full border-2 bg-slate-950/70 ring-2 ring-amber-300/25 ${
+                    joyAnchorPct
+                      ? 'border-amber-300 shadow-[0_0_22px_rgba(245,158,11,0.65)]'
+                      : 'border-amber-400/90 shadow-[0_0_16px_rgba(245,158,11,0.4)]'
+                  }`}
                 >
                   {/* Inner Concentric Track Ring */}
                   <div className="pointer-events-none absolute inset-2.5 rounded-full border border-slate-400/35" />

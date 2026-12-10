@@ -44,6 +44,7 @@ const STARTER_SKIN_IDS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'star
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const SESSION_SECRET_PATH = path.join(DATA_DIR, '.session_secret');
 
 interface StoredUser extends PlayerProfile {
   passwordHash?: string;
@@ -55,10 +56,25 @@ interface StoreData {
   squadInvites?: SquadInviteItem[];
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+function loadOrCreateSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(SESSION_SECRET_PATH)) {
+      const existing = fs.readFileSync(SESSION_SECRET_PATH, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const fresh = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_PATH, fresh, { encoding: 'utf8', mode: 0o600 });
+    return fresh;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 let storeCache: StoreData | null = null;
 
@@ -101,6 +117,7 @@ function toPublicProfile(u: StoredUser): PlayerProfile {
 function hydrateStoredUser(raw: StoredUser): StoredUser {
   const prog = computeLevelProgress(raw.xp ?? 0);
   raw.registered = Boolean(raw.registered);
+  raw.district = sanitizeDistrict(raw.district);
   raw.xp = Math.max(0, Math.floor(raw.xp ?? 0));
   raw.level = prog.level;
   raw.xpIntoLevel = prog.xpIntoLevel;
@@ -182,6 +199,8 @@ export function sanitizeName(raw: unknown): string {
 }
 
 export function sanitizeDistrict(raw: unknown): HimachalDistrict {
+  if (raw === 'Dharamshala') return 'Kangra';
+  if (raw === 'Sujanpur') return 'Hamirpur';
   if (typeof raw === 'string' && VALID_DISTRICTS.has(raw as HimachalDistrict)) {
     return raw as HimachalDistrict;
   }

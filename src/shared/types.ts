@@ -2,14 +2,13 @@ export type HimachalDistrict =
   | 'Shimla'
   | 'Manali'
   | 'Kangra'
-  | 'Dharamshala'
   | 'Chamba'
   | 'Hamirpur'
   | 'Una'
-  | 'Sujanpur'
   | 'Mandi'
   | 'Bilaspur'
   | 'Solan'
+  | 'Sirmaur'
   | 'Kinnaur'
   | 'LahaulSpiti';
 
@@ -44,7 +43,7 @@ export const GAME_MODE_VARIANTS: GameModeVariantSpec[] = [
     label: 'Classic Himachal 100P',
     shortLabel: 'Classic BR',
     badge: '100P · 14m',
-    description: 'Full 13-district Himachal Pradesh Battle Royale with C-130 plane, 4 blue zones & airdrops.',
+    description: 'Full 12-district Himachal Pradesh Battle Royale with C-130 plane, 4 blue zones & airdrops.',
   },
   {
     id: 'tdm_warehouse',
@@ -2104,7 +2103,7 @@ export interface DropZoneInfo {
   tier: 'High Loot' | 'Hot Drop' | 'Tactical';
 }
 
-// Single Unified Map: "Himachal Pradesh" covering all districts / states across the relief map
+// Single Unified Map: "Himachal Pradesh" covering all 12 official districts across the relief map
 export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
   {
     id: 'Shimla',
@@ -2126,19 +2125,10 @@ export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
   },
   {
     id: 'Kangra',
-    name: 'Kangra Fort',
-    subtitle: 'Ancient Stone Ramparts & Forest',
-    x: -176,
-    z: 36,
-    elevationLabel: '733 m',
-    tier: 'High Loot',
-  },
-  {
-    id: 'Dharamshala',
-    name: 'Dharamshala',
-    subtitle: 'Dhauladhar Foothills & Cricket Ridge',
-    x: -142,
-    z: -42,
+    name: 'Kangra & Dharamshala',
+    subtitle: 'Kangra Fort, Dhauladhar Foothills & Stadium Ridge',
+    x: -162,
+    z: 0,
     elevationLabel: '1,457 m',
     tier: 'High Loot',
   },
@@ -2179,22 +2169,13 @@ export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
     tier: 'Hot Drop',
   },
   {
-    id: 'Sujanpur',
-    name: 'Sujanpur Tira',
-    subtitle: 'Chaugan Meadow & Heritage Palace',
-    x: 0,
-    z: -12,
-    elevationLabel: '562 m',
-    tier: 'Hot Drop',
-  },
-  {
     id: 'Hamirpur',
-    name: 'Hamirpur Ridge',
-    subtitle: 'Pahadi Houses & Water Tower',
-    x: 168,
-    z: 48,
+    name: 'Hamirpur & Sujanpur',
+    subtitle: 'Hamirpur Ridge, Chaugan Meadow & Sujanpur Tira',
+    x: 126,
+    z: 36,
     elevationLabel: '790 m',
-    tier: 'Tactical',
+    tier: 'Hot Drop',
   },
   {
     id: 'Bilaspur',
@@ -2216,11 +2197,20 @@ export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
   },
   {
     id: 'Solan',
-    name: 'Solan / Sirmaur',
-    subtitle: 'Southern Kasauli Pine Hills & Roads',
-    x: 142,
-    z: 165,
+    name: 'Solan Hills',
+    subtitle: 'Kasauli Pine Hills, Ridge Roads & Pines',
+    x: 112,
+    z: 158,
     elevationLabel: '1,550 m',
+    tier: 'Tactical',
+  },
+  {
+    id: 'Sirmaur',
+    name: 'Sirmaur Nahan',
+    subtitle: 'Renuka Lake, Nahan Forest & Shivalik Valleys',
+    x: 192,
+    z: 168,
+    elevationLabel: '932 m',
     tier: 'Tactical',
   },
 ];
@@ -2624,6 +2614,7 @@ export interface RemoteActorState {
   seatIndex?: number;
   weapon: WeaponId;
   peekLean: number;
+  activeEmote?: EmoteId | null;
   kills: number;
   damageDealt?: number;
 }
@@ -2780,6 +2771,9 @@ export interface RoomSnapshot {
   roomId: string;
   mapName: 'Himachal Pradesh';
   mode: MatchModeId;
+  modeVariant?: GameModeVariant;
+  tdmBlueScore?: number;
+  tdmRedScore?: number;
   matchTierName?: string;
   targetLevel?: number;
   matchPhase: MatchPhase;

@@ -200,7 +200,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                         {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 14 Min · 4×4 km
                       </div>
                       <h3 className="mt-0.5 text-base font-black uppercase text-white sm:text-lg">
-                        Himachal Pradesh (13 Districts)
+                        Himachal Pradesh (12 Districts)
                       </h3>
                       <p className="text-xs text-slate-300">
                         45s Warmup · 10s C-130 Boarding · Unarmed Drop &amp; Tactical Loot
