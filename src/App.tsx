@@ -20,6 +20,7 @@ import { BgmiCustomHudModal } from './components/BgmiCustomHudModal.tsx';
 import { CommunityHubModal } from './components/CommunityHubModal.tsx';
 import {
   ArmoryModal,
+  type ArmoryTabId,
   AuthModal,
   InGame3DMapModal,
   LeaderboardModal,
@@ -27,7 +28,10 @@ import {
 } from './components/HubModals.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWAUpdateBanner } from './components/PWAInstallButton.tsx';
-import { ShopAndPassModal } from './components/ShopAndPassModal.tsx';
+import { ShopAndPassModal, type ShopTab } from './components/ShopAndPassModal.tsx';
+import { CrewModal, SeasonModal } from './components/CrewAndSeasonModals.tsx';
+import { LobbyInvitePopup } from './components/LobbyInvitePopup.tsx';
+import { MatchLoadingScreen } from './components/MatchLoadingScreen.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
 import type { GlbAvatarState } from './game/glbCharacter.ts';
@@ -44,18 +48,21 @@ import {
   ALL_SKIN_CATALOG,
   DEFAULT_EQUIPPED_ATTACHMENTS,
   DEFAULT_GAME_SETTINGS,
+  DEFAULT_VEHICLE_SKIN,
   getMatchTierForLevel,
   normalizeEquippedSkins,
   normalizeGameSettings,
   xpForLevel,
   type CreatureId,
   type DoorSyncState,
+  type EmoteId,
   type EquippedSkins,
   type GameModeVariant,
   type GameSettings,
   type HimachalDistrict,
   type KillFeedItem,
   type LeaderboardEntry,
+  type LobbyPartyState,
   type LootNodeState,
   type MatchEndResult,
   type MatchModeId,
@@ -64,8 +71,11 @@ import {
   type PetId,
   type PetVariantId,
   type PlayerProfile,
+  type PlayerSearchEntry,
   type RoomSnapshot,
   type SkinCategory,
+  type SquadInviteItem,
+  type VehicleKind,
   type VehicleState,
   type VoiceChatMessage,
   type WeaponId,
@@ -200,6 +210,7 @@ const SETTINGS_CACHE_KEY = 'himachal_game_settings_v2';
 const MISSIONS_CACHE_KEY = 'himachal_missions_v1';
 const OFFLINE_QUEUE_KEY = 'himachal_offline_queue_v1';
 const LEADERBOARD_CACHE_KEY = 'himachal_lb_cache_v1';
+const VEHICLE_SKINS_CACHE_KEY = 'himachal_vehicle_skins_v1';
 
 const DEFAULT_MISSIONS: MissionItem[] = [
   { id: 'ms_play_1', title: 'Complete 1 Match in Himachal Pradesh', cadence: 'Daily', target: 1, progress: 0, rewardCoins: 120, rewardXp: 260, claimed: false },
@@ -223,6 +234,8 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const lobbyWsRef = useRef<WebSocket | null>(null);
+  const matchLoadTimerRef = useRef<number | null>(null);
   const wsJoinedActorIdRef = useRef<string>('');
   const oauthPopupPollRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -289,6 +302,17 @@ export default function App() {
   const [equippedSkins, setEquippedSkins] = useState<EquippedSkins>(() =>
     normalizeEquippedSkins(user?.equippedSkins)
   );
+  const [equippedVehicleSkins, setEquippedVehicleSkins] = useState<Record<string, string>>(() => {
+    if (user?.equippedVehicleSkins && Object.keys(user.equippedVehicleSkins).length > 0) {
+      return user.equippedVehicleSkins;
+    }
+    try {
+      const raw = localStorage.getItem(VEHICLE_SKINS_CACHE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>(
     () => user?.preferredWeapon ?? 'm416lite'
   );
@@ -354,17 +378,29 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
   const [shopModalOpen, setShopModalOpen] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopTab>('level_path');
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [modeModalOpen, setModeModalOpen] = useState(false);
   const [squadSearchOpen, setSquadSearchOpen] = useState(false);
   const [inGameMapOpen, setInGameMapOpen] = useState(false);
   const [lbModalOpen, setLbModalOpen] = useState(false);
+  const [seasonModalOpen, setSeasonModalOpen] = useState(false);
+  const [crewModalOpen, setCrewModalOpen] = useState(false);
   const [armoryModalOpen, setArmoryModalOpen] = useState(false);
+  const [armoryTab, setArmoryTab] = useState<ArmoryTabId>('skins');
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [customHudModalOpen, setCustomHudModalOpen] = useState(false);
   const [communityModalOpen, setCommunityModalOpen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [rankNotice, setRankNotice] = useState<string | null>(null);
+  const [lobbyParty, setLobbyParty] = useState<LobbyPartyState | null>(null);
+  const [incomingInvites, setIncomingInvites] = useState<SquadInviteItem[]>([]);
+  const [matchLoadingConfig, setMatchLoadingConfig] = useState<{
+    mode: MatchModeId;
+    modeVariant: GameModeVariant;
+    dropZone: HimachalDistrict;
+    roomCode: string;
+  } | null>(null);
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
@@ -497,6 +533,9 @@ export default function App() {
   useEffect(() => {
     if (user) {
       setEquippedSkins(normalizeEquippedSkins(user.equippedSkins));
+      if (user.equippedVehicleSkins) {
+        setEquippedVehicleSkins((prev) => ({ ...prev, ...user.equippedVehicleSkins }));
+      }
       if (user.equippedPet) setSelectedPet(user.equippedPet);
       if (user.equippedPetVariant) setSelectedPetVariant(user.equippedPetVariant);
       try {
@@ -506,6 +545,14 @@ export default function App() {
       }
     }
   }, [user]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VEHICLE_SKINS_CACHE_KEY, JSON.stringify(equippedVehicleSkins));
+    } catch {
+      // ignore
+    }
+  }, [equippedVehicleSkins]);
 
   useEffect(() => {
     if (
@@ -561,7 +608,10 @@ export default function App() {
       equippedSkins,
       selectedPet,
       selectedPetVariant,
-      selectedWeapon
+      selectedWeapon,
+      undefined,
+      equippedVehicleSkins,
+      user?.xSuitLevels
     );
   }, [
     selectedSkin,
@@ -571,6 +621,8 @@ export default function App() {
     selectedPet,
     selectedPetVariant,
     selectedWeapon,
+    equippedVehicleSkins,
+    user?.xSuitLevels,
   ]);
 
   useEffect(() => {
@@ -994,7 +1046,10 @@ export default function App() {
       equippedSkins,
       selectedPet,
       selectedPetVariant,
-      selectedWeapon
+      selectedWeapon,
+      undefined,
+      equippedVehicleSkins,
+      user?.xSuitLevels
     );
     engine.setLobbyStage('splash');
     engine.setWeather(refreshWeatherClock(liveWeather));
@@ -1127,6 +1182,8 @@ export default function App() {
     name?: string;
     skinId?: string;
     equippedSkins?: Partial<EquippedSkins>;
+    equippedVehicleSkins?: Record<string, string>;
+    equippedEmotes?: EmoteId[];
     creatureId?: CreatureId;
     preferredWeapon?: WeaponId;
     equippedPet?: PetId;
@@ -1158,6 +1215,27 @@ export default function App() {
     syncCustomization({ equippedSkins: { [category]: skinId } });
   };
 
+  const handleEquipVehicleSkin = (kind: VehicleKind, skinId: string) => {
+    const next = { ...equippedVehicleSkins, [kind]: skinId };
+    setEquippedVehicleSkins(next);
+    if (user) {
+      setUser({ ...user, equippedVehicleSkins: next });
+    }
+    engineRef.current?.previewGarageVehicle(kind, skinId);
+    syncCustomization({ equippedVehicleSkins: { [kind]: skinId } });
+  };
+
+  const handleEquipEmoteWheel = (emotes: EmoteId[]) => {
+    if (user) {
+      setUser({ ...user, equippedEmotes: emotes });
+    }
+    syncCustomization({ equippedEmotes: emotes });
+  };
+
+  const handlePreviewGarageVehicle = useCallback((kind: VehicleKind | null, skinId?: string) => {
+    engineRef.current?.previewGarageVehicle(kind, skinId);
+  }, []);
+
   const handleRenamePlayer = async (newName: string) => {
     if (!user) return;
     if (authToken && navigator.onLine) {
@@ -1186,279 +1264,658 @@ export default function App() {
     setVoiceMessages((prev) => [msg, ...prev].slice(0, 4));
   }, []);
 
-  const deployMatch = useCallback(async (overrideVariant?: GameModeVariant) => {
-    const engine = engineRef.current;
-    if (!engine) return;
+  const executeMatchConnection = useCallback(
+    async (opts?: {
+      overrideVariant?: GameModeVariant;
+      overrideMode?: MatchModeId;
+      overrideZone?: HimachalDistrict;
+      overrideRoomCode?: string;
+      partyId?: string;
+      leaderId?: string;
+      followingLeader?: boolean;
+    }) => {
+      const engine = engineRef.current;
+      if (!engine || !user) return;
 
-    if (isTouchDevice || settingsRef.current.controlMode === 'mobile') {
-      void requestAppFullscreen(isTouchDevice);
-    }
+      const activeVariant = opts?.overrideVariant ?? selectedModeVariant;
+      const activeMode = opts?.overrideMode ?? selectedMode;
+      const activeZone = opts?.overrideZone ?? selectedZone;
+      const activeRoom = opts?.overrideRoomCode ?? roomCode;
 
-    const activeVariant = overrideVariant ?? selectedModeVariant;
+      let activeToken = authToken;
+      let activeUser = user;
+      const isTrainingOnly = activeVariant === 'training';
+      if (!activeToken && navigator.onLine && !offlineMode && !isTrainingOnly) {
+        const session = await ensureGuestSession();
+        activeToken = session.token;
+        activeUser = session.profile;
+      }
 
-    // Require registration/login first so player keeps custom name & Level 1-100 progress
-    if (!user) {
-      setMapModalOpen(false);
-      setAuthError(null);
-      setAuthPromptReason(
-        'Register your warrior name first so your Level (1–100), Coins & Skins save permanently!'
-      );
-      setAuthModalOpen(true);
-      return;
-    }
+      const activeEquipped = normalizeEquippedSkins(activeUser.equippedSkins ?? equippedSkins);
+      const activeLevel = activeUser.level ?? 1;
+      const activeVehicleSkins = activeUser.equippedVehicleSkins ?? equippedVehicleSkins;
+      const useOffline = isTrainingOnly || offlineMode || !navigator.onLine;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
 
-    setMapModalOpen(false);
-    setInGameMapOpen(false);
-    setKillFeed([]);
-    setVoiceMessages([]);
-    setMatchResult(null);
-
-    let activeToken = authToken;
-    let activeUser = user;
-    const isTrainingOnly = activeVariant === 'training';
-    if (!activeToken && navigator.onLine && !offlineMode && !isTrainingOnly) {
-      const session = await ensureGuestSession();
-      activeToken = session.token;
-      activeUser = session.profile;
-    }
-
-    const activeEquipped = normalizeEquippedSkins(activeUser.equippedSkins ?? equippedSkins);
-    const activeLevel = activeUser.level ?? 1;
-
-    const useOffline = isTrainingOnly || offlineMode || !navigator.onLine;
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
-    }
-
-    if (useOffline) {
-      engine.startMatch({
-        offline: true,
-        matchMode: selectedMode,
-        modeVariant: activeVariant,
-        playerId: activeUser.id,
-        playerName: activeUser.name,
-        playerLevel: activeLevel,
-        skinId: selectedSkin,
-        equippedSkins: activeEquipped,
-        creatureId: selectedCreature,
-        startingWeapon: selectedWeapon,
-        petId: selectedPet,
-        petVariant: selectedPetVariant,
-        faceDataUrl,
-        dropZone: selectedZone,
-      });
-      setScreenMode('playing');
-      return;
-    }
-
-    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${wsProto}//${window.location.host}/ws`);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      ws.send(
-        JSON.stringify({
-          type: 'join',
-          token: activeToken ?? '',
-          roomId: roomCode || 'HIMACHAL-1',
-          mode: selectedMode,
+      if (useOffline) {
+        engine.startMatch({
+          offline: true,
+          matchMode: activeMode,
           modeVariant: activeVariant,
-          dropZone: selectedZone,
-          name: activeUser?.name ?? 'PahadiScout',
-          level: activeLevel,
+          playerId: activeUser.id,
+          playerName: activeUser.name,
+          playerLevel: activeLevel,
           skinId: selectedSkin,
           equippedSkins: activeEquipped,
           creatureId: selectedCreature,
-          equippedPet: selectedPet,
-          equippedPetVariant: selectedPetVariant,
-          weapon: selectedWeapon,
-        })
-      );
-    };
+          startingWeapon: selectedWeapon,
+          petId: selectedPet,
+          petVariant: selectedPetVariant,
+          faceDataUrl,
+          dropZone: activeZone,
+          vehicleSkins: activeVehicleSkins,
+          xSuitLevels: activeUser.xSuitLevels,
+        });
+        setScreenMode('playing');
+        return;
+      }
 
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
-        if (msg.type === 'joined') {
-          if (typeof msg.actorId === 'string') {
-            wsJoinedActorIdRef.current = msg.actorId;
-          }
-          engine.startMatch({
-            offline: false,
-            matchMode: (msg.mode as MatchModeId) ?? selectedMode,
-            modeVariant: (msg.modeVariant as GameModeVariant) ?? activeVariant,
-            playerId: String(msg.actorId),
-            teamId: String(msg.teamId ?? 'team_player'),
-            playerName: activeUser?.name ?? 'PahadiScout',
-            playerLevel: Number(msg.targetLevel ?? activeLevel),
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${window.location.host}/ws`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            type: 'join',
+            token: activeToken ?? '',
+            roomId: activeRoom || 'HIMACHAL-1',
+            mode: activeMode,
+            modeVariant: activeVariant,
+            dropZone: activeZone,
+            name: activeUser?.name ?? 'PahadiScout',
+            level: activeLevel,
             skinId: selectedSkin,
             equippedSkins: activeEquipped,
             creatureId: selectedCreature,
-            startingWeapon: selectedWeapon,
-            petId: selectedPet,
-            petVariant: selectedPetVariant,
-            faceDataUrl,
-            dropZone: selectedZone,
-            matchPhase: (msg.matchPhase as MatchPhase) ?? 'warmup',
-            phaseCountdownSec: Number(msg.phaseCountdownSec ?? 45),
-            planeRoute: msg.planeRoute as {
-              startX: number;
-              startZ: number;
-              endX: number;
-              endZ: number;
-              yaw: number;
-            },
-            spawnOverride: msg.spawn as { x: number; y: number; z: number },
-            initialLoot: msg.loot as LootNodeState[],
-            initialVehicles: msg.vehicles as VehicleState[],
-            initialDoors: msg.doors as DoorSyncState[],
-          });
-          setScreenMode('playing');
-        } else if (msg.type === 'snapshot') {
-          engine.applyServerSnapshot(msg.snapshot as RoomSnapshot);
-        } else if (msg.type === 'tracer') {
-          const ox = Number(msg.ox);
-          const oy = Number(msg.oy);
-          const oz = Number(msg.oz);
-          engine.spawnTracer(
-            ox,
-            oy,
-            oz,
-            Number(msg.dx),
-            Number(msg.dy),
-            Number(msg.dz)
-          );
-          engine.registerGunfirePing(
-            typeof msg.fromId === 'string' ? msg.fromId : `tr_${Date.now()}`,
-            ox,
-            oz,
-            true
-          );
-        } else if (msg.type === 'damaged') {
-          engine.applyServerDamage(
-            Number(msg.hp),
-            Number(msg.armor),
-            Boolean(msg.knocked),
-            Number(msg.bleedHp ?? 100),
-            typeof msg.fromId === 'string' ? msg.fromId : undefined
-          );
-        } else if (msg.type === 'artillery') {
-          engine.spawnArtilleryVisual(Number(msg.x), Number(msg.y), Number(msg.z));
-        } else if (msg.type === 'revived') {
-          engine.applyServerRevive(Number(msg.hp ?? 35));
-          pushVoiceCaption({
-            id: `rev_${Date.now()}`,
-            senderId: 'system',
-            senderName: String(msg.byName ?? 'Squadmate'),
-            teamId: 'team_player',
-            channel: 'team',
-            text: 'Revived you! Get back in cover!',
-            timestamp: Date.now(),
-          });
-        } else if (msg.type === 'door:updated') {
-          engine.syncDoorFromServer(String(msg.doorId), Boolean(msg.open));
-        } else if (msg.type === 'loot:claimed') {
-          engine.markLootClaimed(String(msg.lootId));
-        } else if (msg.type === 'loot:spawned' && msg.node) {
-          engine.spawnLootFromServer(msg.node as LootNodeState);
-        } else if (msg.type === 'voice:pack') {
-          const text = String(msg.text ?? '');
-          if (text) {
-            pushVoiceCaption({
-              id: String(msg.id),
-              senderId: String(msg.senderId),
-              senderName: String(msg.senderName),
-              teamId: String(msg.teamId),
-              channel: msg.channel === 'all' ? 'all' : 'team',
-              text,
-              timestamp: Number(msg.timestamp ?? Date.now()),
-            });
-            if (!settingsRef.current.voiceMuted) {
-              gameAudio.playVoicePack(text);
+            equippedPet: selectedPet,
+            equippedPetVariant: selectedPetVariant,
+            weapon: selectedWeapon,
+            partyId: opts?.partyId,
+            leaderId: opts?.leaderId,
+            followingLeader: opts?.followingLeader,
+          })
+        );
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
+          if (msg.type === 'joined') {
+            if (typeof msg.actorId === 'string') {
+              wsJoinedActorIdRef.current = msg.actorId;
             }
-          }
-        } else if (msg.type === 'voice:audio') {
-          if (!settingsRef.current.voiceMuted && typeof msg.audioB64 === 'string') {
-            const mime = typeof msg.mimeType === 'string' ? msg.mimeType : 'audio/webm';
-            const audio = new Audio(`data:${mime};base64,${msg.audioB64}`);
-            audio.volume = Math.min(1, settingsRef.current.masterVolume);
-            audio.play().catch(() => {});
-          }
-        } else if (msg.type === 'knock') {
-          engine.triggerOnlineKnockEffect(
-            String(msg.victim ?? 'Enemy'),
-            String(msg.weapon ?? ''),
-            Boolean(msg.headshot)
-          );
-        } else if (msg.type === 'kill') {
-          const killerName = String(msg.killer);
-          const victimName = String(msg.victim);
-          const weaponName = String(msg.weapon);
-          const isLocalKiller =
-            (typeof msg.attackerId === 'string' && msg.attackerId === wsJoinedActorIdRef.current) ||
-            killerName === (activeUser?.name ?? 'PahadiScout');
-          if (isLocalKiller) {
-            engine.triggerOnlineKillEffect(
-              victimName,
-              weaponName,
-              typeof msg.victimId === 'string' ? msg.victimId : undefined,
+            engine.startMatch({
+              offline: false,
+              matchMode: (msg.mode as MatchModeId) ?? activeMode,
+              modeVariant: (msg.modeVariant as GameModeVariant) ?? activeVariant,
+              playerId: String(msg.actorId),
+              teamId: String(msg.teamId ?? 'team_player'),
+              playerName: activeUser?.name ?? 'PahadiScout',
+              playerLevel: Number(msg.targetLevel ?? activeLevel),
+              skinId: selectedSkin,
+              equippedSkins: activeEquipped,
+              creatureId: selectedCreature,
+              startingWeapon: selectedWeapon,
+              petId: selectedPet,
+              petVariant: selectedPetVariant,
+              faceDataUrl,
+              dropZone: activeZone,
+              matchPhase: (msg.matchPhase as MatchPhase) ?? 'warmup',
+              phaseCountdownSec: Number(msg.phaseCountdownSec ?? 45),
+              planeRoute: msg.planeRoute as {
+                startX: number;
+                startZ: number;
+                endX: number;
+                endZ: number;
+                yaw: number;
+              },
+              spawnOverride: msg.spawn as { x: number; y: number; z: number },
+              initialLoot: msg.loot as LootNodeState[],
+              initialVehicles: msg.vehicles as VehicleState[],
+              initialDoors: msg.doors as DoorSyncState[],
+              vehicleSkins: activeVehicleSkins,
+              xSuitLevels: activeUser.xSuitLevels,
+              leaderId:
+                typeof msg.jumpLeaderId === 'string'
+                  ? msg.jumpLeaderId
+                  : opts?.leaderId,
+              followingLeader: opts?.followingLeader,
+            });
+            setScreenMode('playing');
+          } else if (msg.type === 'team:leader_jumped') {
+            engine.syncLeaderJump(Number(msg.x), Number(msg.y), Number(msg.z));
+          } else if (msg.type === 'snapshot') {
+            engine.applyServerSnapshot(msg.snapshot as RoomSnapshot);
+          } else if (msg.type === 'tracer') {
+            const ox = Number(msg.ox);
+            const oy = Number(msg.oy);
+            const oz = Number(msg.oz);
+            engine.spawnTracer(
+              ox,
+              oy,
+              oz,
+              Number(msg.dx),
+              Number(msg.dy),
+              Number(msg.dz)
+            );
+            engine.registerGunfirePing(
+              typeof msg.fromId === 'string' ? msg.fromId : `tr_${Date.now()}`,
+              ox,
+              oz,
+              true
+            );
+          } else if (msg.type === 'damaged') {
+            engine.applyServerDamage(
+              Number(msg.hp),
+              Number(msg.armor),
+              Boolean(msg.knocked),
+              Number(msg.bleedHp ?? 100),
+              typeof msg.fromId === 'string' ? msg.fromId : undefined
+            );
+          } else if (msg.type === 'artillery') {
+            engine.spawnArtilleryVisual(Number(msg.x), Number(msg.y), Number(msg.z));
+          } else if (msg.type === 'revived') {
+            engine.applyServerRevive(Number(msg.hp ?? 35));
+            pushVoiceCaption({
+              id: `rev_${Date.now()}`,
+              senderId: 'system',
+              senderName: String(msg.byName ?? 'Squadmate'),
+              teamId: 'team_player',
+              channel: 'team',
+              text: 'Revived you! Get back in cover!',
+              timestamp: Date.now(),
+            });
+          } else if (msg.type === 'door:updated') {
+            engine.syncDoorFromServer(String(msg.doorId), Boolean(msg.open));
+          } else if (msg.type === 'loot:claimed') {
+            engine.markLootClaimed(String(msg.lootId));
+          } else if (msg.type === 'loot:spawned' && msg.node) {
+            engine.spawnLootFromServer(msg.node as LootNodeState);
+          } else if (msg.type === 'voice:pack') {
+            const text = String(msg.text ?? '');
+            if (text) {
+              pushVoiceCaption({
+                id: String(msg.id),
+                senderId: String(msg.senderId),
+                senderName: String(msg.senderName),
+                teamId: String(msg.teamId),
+                channel: msg.channel === 'all' ? 'all' : 'team',
+                text,
+                timestamp: Number(msg.timestamp ?? Date.now()),
+              });
+              if (!settingsRef.current.voiceMuted) {
+                gameAudio.playVoicePack(text);
+              }
+            }
+          } else if (msg.type === 'voice:audio') {
+            if (!settingsRef.current.voiceMuted && typeof msg.audioB64 === 'string') {
+              const mime = typeof msg.mimeType === 'string' ? msg.mimeType : 'audio/webm';
+              const audio = new Audio(`data:${mime};base64,${msg.audioB64}`);
+              audio.volume = Math.min(1, settingsRef.current.masterVolume);
+              audio.play().catch(() => {});
+            }
+          } else if (msg.type === 'knock') {
+            engine.triggerOnlineKnockEffect(
+              String(msg.victim ?? 'Enemy'),
+              String(msg.weapon ?? ''),
               Boolean(msg.headshot)
             );
+          } else if (msg.type === 'kill') {
+            const killerName = String(msg.killer);
+            const victimName = String(msg.victim);
+            const weaponName = String(msg.weapon);
+            const isLocalKiller =
+              (typeof msg.attackerId === 'string' && msg.attackerId === wsJoinedActorIdRef.current) ||
+              killerName === (activeUser?.name ?? 'PahadiScout');
+            if (isLocalKiller) {
+              engine.triggerOnlineKillEffect(
+                victimName,
+                weaponName,
+                typeof msg.victimId === 'string' ? msg.victimId : undefined,
+                Boolean(msg.headshot)
+              );
+            }
+            setKillFeed((prev) => [
+              {
+                id: String(msg.id),
+                killer: killerName,
+                victim: victimName,
+                weapon: weaponName,
+                timestamp: Date.now(),
+              },
+              ...prev.slice(0, 3),
+            ]);
           }
-          setKillFeed((prev) => [
-            {
-              id: String(msg.id),
-              killer: killerName,
-              victim: victimName,
-              weapon: weaponName,
-              timestamp: Date.now(),
-            },
-            ...prev.slice(0, 3),
-          ]);
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+      };
+
+      ws.onerror = () => {
+        engine.startMatch({
+          offline: true,
+          matchMode: activeMode,
+          modeVariant: activeVariant,
+          playerId: activeUser?.id ?? 'local_player',
+          playerName: activeUser?.name ?? 'PahadiScout',
+          playerLevel: activeLevel,
+          skinId: selectedSkin,
+          equippedSkins: activeEquipped,
+          creatureId: selectedCreature,
+          startingWeapon: selectedWeapon,
+          petId: selectedPet,
+          petVariant: selectedPetVariant,
+          faceDataUrl,
+          dropZone: activeZone,
+          vehicleSkins: activeVehicleSkins,
+          xSuitLevels: activeUser?.xSuitLevels,
+        });
+        setScreenMode('playing');
+      };
+    },
+    [
+      authToken,
+      equippedSkins,
+      equippedVehicleSkins,
+      faceDataUrl,
+      offlineMode,
+      pushVoiceCaption,
+      roomCode,
+      selectedCreature,
+      selectedMode,
+      selectedModeVariant,
+      selectedPet,
+      selectedPetVariant,
+      selectedSkin,
+      selectedWeapon,
+      selectedZone,
+      user,
+    ]
+  );
+
+  const beginMatchDeployment = useCallback(
+    (opts?: {
+      overrideVariant?: GameModeVariant;
+      overrideMode?: MatchModeId;
+      overrideZone?: HimachalDistrict;
+      overrideRoomCode?: string;
+      partyId?: string;
+      leaderId?: string;
+      followingLeader?: boolean;
+    }) => {
+      if (!engineRef.current) return;
+
+      if (isTouchDevice || settingsRef.current.controlMode === 'mobile') {
+        void requestAppFullscreen(isTouchDevice);
       }
+
+      if (!user) {
+        setMapModalOpen(false);
+        setAuthError(null);
+        setAuthPromptReason(
+          'Register your warrior name first so your Level (1–100), Coins & Skins save permanently!'
+        );
+        setAuthModalOpen(true);
+        return;
+      }
+
+      setMapModalOpen(false);
+      setModeModalOpen(false);
+      setSquadSearchOpen(false);
+      setCrewModalOpen(false);
+      setInGameMapOpen(false);
+      setKillFeed([]);
+      setVoiceMessages([]);
+      setMatchResult(null);
+
+      const loadVariant = opts?.overrideVariant ?? selectedModeVariant;
+      const loadMode = opts?.overrideMode ?? selectedMode;
+      const loadZone = opts?.overrideZone ?? selectedZone;
+      const loadRoom = opts?.overrideRoomCode ?? roomCode;
+
+      if (matchLoadTimerRef.current !== null) {
+        window.clearTimeout(matchLoadTimerRef.current);
+        matchLoadTimerRef.current = null;
+      }
+
+      setMatchLoadingConfig({
+        mode: loadMode,
+        modeVariant: loadVariant,
+        dropZone: loadZone,
+        roomCode: loadRoom,
+      });
+
+      // 5.0-second Logo + Anti-Cheat Ban Policy Loading Screen before entering 45s Blue-Zone Warmup
+      matchLoadTimerRef.current = window.setTimeout(() => {
+        matchLoadTimerRef.current = null;
+        setMatchLoadingConfig(null);
+        void executeMatchConnection(opts);
+      }, 5000);
+    },
+    [
+      executeMatchConnection,
+      isTouchDevice,
+      roomCode,
+      selectedMode,
+      selectedModeVariant,
+      selectedZone,
+      user,
+    ]
+  );
+
+  const deployMatch = useCallback(
+    (overrideVariant?: GameModeVariant) => {
+      const activeVariant = overrideVariant ?? selectedModeVariant;
+      if (
+        !overrideVariant &&
+        lobbyParty &&
+        lobbyParty.members.length > 1 &&
+        isOnline &&
+        !offlineMode &&
+        lobbyWsRef.current?.readyState === WebSocket.OPEN
+      ) {
+        if (lobbyParty.leaderId !== user?.id) {
+          setRankNotice('Only the Squad Leader can start the match.');
+          window.setTimeout(() => setRankNotice(null), 2600);
+          return;
+        }
+        lobbyWsRef.current.send(
+          JSON.stringify({
+            type: 'lobby:start_match',
+            mode: selectedMode,
+            modeVariant: activeVariant,
+            dropZone: selectedZone,
+            roomCode,
+          })
+        );
+        return;
+      }
+      const myMember = lobbyParty?.members.find((m) => m.id === user?.id);
+      beginMatchDeployment({
+        overrideVariant: activeVariant,
+        partyId: lobbyParty && lobbyParty.members.length > 1 ? lobbyParty.partyId : undefined,
+        leaderId: lobbyParty?.leaderId,
+        followingLeader: myMember?.followingLeader,
+      });
+    },
+    [
+      beginMatchDeployment,
+      isOnline,
+      lobbyParty,
+      offlineMode,
+      roomCode,
+      selectedMode,
+      selectedModeVariant,
+      selectedZone,
+      user?.id,
+    ]
+  );
+
+  const beginMatchDeploymentRef = useRef(beginMatchDeployment);
+  beginMatchDeploymentRef.current = beginMatchDeployment;
+
+  // Persistent Lobby WebSocket (live 10s invites, 4-player lobby party, leader transfer, follow-leader sync)
+  useEffect(() => {
+    if (!user || !isOnline || offlineMode) {
+      lobbyWsRef.current?.close();
+      lobbyWsRef.current = null;
+      return;
+    }
+
+    let closedByCleanup = false;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (closedByCleanup) return;
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${wsProto}//${window.location.host}/ws`);
+      lobbyWsRef.current = ws;
+
+      ws.onopen = () => {
+        ws.send(
+          JSON.stringify({
+            type: 'lobby:hello',
+            token: authToken ?? '',
+            userId: user.id,
+            name: user.name,
+            level: user.level ?? 1,
+            district: selectedZone,
+            creatureId: selectedCreature,
+            skinId: selectedSkin,
+            equippedSkins,
+            equippedPet: selectedPet,
+            equippedPetVariant: selectedPetVariant,
+            weaponId: selectedWeapon,
+            mode: selectedMode,
+            modeVariant: selectedModeVariant,
+            roomCode,
+          })
+        );
+      };
+
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
+          if (msg.type === 'lobby:party_state' && msg.party) {
+            const nextParty = msg.party as LobbyPartyState;
+            setLobbyParty(nextParty);
+            engineRef.current?.setLobbySquadMembers(nextParty.members, user.id);
+            if (nextParty.roomCode && nextParty.members.length > 1) {
+              setRoomCode(nextParty.roomCode);
+              if (nextParty.leaderId !== user.id) {
+                setSelectedMode(nextParty.mode);
+                setSelectedModeVariant(nextParty.modeVariant);
+                setSelectedZone(nextParty.dropZone);
+              }
+            }
+          } else if (msg.type === 'lobby:invite_received' && msg.invite) {
+            const inv = msg.invite as SquadInviteItem;
+            setIncomingInvites((prev) => [
+              inv,
+              ...prev.filter((i) => i.id !== inv.id),
+            ]);
+          } else if (msg.type === 'lobby:invite_declined') {
+            setRankNotice(`${String(msg.fromName ?? 'Player')} declined your squad invite.`);
+            window.setTimeout(() => setRankNotice(null), 3000);
+          } else if (msg.type === 'lobby:member_emote') {
+            engineRef.current?.triggerLobbyMemberEmote(
+              String(msg.userId ?? ''),
+              msg.emoteId as EmoteId
+            );
+          } else if (msg.type === 'lobby:kicked') {
+            setRankNotice('You were removed from the squad lobby.');
+            window.setTimeout(() => setRankNotice(null), 3200);
+          } else if (msg.type === 'lobby:match_starting') {
+            const nextRoom = typeof msg.roomCode === 'string' ? msg.roomCode : roomCode;
+            const nextMode = (msg.mode as MatchModeId) ?? selectedMode;
+            const nextVariant = (msg.modeVariant as GameModeVariant) ?? selectedModeVariant;
+            const nextZone = (msg.dropZone as HimachalDistrict) ?? selectedZone;
+            const nextLeaderId = typeof msg.leaderId === 'string' ? msg.leaderId : undefined;
+            const partyObj = msg.party as LobbyPartyState | undefined;
+            const myMember = partyObj?.members?.find((m) => m.id === user.id);
+
+            setRoomCode(nextRoom);
+            setSelectedMode(nextMode);
+            setSelectedModeVariant(nextVariant);
+            setSelectedZone(nextZone);
+            if (partyObj) {
+              setLobbyParty(partyObj);
+            }
+            beginMatchDeploymentRef.current({
+              overrideRoomCode: nextRoom,
+              overrideMode: nextMode,
+              overrideVariant: nextVariant,
+              overrideZone: nextZone,
+              partyId: typeof msg.partyId === 'string' ? msg.partyId : partyObj?.partyId,
+              leaderId: nextLeaderId,
+              followingLeader: myMember?.followingLeader,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      ws.onclose = () => {
+        if (!closedByCleanup) {
+          reconnectTimer = window.setTimeout(connect, 2500);
+        }
+      };
     };
 
-    ws.onerror = () => {
-      engine.startMatch({
-        offline: true,
-        matchMode: selectedMode,
-        modeVariant: activeVariant,
-        playerId: activeUser?.id ?? 'local_player',
-        playerName: activeUser?.name ?? 'PahadiScout',
-        playerLevel: activeLevel,
-        skinId: selectedSkin,
-        equippedSkins: activeEquipped,
-        creatureId: selectedCreature,
-        startingWeapon: selectedWeapon,
-        petId: selectedPet,
-        petVariant: selectedPetVariant,
-        faceDataUrl,
-        dropZone: selectedZone,
-      });
-      setScreenMode('playing');
+    connect();
+    return () => {
+      closedByCleanup = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      lobbyWsRef.current?.close();
+      lobbyWsRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, isOnline, offlineMode]);
+
+  // Keep server lobby party synced when local skins/mode/zone/room changes
+  useEffect(() => {
+    const ws = lobbyWsRef.current;
+    if (!user || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'lobby:update_profile',
+        name: user.name,
+        level: user.level ?? 1,
+        district: selectedZone,
+        creatureId: selectedCreature,
+        skinId: selectedSkin,
+        equippedSkins,
+        equippedPet: selectedPet,
+        equippedPetVariant: selectedPetVariant,
+        weaponId: selectedWeapon,
+        mode: selectedMode,
+        modeVariant: selectedModeVariant,
+        roomCode,
+      })
+    );
   }, [
-    authToken,
-    equippedSkins,
-    faceDataUrl,
-    offlineMode,
-    pushVoiceCaption,
-    roomCode,
+    user,
+    selectedZone,
     selectedCreature,
-    selectedMode,
-    selectedModeVariant,
+    selectedSkin,
+    equippedSkins,
     selectedPet,
     selectedPetVariant,
-    selectedSkin,
     selectedWeapon,
-    selectedZone,
-    user,
+    selectedMode,
+    selectedModeVariant,
+    roomCode,
   ]);
+
+  // Auto-prune expired 10s lobby invites and poll fallback invites if user is in lobby
+  useEffect(() => {
+    if (incomingInvites.length === 0) return;
+    const t = window.setInterval(() => {
+      const now = Date.now();
+      setIncomingInvites((prev) =>
+        prev.filter((inv) => !inv.expiresAtMs || inv.expiresAtMs > now)
+      );
+    }, 500);
+    return () => window.clearInterval(t);
+  }, [incomingInvites.length]);
+
+  useEffect(() => {
+    return () => {
+      if (matchLoadTimerRef.current !== null) {
+        window.clearTimeout(matchLoadTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSendLiveLobbyInvite = useCallback(
+    async (target: PlayerSearchEntry): Promise<boolean> => {
+      if (!user) return false;
+      const ws = lobbyWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'lobby:invite',
+            toUserId: target.id,
+            roomCode: roomCode || 'HIMACHAL-1',
+            matchMode: selectedMode,
+            modeVariant: selectedModeVariant,
+          })
+        );
+        return true;
+      }
+      if (!authToken) return false;
+      try {
+        const res = await fetch('/api/squad/invite', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({
+            toUserId: target.id,
+            roomCode: roomCode || 'HIMACHAL-1',
+            matchMode: selectedMode,
+            modeVariant: selectedModeVariant,
+            partyId: lobbyParty?.partyId,
+          }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    [authToken, lobbyParty?.partyId, roomCode, selectedMode, selectedModeVariant, user]
+  );
+
+  const handleRespondToLobbyInvite = useCallback(
+    (invite: SquadInviteItem, accept: boolean) => {
+      setIncomingInvites((prev) => prev.filter((i) => i.id !== invite.id));
+      const ws = lobbyWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'lobby:invite_respond',
+            inviteId: invite.id,
+            accept,
+          })
+        );
+      } else if (authToken) {
+        void fetch('/api/squad/respond', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ inviteId: invite.id, accept }),
+        }).catch(() => {});
+      }
+      if (accept) {
+        setRoomCode(invite.roomCode);
+        setSelectedMode(invite.matchMode);
+        if (invite.modeVariant) setSelectedModeVariant(invite.modeVariant);
+        setOfflineMode(false);
+        setSquadSearchOpen(false);
+        setRankNotice(`Joined ${invite.fromName}'s Squad Lobby!`);
+        window.setTimeout(() => setRankNotice(null), 2800);
+      }
+    },
+    [authToken]
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1471,6 +1928,8 @@ export default function App() {
         !modeModalOpen &&
         !squadSearchOpen &&
         !lbModalOpen &&
+        !seasonModalOpen &&
+        !crewModalOpen &&
         !armoryModalOpen &&
         !settingsModalOpen &&
         !customHudModalOpen &&
@@ -1492,6 +1951,8 @@ export default function App() {
     modeModalOpen,
     squadSearchOpen,
     lbModalOpen,
+    seasonModalOpen,
+    crewModalOpen,
     armoryModalOpen,
     settingsModalOpen,
     customHudModalOpen,
@@ -1630,6 +2091,11 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     stopMicCapture();
+    if (matchLoadTimerRef.current !== null) {
+      window.clearTimeout(matchLoadTimerRef.current);
+      matchLoadTimerRef.current = null;
+    }
+    setMatchLoadingConfig(null);
     wsRef.current?.close();
     wsRef.current = null;
     setInGameMapOpen(false);
@@ -1919,21 +2385,57 @@ export default function App() {
           onOpenArmory={() => {
             setLobbyFocus('hero');
             engineRef.current?.setLobbyCameraFocus('hero');
+            setArmoryTab('skins');
+            setArmoryModalOpen(true);
+          }}
+          onOpenXSuits={() => {
+            setLobbyFocus('hero');
+            engineRef.current?.setLobbyCameraFocus('hero');
+            setArmoryTab('xsuits');
+            setArmoryModalOpen(true);
+          }}
+          onOpenGarage={() => {
+            setArmoryTab('garage');
             setArmoryModalOpen(true);
           }}
           onOpenShop={() => {
             if (!user) {
-              setAuthPromptReason('Register or sign in first to open Crates, Spin (1x–10x) & Royal Pass!');
-              setAuthModalOpen(true);
-            } else {
-              setShopModalOpen(true);
+              void ensureGuestSession(undefined, selectedZone);
             }
+            setShopTab('royal_pass');
+            setShopModalOpen(true);
+          }}
+          onOpenWorkshop={() => {
+            if (!user) {
+              void ensureGuestSession(undefined, selectedZone);
+            }
+            setShopTab('workshop');
+            setShopModalOpen(true);
+          }}
+          onOpenCrates={() => {
+            if (!user) {
+              void ensureGuestSession(undefined, selectedZone);
+            }
+            setShopTab('crates');
+            setShopModalOpen(true);
+          }}
+          onOpenSpin={() => {
+            if (!user) {
+              void ensureGuestSession(undefined, selectedZone);
+            }
+            setShopTab('spin');
+            setShopModalOpen(true);
           }}
           onOpenLeaderboard={() => {
             fetchLeaderboard(lbFilter);
             setLbModalOpen(true);
           }}
+          onOpenSeason={() => {
+            fetchLeaderboard(lbFilter);
+            setSeasonModalOpen(true);
+          }}
           onOpenCommunity={() => setCommunityModalOpen(true)}
+          onOpenCrew={() => setCrewModalOpen(true)}
           onOpenCustomizeHud={() => setCustomHudModalOpen(true)}
           onOpenSettings={() => setSettingsModalOpen(true)}
           glbAvatarState={glbAvatarState}
@@ -1951,10 +2453,55 @@ export default function App() {
           }}
           onPlayEmote={(emoteId) => {
             engineRef.current?.playEmote(emoteId);
+            if (lobbyWsRef.current?.readyState === WebSocket.OPEN) {
+              lobbyWsRef.current.send(JSON.stringify({ type: 'lobby:emote', emoteId }));
+            }
           }}
           activeEmote={hud.activeEmote}
+          equippedEmotes={user?.equippedEmotes}
+          lobbyParty={lobbyParty}
+          localUserId={user?.id}
+          onTransferLeader={(targetUserId) => {
+            lobbyWsRef.current?.send(
+              JSON.stringify({ type: 'lobby:transfer_leader', targetUserId })
+            );
+          }}
+          onToggleFollowLeader={(following) => {
+            lobbyWsRef.current?.send(
+              JSON.stringify({ type: 'lobby:toggle_follow', following })
+            );
+          }}
+          onToggleReady={(ready) => {
+            lobbyWsRef.current?.send(
+              JSON.stringify({ type: 'lobby:toggle_ready', ready })
+            );
+          }}
+          onLeaveParty={() => {
+            lobbyWsRef.current?.send(JSON.stringify({ type: 'lobby:leave_party' }));
+          }}
+          onKickMember={(targetUserId) => {
+            lobbyWsRef.current?.send(
+              JSON.stringify({ type: 'lobby:kick_member', targetUserId })
+            );
+          }}
         />
       )}
+
+      {screenMode === 'title' && entryStage === 'lobby' && !matchLoadingConfig && (
+        <LobbyInvitePopup
+          invite={incomingInvites[0] ?? null}
+          onRespond={handleRespondToLobbyInvite}
+        />
+      )}
+
+      <MatchLoadingScreen
+        open={Boolean(matchLoadingConfig)}
+        mode={matchLoadingConfig?.mode ?? selectedMode}
+        modeVariant={matchLoadingConfig?.modeVariant ?? selectedModeVariant}
+        dropZone={matchLoadingConfig?.dropZone ?? selectedZone}
+        roomCode={matchLoadingConfig?.roomCode ?? roomCode}
+        durationMs={5000}
+      />
 
       {screenMode === 'playing' && (
         <>
@@ -2016,6 +2563,7 @@ export default function App() {
             onVehicleBoost={(active) => engineRef.current?.setVehicleBoost(active)}
             onTriggerSlide={() => engineRef.current?.triggerSlide()}
             onToggleAutoSprint={() => engineRef.current?.toggleAutoSprint()}
+            onToggleFollowLeader={(following) => engineRef.current?.setFollowJumpLeader(following)}
           />
           <InGame3DMapModal
             open={inGameMapOpen}
@@ -2433,12 +2981,44 @@ export default function App() {
         onClearAuthError={() => setAuthError(null)}
       />
 
-      {shopModalOpen && user && (
+      {shopModalOpen && (
         <ShopAndPassModal
-          user={user}
+          user={
+            user ?? {
+              id: 'guest_offline_local',
+              name: 'PahadiScout',
+              provider: 'guest',
+              registered: false,
+              district: selectedZone,
+              level: 1,
+              xp: 0,
+              xpIntoLevel: 0,
+              xpForNextLevel: xpForLevel(1),
+              coins: 1200,
+              royalPassUnlocked: false,
+              unlockedSkins: DEFAULT_UNLOCKED_SKINS,
+              equippedSkins,
+              equippedVehicleSkins: { thar: DEFAULT_VEHICLE_SKIN, ...equippedVehicleSkins },
+              ownedSkins: ['default'],
+              equippedSkin: selectedSkin,
+              creatureId: selectedCreature,
+              preferredWeapon: selectedWeapon,
+              equippedPet: selectedPet,
+              equippedPetVariant: selectedPetVariant,
+              wins: 0,
+              kills: 0,
+              matches: 0,
+            }
+          }
           authToken={authToken}
+          initialTab={shopTab}
           onUpdateUser={(next) => setUser(next)}
           onEquipSlotSkin={handleEquipSlotSkin}
+          onOpenGarage={() => {
+            setShopModalOpen(false);
+            setArmoryTab('garage');
+            setArmoryModalOpen(true);
+          }}
           onClose={() => setShopModalOpen(false)}
         />
       )}
@@ -2476,6 +3056,9 @@ export default function App() {
         isOnline={isOnline}
         roomCode={roomCode}
         matchMode={selectedMode}
+        liveInvites={incomingInvites}
+        onSendLiveInvite={handleSendLiveLobbyInvite}
+        onRespondLiveInvite={handleRespondToLobbyInvite}
         onChangeRoomCode={(nextRoom) => {
           setRoomCode(nextRoom);
           setOfflineMode(false);
@@ -2525,12 +3108,56 @@ export default function App() {
         onClose={() => setLbModalOpen(false)}
       />
 
+      <SeasonModal
+        open={seasonModalOpen}
+        user={user}
+        entries={leaderboard}
+        activeFilter={lbFilter}
+        onFilterChange={(f) => {
+          setLbFilter(f);
+          fetchLeaderboard(f);
+        }}
+        onClose={() => setSeasonModalOpen(false)}
+      />
+
+      <CrewModal
+        open={crewModalOpen}
+        user={user}
+        authToken={authToken}
+        isOnline={isOnline}
+        roomCode={roomCode}
+        matchMode={selectedMode}
+        onUpdateUser={(next) => setUser(next)}
+        onChangeRoomCode={(nextRoom) => {
+          setRoomCode(nextRoom);
+          setOfflineMode(false);
+        }}
+        onJoinRoom={(nextRoom, nextMode, nextVariant) => {
+          setRoomCode(nextRoom);
+          if (nextMode) setSelectedMode(nextMode);
+          if (nextVariant) setSelectedModeVariant(nextVariant);
+          setOfflineMode(false);
+          setCrewModalOpen(false);
+        }}
+        onAcceptInvite={(nextRoom, nextMode) => {
+          setRoomCode(nextRoom);
+          setSelectedMode(nextMode);
+          setSelectedModeVariant('classic');
+          setOfflineMode(false);
+          setCrewModalOpen(false);
+        }}
+        onClose={() => setCrewModalOpen(false)}
+      />
+
       <ArmoryModal
         open={armoryModalOpen}
+        initialTab={armoryTab}
         user={user}
         selectedCreature={selectedCreature}
         selectedSkin={selectedSkin}
         equippedSkins={equippedSkins}
+        equippedVehicleSkins={equippedVehicleSkins}
+        xSuitLevels={user?.xSuitLevels}
         selectedWeapon={selectedWeapon}
         selectedPet={selectedPet}
         selectedPetVariant={selectedPetVariant}
@@ -2538,7 +3165,14 @@ export default function App() {
         faceDataUrl={faceDataUrl}
         isRotatedPortrait={isRotatedPortrait}
         onRotateHero={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
-        onClose={() => setArmoryModalOpen(false)}
+        onPreviewVehicle={handlePreviewGarageVehicle}
+        onEquipVehicleSkin={handleEquipVehicleSkin}
+        onPlayEmote={(emoteId) => engineRef.current?.playEmote(emoteId)}
+        onEquipEmoteWheel={handleEquipEmoteWheel}
+        onClose={() => {
+          handlePreviewGarageVehicle(null);
+          setArmoryModalOpen(false);
+        }}
         onSelectZone={setSelectedZone}
         onSelectCreature={(c) => {
           setLobbyFocus('hero');

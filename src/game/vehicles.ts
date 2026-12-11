@@ -15,8 +15,8 @@ export interface VehicleRig {
   headlightBeams: THREE.Mesh[];
   headlightMats: THREE.MeshBasicMaterial[];
   taillightMats: THREE.MeshBasicMaterial[];
-  paintMats: THREE.MeshStandardMaterial[];
-  accentPaintMats: THREE.MeshStandardMaterial[];
+  paintMats: THREE.MeshPhysicalMaterial[];
+  accentPaintMats: THREE.MeshPhysicalMaterial[];
   smokeGroup: THREE.Group;
   smokePuffs: THREE.Mesh[];
   seatOffsets: Array<{ x: number; y: number; z: number }>;
@@ -155,15 +155,21 @@ export function createDetailedVehicleRig(
   const spec = VEHICLE_SPEC_MAP[kind];
   const root = new THREE.Group();
 
-  const bodyMat = new THREE.MeshStandardMaterial({
+  const bodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryHex,
-    roughness: 0.42,
-    metalness: 0.45,
+    roughness: 0.36,
+    metalness: 0.48,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 1.35,
   });
-  const accentBodyMat = new THREE.MeshStandardMaterial({
+  const accentBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentHex,
-    roughness: 0.38,
-    metalness: 0.55,
+    roughness: 0.32,
+    metalness: 0.56,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.35,
   });
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.14 });
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, metalness: 0.05 });
@@ -720,21 +726,42 @@ export function createDetailedVehicleRig(
     if (!chosen || chosen.id === 'veh_factory') {
       for (const m of paintMats) {
         m.color.setHex(spec.primaryHex);
-        m.metalness = 0.45;
-        m.roughness = 0.42;
+        m.metalness = 0.42;
+        m.roughness = 0.38;
+        m.clearcoat = 0.38;
+        m.clearcoatRoughness = 0.16;
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0;
+        m.envMapIntensity = 1.3;
+        m.needsUpdate = true;
       }
       for (const m of accentPaintMats) {
         m.color.setHex(spec.accentHex);
+        m.clearcoat = 0.42;
+        m.emissive.setHex(0x000000);
+        m.emissiveIntensity = 0;
+        m.needsUpdate = true;
       }
       return;
     }
+    const cc = chosen.clearcoat ?? 0.72;
     for (const m of paintMats) {
       m.color.setHex(chosen.primaryHex);
       m.metalness = chosen.metalness;
       m.roughness = chosen.roughness;
+      m.clearcoat = cc;
+      m.clearcoatRoughness = cc > 0.75 ? 0.08 : 0.16;
+      m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
+      m.emissiveIntensity = chosen.emissiveHex ? 0.22 : 0;
+      m.envMapIntensity = 1.45;
+      m.needsUpdate = true;
     }
     for (const m of accentPaintMats) {
       m.color.setHex(chosen.accentHex);
+      m.clearcoat = cc;
+      m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
+      m.emissiveIntensity = chosen.emissiveHex ? 0.18 : 0;
+      m.needsUpdate = true;
     }
   };
 

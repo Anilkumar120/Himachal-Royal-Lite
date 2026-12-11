@@ -3390,6 +3390,7 @@ export function createCargoPlaneGroup(
 ): {
   group: THREE.Group;
   propellers: THREE.Object3D[];
+  setPlaneSkin: (skinId?: string) => void;
 } {
   const group = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({
@@ -3579,16 +3580,51 @@ export function createCargoPlaneGroup(
     propellers.push(bladeHub);
   }
 
-  // Wingtip navigation beacons + anti-collision tail strobe
+  // Wingtip navigation beacons + anti-collision tail strobe + Drop Contrail Ribbons
   const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
   redLight.position.set(-13.85, 1.72, 0.65);
   const greenLight = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
   greenLight.position.set(13.85, 1.72, 0.65);
   const tailBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
   tailBeacon.position.set(0, 6.25, -7.9);
+
+  const contrailMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  for (const cx of [-13.85, 13.85]) {
+    const trail = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 18), contrailMat);
+    trail.rotation.x = Math.PI / 2;
+    trail.position.set(cx, 1.72, -9.2);
+    group.add(trail);
+  }
   group.add(redLight, greenLight, tailBeacon);
 
-  return { group, propellers };
+  const setPlaneSkin = (skinId?: string) => {
+    const spec = ALL_SKIN_CATALOG.find((s) => s.id === skinId && s.category === 'plane');
+    if (!spec || spec.id === 'plane_hercules') {
+      hullMat.color.setHex(textures ? 0xffffff : 0x3b4552);
+      wingMat.color.setHex(0x475569);
+      stripeMat.color.setHex(0xd97706);
+      rampGlowMat.color.setHex(0xfbbf24);
+      contrailMat.color.setHex(0xe0f2fe);
+      hullMat.metalness = 0.58;
+      hullMat.roughness = 0.44;
+      return;
+    }
+    hullMat.color.setHex(spec.primaryHex);
+    wingMat.color.setHex(spec.secondaryHex);
+    stripeMat.color.setHex(spec.accentHex);
+    rampGlowMat.color.setHex(spec.accentHex);
+    contrailMat.color.setHex(spec.accentHex);
+    hullMat.metalness = spec.rarity === 'Conqueror' || spec.rarity === 'Mythic' ? 0.78 : 0.62;
+    hullMat.roughness = spec.rarity === 'Conqueror' || spec.rarity === 'Mythic' ? 0.24 : 0.38;
+  };
+
+  return { group, propellers, setPlaneSkin };
 }
 
 // =========================================================================

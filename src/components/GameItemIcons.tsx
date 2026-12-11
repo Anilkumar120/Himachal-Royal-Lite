@@ -194,6 +194,28 @@ export const SkinItemIcon: React.FC<SkinItemIconProps> = ({
           <rect x="29" y="48" width="6" height="6" rx="1.5" fill={secondary} stroke={accent} strokeWidth="1" />
         </g>
       )}
+
+      {cat === 'xsuit' && (
+        <g>
+          {/* Mythic Wings + Armor Chestplate + Halo */}
+          <path d="M8 22 L22 28 L20 38 L10 34 Z M56 22 L42 28 L44 38 L54 34 Z" fill={accent} fillOpacity="0.85" />
+          <path
+            d="M21 15 L32 20 L43 15 L48 25 L43 52 L21 52 L16 25 Z"
+            fill={primary}
+            stroke={accent}
+            strokeWidth="1.8"
+          />
+          <polygon points="32,24 37,31 32,38 27,31" fill={accent} />
+          <path d="M23 11 Q32 7 41 11" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+        </g>
+      )}
+
+      {cat === 'plane' && (
+        <g>
+          <path d="M10 35 L29 28 L29 14 L35 14 L35 28 L54 35 L54 39 L35 35 L35 47 L42 51 L42 54 L32 52 L22 54 L22 51 L29 47 L29 35 L10 39 Z" fill={primary} stroke={accent} strokeWidth="1.4" strokeLinejoin="round" />
+          <line x1="16" y1="36" x2="48" y2="36" stroke={accent} strokeWidth="1.6" />
+        </g>
+      )}
     </svg>
   );
 };
@@ -335,27 +357,40 @@ export const PetPortraitIcon: React.FC<{
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
       <rect x="2" y="2" width="60" height="60" rx="10" fill="#0b1322" stroke={accent} strokeOpacity="0.45" strokeWidth="1.5" />
-      {petId === 'parrot' ? (
+      {petId === 'parrot' || petId === 'flamingo' || petId === 'stork' ? (
         <g>
           <path d="M22 52 C20 35 24 22 33 18 C42 18 45 28 42 52 Z" fill={body} />
-          <path d="M38 22 L47 25 L39 29 Z" fill="#f59e0b" />
+          <path d="M38 21 L50 25 L39 28 Z" fill={petId === 'stork' ? '#f97316' : '#f59e0b'} />
           <circle cx="35" cy="23" r="2.2" fill="#0f172a" />
-          <path d="M22 36 Q32 42 40 34" fill="none" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+          <path d="M18 35 Q30 43 41 33" fill="none" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+        </g>
+      ) : petId === 'cyber_mech' ? (
+        <g>
+          <rect x="18" y="16" width="28" height="22" rx="6" fill={body} stroke={accent} strokeWidth="1.8" />
+          <rect x="23" y="23" width="18" height="7" rx="2.5" fill="#020617" />
+          <circle cx="28" cy="26.5" r="2" fill={accent} />
+          <circle cx="36" cy="26.5" r="2" fill={accent} />
+          <rect x="22" y="40" width="20" height="14" rx="4" fill={scarf} stroke={accent} strokeWidth="1.4" />
+          <line x1="32" y1="10" x2="32" y2="16" stroke={accent} strokeWidth="2.5" />
+          <circle cx="32" cy="9" r="2.5" fill={accent} />
+        </g>
+      ) : petId === 'himalayan_pony' ? (
+        <g>
+          <path d="M18 52 L22 34 L34 22 L44 26 L42 36 L44 52 Z" fill={body} />
+          <path d="M30 22 L38 15 L36 25 Z" fill={scarf} />
+          <path d="M20 36 L34 20" stroke={accent} strokeWidth="4" strokeLinecap="round" />
+          <circle cx="38" cy="26" r="2" fill="#0f172a" />
         </g>
       ) : (
         <g>
-          {/* Snow Leopard Cub */}
+          {/* Snow Leopard / Frost Fox Cub */}
           <path d="M18 54 C19 42 25 39 32 39 C39 39 45 42 46 54 Z" fill={body} />
           <path d="M22 41 L32 48 L42 41 L39 49 L32 52 L25 49 Z" fill={scarf} />
-          <circle cx="22" cy="20" r="6" fill={body} />
-          <circle cx="42" cy="20" r="6" fill={body} />
-          <circle cx="22" cy="20" r="3" fill="#334155" />
-          <circle cx="42" cy="20" r="3" fill="#334155" />
-          <ellipse cx="32" cy="29" rx="14" ry="12" fill={body} />
-          <circle cx="26" cy="22" r="1.6" fill="#475569" />
-          <circle cx="38" cy="22" r="1.6" fill="#475569" />
-          <ellipse cx="32" cy="34" rx="6" ry="4.5" fill="#f1f5f9" />
-          <polygon points="30,32 34,32 32,34.5" fill="#3f2e32" />
+          <polygon points="18,24 22,12 28,22" fill={body} />
+          <polygon points="46,24 42,12 36,22" fill={body} />
+          <ellipse cx="32" cy="30" rx="14" ry="11.5" fill={body} />
+          <ellipse cx="32" cy="35" rx="6" ry="4.5" fill="#f1f5f9" />
+          <polygon points="30,33 34,33 32,35.5" fill="#0f172a" />
           <circle cx="26.5" cy="28" r="2.1" fill="#0f172a" />
           <circle cx="37.5" cy="28" r="2.1" fill="#0f172a" />
           <circle cx="26" cy="27.3" r="0.7" fill="#ffffff" />

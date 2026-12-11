@@ -1027,7 +1027,14 @@ export interface EquippedWeaponSlots {
 
 export type ActiveWeaponSlot = 0 | 1 | 2 | 3;
 
-export type PetId = 'none' | 'snow_leopard' | 'parrot';
+export type PetId =
+  | 'none'
+  | 'snow_leopard'
+  | 'parrot'
+  | 'flamingo'
+  | 'stork'
+  | 'cyber_mech'
+  | 'himalayan_pony';
 export type PetVariantId = 'default' | 'snow' | 'amber' | 'shadow' | 'ice' | 'gold' | 'tropical';
 
 export interface PetVariantSpec {
@@ -1042,6 +1049,7 @@ export interface PetVariantSpec {
 export interface PetSpec {
   id: Exclude<PetId, 'none'>;
   name: string;
+  glbModel: string;
   tagline: string;
   abilities: string[];
   animations: string[];
@@ -1052,7 +1060,8 @@ export const PET_CATALOG: PetSpec[] = [
   {
     id: 'snow_leopard',
     name: 'Snow Leopard Cub',
-    tagline: 'Loyal Himalayan mountain cub with blue expedition scarf & pack.',
+    glbModel: 'Fox.glb',
+    tagline: 'Loyal 3D Himalayan cub companion (Fox.glb) with agile run & jump.',
     abilities: ['Spot nearby enemy footprints', 'Cheer emote on victory'],
     animations: ['Idle', 'Run', 'Jump', 'Sleep'],
     variants: [
@@ -1065,15 +1074,72 @@ export const PET_CATALOG: PetSpec[] = [
   {
     id: 'parrot',
     name: 'Himalayan Parrot',
-    tagline: 'Vibrant aviator macaw with tactical goggles, scarf & wing animations.',
+    glbModel: 'Parrot.glb',
+    tagline: 'Vibrant flying macaw (Parrot.glb) with dynamic wing-beat animations.',
     abilities: ['Aerial Danger Alert chirp', 'Shoulder & lobby flight'],
     animations: ['Idle', 'Fly', 'Dance', 'Love'],
     variants: [
-      { id: 'default', label: 'Default', bodyHex: 0xef4444, scarfHex: 0x1d4ed8, accentHex: 0xfacc15, cssColor: '#ef4444' },
+      { id: 'default', label: 'Crimson', bodyHex: 0xef4444, scarfHex: 0x1d4ed8, accentHex: 0xfacc15, cssColor: '#ef4444' },
       { id: 'snow', label: 'Snow', bodyHex: 0xe0f2fe, scarfHex: 0x0284c7, accentHex: 0x38bdf8, cssColor: '#bae6fd' },
       { id: 'gold', label: 'Gold', bodyHex: 0xf59e0b, scarfHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#fbbf24' },
       { id: 'shadow', label: 'Shadow', bodyHex: 0x18181b, scarfHex: 0x7c3aed, accentHex: 0xc084fc, cssColor: '#6d28d9' },
       { id: 'tropical', label: 'Tropical', bodyHex: 0x22c55e, scarfHex: 0x0284c7, accentHex: 0xfacc15, cssColor: '#22c55e' },
+    ],
+  },
+  {
+    id: 'flamingo',
+    name: 'Spiti Rose Flamingo',
+    glbModel: 'Flamingo.glb',
+    tagline: 'Graceful high-altitude pink wingman (Flamingo.glb) hovering beside you.',
+    abilities: ['Zone Shift wind radar', 'Royal Dance soar'],
+    animations: ['Idle', 'Fly', 'Dance', 'Love'],
+    variants: [
+      { id: 'default', label: 'Rose Pink', bodyHex: 0xf472b6, scarfHex: 0xbe185d, accentHex: 0xfef08a, cssColor: '#f472b6' },
+      { id: 'snow', label: 'Alabaster', bodyHex: 0xf8fafc, scarfHex: 0x38bdf8, accentHex: 0x0284c7, cssColor: '#e2e8f0' },
+      { id: 'gold', label: 'Solar Gold', bodyHex: 0xfbbf24, scarfHex: 0xb45309, accentHex: 0xfef08a, cssColor: '#fbbf24' },
+      { id: 'shadow', label: 'Neon Violet', bodyHex: 0xa855f7, scarfHex: 0x312e81, accentHex: 0x22d3ee, cssColor: '#a855f7' },
+    ],
+  },
+  {
+    id: 'stork',
+    name: 'Kangra Sky Stork',
+    glbModel: 'Stork.glb',
+    tagline: 'Long-wing ridge glider (Stork.glb) scanning valleys from above.',
+    abilities: ['Airdrop beacon ping', 'Glider Dive celebration'],
+    animations: ['Idle', 'Fly', 'Dance', 'Love'],
+    variants: [
+      { id: 'default', label: 'Alpine White', bodyHex: 0xf8fafc, scarfHex: 0x1e293b, accentHex: 0xf97316, cssColor: '#f8fafc' },
+      { id: 'ice', label: 'Glacier Blue', bodyHex: 0xbae6fd, scarfHex: 0x0369a1, accentHex: 0x22d3ee, cssColor: '#38bdf8' },
+      { id: 'amber', label: 'Sunburst', bodyHex: 0xfde68a, scarfHex: 0x991b1b, accentHex: 0xf59e0b, cssColor: '#f59e0b' },
+      { id: 'shadow', label: 'Night Raven', bodyHex: 0x27272a, scarfHex: 0x991b1b, accentHex: 0xf43f5e, cssColor: '#3f3f46' },
+    ],
+  },
+  {
+    id: 'cyber_mech',
+    name: 'Mini Cyber Mech',
+    glbModel: 'RobotExpressive.glb',
+    tagline: 'Expressive 3D tactical bot (RobotExpressive.glb) with Wave & Dance emotes.',
+    abilities: ['Tactical Wave & Dance sync', 'Holo-Scanner visor'],
+    animations: ['Idle', 'Run', 'Jump', 'Dance'],
+    variants: [
+      { id: 'default', label: 'Titan Amber', bodyHex: 0xf59e0b, scarfHex: 0x1e293b, accentHex: 0x38bdf8, cssColor: '#f59e0b' },
+      { id: 'ice', label: 'Glacier Bot', bodyHex: 0x38bdf8, scarfHex: 0x0f172a, accentHex: 0xe0f2fe, cssColor: '#38bdf8' },
+      { id: 'shadow', label: 'Phantom Bot', bodyHex: 0x18181b, scarfHex: 0x7c3aed, accentHex: 0xf43f5e, cssColor: '#6d28d9' },
+      { id: 'gold', label: 'Pharaoh Bot', bodyHex: 0xfacc15, scarfHex: 0x78350f, accentHex: 0xfef08a, cssColor: '#eab308' },
+    ],
+  },
+  {
+    id: 'himalayan_pony',
+    name: 'Spiti Mini Steed',
+    glbModel: 'Horse.glb',
+    tagline: 'Galloping 3D miniature Spiti stallion (Horse.glb) loyal to your side.',
+    abilities: ['Mountain gallop beside hero', 'Victory rear & cheer'],
+    animations: ['Idle', 'Run', 'Jump', 'Sleep'],
+    variants: [
+      { id: 'default', label: 'Chestnut', bodyHex: 0x92400e, scarfHex: 0xdc2626, accentHex: 0xfbbf24, cssColor: '#b45309' },
+      { id: 'snow', label: 'White Stallion', bodyHex: 0xf1f5f9, scarfHex: 0x0284c7, accentHex: 0x38bdf8, cssColor: '#e2e8f0' },
+      { id: 'shadow', label: 'Black Mustang', bodyHex: 0x18181b, scarfHex: 0x991b1b, accentHex: 0xf59e0b, cssColor: '#27272a' },
+      { id: 'gold', label: 'Royal Golden', bodyHex: 0xd97706, scarfHex: 0x78350f, accentHex: 0xfef08a, cssColor: '#f59e0b' },
     ],
   },
 ];
@@ -2080,15 +2146,20 @@ export interface VehicleSkinItem {
   cssColor: string;
   metalness: number;
   roughness: number;
+  clearcoat?: number;
+  emissiveHex?: number;
+  unlockSource?: 'starter' | 'pass' | 'crate' | 'spin';
 }
 
 export const VEHICLE_SKIN_CATALOG: VehicleSkinItem[] = [
-  { id: 'veh_factory', name: 'Factory Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45 },
-  { id: 'veh_glacier_blue', name: 'Spiti Glacier Metallic', rarity: 'Mythic', primaryHex: 0x0284c7, accentHex: 0xe0f2fe, cssColor: '#38bdf8', metalness: 0.72, roughness: 0.2 },
-  { id: 'veh_pharaoh_gold', name: 'Kangra Pharaoh Gold', rarity: 'Conqueror', primaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#f59e0b', metalness: 0.85, roughness: 0.18 },
-  { id: 'veh_crimson_carbon', name: 'Shimla Crimson Carbon', rarity: 'Epic', primaryHex: 0x991b1b, accentHex: 0x18181b, cssColor: '#dc2626', metalness: 0.55, roughness: 0.25 },
-  { id: 'veh_cyber_violet', name: 'Chamba Cyber Neon', rarity: 'Mythic', primaryHex: 0x4c1d95, accentHex: 0x22d3ee, cssColor: '#8b5cf6', metalness: 0.65, roughness: 0.22 },
-  { id: 'veh_alpine_olive', name: 'Pahadi Spec-Ops Olive', rarity: 'Rare', primaryHex: 0x365314, accentHex: 0x84cc16, cssColor: '#4d7c0f', metalness: 0.25, roughness: 0.65 },
+  { id: 'veh_factory', name: 'Factory Matte Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45, clearcoat: 0.45, unlockSource: 'starter' },
+  { id: 'veh_alpine_olive', name: 'Pahadi Spec-Ops Olive', rarity: 'Rare', primaryHex: 0x365314, accentHex: 0x84cc16, cssColor: '#4d7c0f', metalness: 0.3, roughness: 0.52, clearcoat: 0.35, unlockSource: 'starter' },
+  { id: 'veh_crimson_carbon', name: 'Shimla Crimson Carbon', rarity: 'Epic', primaryHex: 0xb91c1c, accentHex: 0x18181b, cssColor: '#dc2626', metalness: 0.62, roughness: 0.22, clearcoat: 1.0, unlockSource: 'pass' },
+  { id: 'veh_glacier_blue', name: 'Spiti Glacier Metallic', rarity: 'Mythic', primaryHex: 0x0284c7, accentHex: 0xe0f2fe, cssColor: '#38bdf8', metalness: 0.78, roughness: 0.16, clearcoat: 1.0, emissiveHex: 0x0369a1, unlockSource: 'crate' },
+  { id: 'veh_cyber_violet', name: 'Chamba Cyber Neon GT', rarity: 'Mythic', primaryHex: 0x5b21b6, accentHex: 0x22d3ee, cssColor: '#8b5cf6', metalness: 0.74, roughness: 0.18, clearcoat: 1.0, emissiveHex: 0x4c1d95, unlockSource: 'spin' },
+  { id: 'veh_papaya_gt', name: 'Solang McLaren Papaya', rarity: 'Mythic', primaryHex: 0xea580c, accentHex: 0x111827, cssColor: '#f97316', metalness: 0.76, roughness: 0.15, clearcoat: 1.0, unlockSource: 'pass' },
+  { id: 'veh_emerald_carbon', name: 'Dharamshala Emerald V12', rarity: 'Mythic', primaryHex: 0x059669, accentHex: 0xfacc15, cssColor: '#10b981', metalness: 0.75, roughness: 0.17, clearcoat: 1.0, unlockSource: 'crate' },
+  { id: 'veh_pharaoh_gold', name: 'Kangra Pharaoh 24K Gold', rarity: 'Conqueror', primaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#f59e0b', metalness: 0.92, roughness: 0.12, clearcoat: 1.0, emissiveHex: 0x78350f, unlockSource: 'spin' },
 ];
 
 export const DEFAULT_VEHICLE_SKIN = 'veh_factory';
@@ -2268,16 +2339,18 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
 ];
 
 // =========================================================================
-// 7-CATEGORY SKIN SYSTEM & LEVEL 1-100 PROGRESSION (100% COINS / LEVEL BASED)
+// 9-CATEGORY SKIN SYSTEM, MYTHIC X-SUITS, PLANE SKINS & LEVEL 1-100 TRACK
 // =========================================================================
 export type SkinCategory =
-  | 'bag'
-  | 'gun'
-  | 'cap'
-  | 'helmet'
+  | 'xsuit'
   | 'outfit'
+  | 'gun'
+  | 'bag'
+  | 'helmet'
+  | 'cap'
   | 'pants'
-  | 'parachute';
+  | 'parachute'
+  | 'plane';
 
 export type SkinRarity = 'Common' | 'Rare' | 'Epic' | 'Mythic' | 'Conqueror';
 
@@ -2294,6 +2367,104 @@ export interface SkinItem {
   unlockLevel?: number;
 }
 
+export interface XSuitSpec {
+  id: string;
+  name: string;
+  title: string;
+  rarity: 'Mythic' | 'Conqueror';
+  primaryHex: number;
+  secondaryHex: number;
+  accentHex: number;
+  auraHex: number;
+  wingStyle: 'pharaoh' | 'raven' | 'poseidon' | 'ignis' | 'jester' | 'none';
+  cssColor: string;
+  unlockSource: 'starter' | 'pass' | 'crate' | 'spin';
+  unlockLevel?: number;
+}
+
+export const XSUIT_CATALOG: XSuitSpec[] = [
+  {
+    id: 'xsuit_none',
+    name: 'No X-Suit (Operator Look)',
+    title: 'Show Selected Hero Outfit',
+    rarity: 'Mythic',
+    primaryHex: 0x334155,
+    secondaryHex: 0x1e293b,
+    accentHex: 0x94a3b8,
+    auraHex: 0x38bdf8,
+    wingStyle: 'none',
+    cssColor: '#64748b',
+    unlockSource: 'starter',
+  },
+  {
+    id: 'xsuit_pharaoh',
+    name: 'Golden Pharaoh X-Suit',
+    title: 'Lv.1-5 Sun Wings & Gold Reactor',
+    rarity: 'Conqueror',
+    primaryHex: 0xd97706,
+    secondaryHex: 0x18181b,
+    accentHex: 0xfef08a,
+    auraHex: 0xfbbf24,
+    wingStyle: 'pharaoh',
+    cssColor: '#f59e0b',
+    unlockSource: 'spin',
+  },
+  {
+    id: 'xsuit_blood_raven',
+    name: 'Blood Raven X-Suit',
+    title: 'Crimson Feathered Wings & Halo',
+    rarity: 'Mythic',
+    primaryHex: 0x991b1b,
+    secondaryHex: 0x09090b,
+    accentHex: 0xf43f5e,
+    auraHex: 0xef4444,
+    wingStyle: 'raven',
+    cssColor: '#dc2626',
+    unlockSource: 'pass',
+    unlockLevel: 100,
+  },
+  {
+    id: 'xsuit_glacier_poseidon',
+    name: 'Ocean Archlord X-Suit',
+    title: 'Glacier Crystal Wings & Frost Ring',
+    rarity: 'Mythic',
+    primaryHex: 0x0284c7,
+    secondaryHex: 0x0f172a,
+    accentHex: 0x67e8f9,
+    auraHex: 0x38bdf8,
+    wingStyle: 'poseidon',
+    cssColor: '#38bdf8',
+    unlockSource: 'crate',
+  },
+  {
+    id: 'xsuit_shimla_ignis',
+    name: 'Shimla Ignis X-Suit',
+    title: 'Flame Dragon Wings & Ember Aura',
+    rarity: 'Mythic',
+    primaryHex: 0xea580c,
+    secondaryHex: 0x1c1917,
+    accentHex: 0xfacc15,
+    auraHex: 0xf97316,
+    wingStyle: 'ignis',
+    cssColor: '#f97316',
+    unlockSource: 'pass',
+    unlockLevel: 50,
+  },
+  {
+    id: 'xsuit_arcane_jester',
+    name: 'Arcane Jester X-Suit',
+    title: 'Violet-Cyan Prism Wings & Stars',
+    rarity: 'Mythic',
+    primaryHex: 0x6d28d9,
+    secondaryHex: 0x111827,
+    accentHex: 0x22d3ee,
+    auraHex: 0xa855f7,
+    wingStyle: 'jester',
+    cssColor: '#a855f7',
+    unlockSource: 'spin',
+  },
+];
+
 export interface EquippedSkins {
   bag: string;
   gun: string;
@@ -2303,6 +2474,8 @@ export interface EquippedSkins {
   pants: string;
   parachute: string;
   vehicle?: string;
+  xsuit?: string;
+  plane?: string;
 }
 
 export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
@@ -2314,24 +2487,44 @@ export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
   pants: 'pants_cargo',
   parachute: 'chute_snow_peak',
   vehicle: 'veh_factory',
+  xsuit: 'xsuit_none',
+  plane: 'plane_hercules',
 };
 
 export const SKIN_CATEGORY_LABELS: Record<SkinCategory, string> = {
-  outfit: 'Squad / Outfit',
-  gun: 'Gun Skin',
-  bag: 'Backpack Skin',
-  helmet: 'Helmet Skin',
-  cap: 'Cap Skin',
+  xsuit: 'Mythic X-Suits',
+  outfit: 'RP Suits & Outfits',
+  gun: 'Gun Skins',
+  bag: 'Backpack Skins',
+  helmet: 'Helmet Skins',
+  cap: 'Cap Skins',
   pants: 'Pants & Belt',
-  parachute: 'Parachute Skin',
+  parachute: 'Parachutes',
+  plane: 'Drop Planes',
 };
 
 export const ALL_SKIN_CATALOG: SkinItem[] = [
-  // 1. OUTFIT / SQUAD SKINS
-  { id: 'outfit_ranger', name: 'Himachal Ranger Olive', category: 'outfit', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x65a30d, cssColor: '#4d7c0f', unlockSource: 'starter' },
+  // 0. MYTHIC X-SUITS
+  ...XSUIT_CATALOG.map((xs) => ({
+    id: xs.id,
+    name: xs.name,
+    category: 'xsuit' as const,
+    rarity: xs.rarity,
+    primaryHex: xs.primaryHex,
+    secondaryHex: xs.secondaryHex,
+    accentHex: xs.accentHex,
+    cssColor: xs.cssColor,
+    unlockSource: xs.unlockSource,
+    unlockLevel: xs.unlockLevel,
+  })),
+
+  // 1. OUTFIT / RP SUITS
+  { id: 'outfit_ranger', name: 'Character Signature Look', category: 'outfit', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x65a30d, cssColor: '#4d7c0f', unlockSource: 'starter' },
   { id: 'outfit_shimla_coat', name: 'Shimla Heritage Coat', category: 'outfit', rarity: 'Rare', primaryHex: 0x991b1b, secondaryHex: 0x1e293b, accentHex: 0xf59e0b, cssColor: '#b91c1c', unlockSource: 'level', unlockLevel: 5 },
   { id: 'outfit_snow_leopard', name: 'Manali Snow Leopard', category: 'outfit', rarity: 'Epic', primaryHex: 0xe2e8f0, secondaryHex: 0x475569, accentHex: 0x38bdf8, cssColor: '#cbd5e1', unlockSource: 'level', unlockLevel: 25 },
-  { id: 'outfit_royal_shera', name: 'Kullu Royal Shera', category: 'outfit', rarity: 'Mythic', primaryHex: 0x7f1d1d, secondaryHex: 0x0f172a, accentHex: 0xfbbf24, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 40 },
+  { id: 'outfit_royal_shera', name: 'Kullu Royal Shera (RP)', category: 'outfit', rarity: 'Mythic', primaryHex: 0x7f1d1d, secondaryHex: 0x0f172a, accentHex: 0xfbbf24, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 40 },
+  { id: 'outfit_rp_winter_monarch', name: 'RP Frost Monarch Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0369a1, secondaryHex: 0xe0f2fe, accentHex: 0x38bdf8, cssColor: '#0ea5e9', unlockSource: 'pass', unlockLevel: 10 },
+  { id: 'outfit_rp_cyber_kunoichi', name: 'RP Neon Kunoichi Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x86198f, secondaryHex: 0x111827, accentHex: 0x22d3ee, cssColor: '#d946ef', unlockSource: 'pass', unlockLevel: 80 },
   { id: 'outfit_spiti_phantom', name: 'Spiti Ice Phantom', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0f172a, secondaryHex: 0x1e3a8a, accentHex: 0x22d3ee, cssColor: '#22d3ee', unlockSource: 'crate' },
   { id: 'outfit_conqueror_gold', name: 'Pahadi Conqueror Suit', category: 'outfit', rarity: 'Conqueror', primaryHex: 0x18181b, secondaryHex: 0x78350f, accentHex: 0xfde047, cssColor: '#eab308', unlockSource: 'level', unlockLevel: 100 },
 
@@ -2343,12 +2536,14 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'gun_glacier_frost', name: 'Rohtang Glacier M4', category: 'gun', rarity: 'Epic', primaryHex: 0xe0f2fe, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'crate' },
   { id: 'gun_kangra_gold', name: 'Kangra Pharaoh Gold', category: 'gun', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'level', unlockLevel: 50 },
   { id: 'gun_chamba_neon', name: 'Chamba Cyber Dragon', category: 'gun', rarity: 'Mythic', primaryHex: 0x7c3aed, secondaryHex: 0x0f172a, accentHex: 0xf43f5e, cssColor: '#a855f7', unlockSource: 'spin' },
+  { id: 'gun_rp_crimson_byte', name: 'RP Crimson Viper AKM', category: 'gun', rarity: 'Mythic', primaryHex: 0xb91c1c, secondaryHex: 0x18181b, accentHex: 0xfacc15, cssColor: '#ef4444', unlockSource: 'pass', unlockLevel: 30 },
   { id: 'gun_deodar_emperor', name: 'Himalayan Bloodwood', category: 'gun', rarity: 'Conqueror', primaryHex: 0x991b1b, secondaryHex: 0x451a03, accentHex: 0xfde047, cssColor: '#dc2626', unlockSource: 'level', unlockLevel: 90 },
 
   // 3. BACKPACK SKINS
   { id: 'bag_ranger', name: 'Olive Field Pack', category: 'bag', rarity: 'Common', primaryHex: 0x365314, secondaryHex: 0x1e293b, accentHex: 0x84cc16, cssColor: '#4d7c0f', unlockSource: 'starter' },
   { id: 'bag_solang_alpine', name: 'Solang Alpine Rucksack', category: 'bag', rarity: 'Rare', primaryHex: 0x0369a1, secondaryHex: 0xe2e8f0, accentHex: 0x38bdf8, cssColor: '#0ea5e9', unlockSource: 'level', unlockLevel: 15 },
   { id: 'bag_kullu_weave', name: 'Kullu Heritage Pack', category: 'bag', rarity: 'Epic', primaryHex: 0xb91c1c, secondaryHex: 0x1e293b, accentHex: 0xfacc15, cssColor: '#ef4444', unlockSource: 'level', unlockLevel: 40 },
+  { id: 'bag_rp_pharaoh', name: 'RP Pharaoh Wing Pack', category: 'bag', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 60 },
   { id: 'bag_obsidian_dragon', name: 'Obsidian Dragon Bag', category: 'bag', rarity: 'Mythic', primaryHex: 0x18181b, secondaryHex: 0x7f1d1d, accentHex: 0xf59e0b, cssColor: '#f59e0b', unlockSource: 'crate' },
   { id: 'bag_spiti_cyber', name: 'Spiti Neon Shell Bag', category: 'bag', rarity: 'Conqueror', primaryHex: 0x0f172a, secondaryHex: 0x4c1d95, accentHex: 0x22d3ee, cssColor: '#22d3ee', unlockSource: 'spin' },
 
@@ -2356,8 +2551,9 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'helm_ranger', name: 'Standard Kevlar Helm', category: 'helmet', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x64748b, cssColor: '#4d7c0f', unlockSource: 'starter' },
   { id: 'helm_lv3_spetsnaz', name: 'Lv.3 Spetsnaz Visor Helm', category: 'helmet', rarity: 'Epic', primaryHex: 0x334155, secondaryHex: 0x0f172a, accentHex: 0x94a3b8, cssColor: '#475569', unlockSource: 'starter' },
   { id: 'helm_snow_visor', name: 'Kinnaur Frost Visor', category: 'helmet', rarity: 'Rare', primaryHex: 0xf1f5f9, secondaryHex: 0x334155, accentHex: 0x38bdf8, cssColor: '#e2e8f0', unlockSource: 'level', unlockLevel: 20 },
+  { id: 'helm_glacier_crystal', name: 'Glacier Ice Spetsnaz', category: 'helmet', rarity: 'Mythic', primaryHex: 0x0284c7, secondaryHex: 0xe0f2fe, accentHex: 0x67e8f9, cssColor: '#38bdf8', unlockSource: 'crate' },
   { id: 'helm_flame_skull', name: 'Dharamshala Inferno', category: 'helmet', rarity: 'Epic', primaryHex: 0x18181b, secondaryHex: 0x991b1b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'level', unlockLevel: 60 },
-  { id: 'helm_royal_spiti', name: 'Royal Golden Crown', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x27272a, accentHex: 0xfef08a, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 70 },
+  { id: 'helm_royal_spiti', name: 'Royal Golden Crown (RP)', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x27272a, accentHex: 0xfef08a, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 70 },
   { id: 'helm_conqueror', name: 'Conqueror Titanium', category: 'helmet', rarity: 'Conqueror', primaryHex: 0x0f172a, secondaryHex: 0x7c2d12, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'level', unlockLevel: 95 },
 
   // 5. CAP SKINS
@@ -2367,14 +2563,14 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'cap_manali_beanie', name: 'Manali Wool Beanie', category: 'cap', rarity: 'Epic', primaryHex: 0x0284c7, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'crate' },
   { id: 'cap_gold_beret', name: 'General Gold Beret', category: 'cap', rarity: 'Mythic', primaryHex: 0x7f1d1d, secondaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#eab308', unlockSource: 'spin' },
 
-  // 6. PANTS & BELT SKINS ("pent cilt")
-  { id: 'pants_cargo', name: 'Olive Cargo & Leather Belt', category: 'pants', rarity: 'Common', primaryHex: 0x334155, secondaryHex: 0x451a03, accentHex: 0xd97706, cssColor: '#475569', unlockSource: 'starter' },
+  // 6. PANTS & BELT SKINS
+  { id: 'pants_cargo', name: 'Character Signature Pants', category: 'pants', rarity: 'Common', primaryHex: 0x334155, secondaryHex: 0x451a03, accentHex: 0xd97706, cssColor: '#475569', unlockSource: 'starter' },
   { id: 'pants_snow_camo', name: 'Solang Snow Pants & White Belt', category: 'pants', rarity: 'Rare', primaryHex: 0xcbd5e1, secondaryHex: 0x1e293b, accentHex: 0x38bdf8, cssColor: '#94a3b8', unlockSource: 'level', unlockLevel: 18 },
   { id: 'pants_crimson_gold', name: 'Crimson Tactical & Gold Buckle', category: 'pants', rarity: 'Epic', primaryHex: 0x450a0a, secondaryHex: 0x78350f, accentHex: 0xfbbf24, cssColor: '#b91c1c', unlockSource: 'level', unlockLevel: 35 },
   { id: 'pants_obsidian_neon', name: 'Cyber Pahadi & Neon Belt', category: 'pants', rarity: 'Mythic', primaryHex: 0x0f172a, secondaryHex: 0x312e81, accentHex: 0x22d3ee, cssColor: '#06b6d4', unlockSource: 'crate' },
   { id: 'pants_conqueror_silk', name: 'Conqueror Armored Greaves', category: 'pants', rarity: 'Conqueror', primaryHex: 0x18181b, secondaryHex: 0x92400e, accentHex: 0xfde047, cssColor: '#facc15', unlockSource: 'level', unlockLevel: 80 },
 
-  // 7. PARACHUTE SKINS ("Himachal Edition + Premium")
+  // 7. PARACHUTE SKINS
   { id: 'chute_snow_peak', name: 'Snow Peak Canopy', category: 'parachute', rarity: 'Epic', primaryHex: 0x1d4ed8, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#2563eb', unlockSource: 'starter' },
   { id: 'chute_pine_forest', name: 'Pine Forest Canopy', category: 'parachute', rarity: 'Rare', primaryHex: 0x15803d, secondaryHex: 0xfacc15, accentHex: 0x4ade80, cssColor: '#16a34a', unlockSource: 'starter' },
   { id: 'chute_temple_view', name: 'Temple View Sunset', category: 'parachute', rarity: 'Epic', primaryHex: 0xea580c, secondaryHex: 0xfef08a, accentHex: 0xf97316, cssColor: '#ea580c', unlockSource: 'starter' },
@@ -2382,9 +2578,16 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'chute_amber', name: 'Himachal Sunset Canopy', category: 'parachute', rarity: 'Common', primaryHex: 0xf59e0b, secondaryHex: 0x1e293b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'starter' },
   { id: 'chute_glacier', name: 'Dhauladhar Ice Wing', category: 'parachute', rarity: 'Rare', primaryHex: 0x0284c7, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'level', unlockLevel: 8 },
   { id: 'chute_kullu_tricolor', name: 'Kullu Patti Festival Chute', category: 'parachute', rarity: 'Epic', primaryHex: 0xdc2626, secondaryHex: 0xfacc15, accentHex: 0x16a34a, cssColor: '#ef4444', unlockSource: 'level', unlockLevel: 30 },
-  { id: 'chute_phoenix', name: 'Shimla Crimson Phoenix', category: 'parachute', rarity: 'Mythic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'pass', unlockLevel: 20 },
+  { id: 'chute_phoenix', name: 'Shimla Crimson Phoenix (RP)', category: 'parachute', rarity: 'Mythic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'pass', unlockLevel: 20 },
   { id: 'chute_galaxy', name: 'Spiti Starlight Canopy', category: 'parachute', rarity: 'Mythic', primaryHex: 0x4c1d95, secondaryHex: 0x0f172a, accentHex: 0x22d3ee, cssColor: '#a855f7', unlockSource: 'spin' },
   { id: 'chute_conqueror', name: 'Golden Eagle Conqueror', category: 'parachute', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x0f172a, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'level', unlockLevel: 75 },
+
+  // 8. DROP PLANE SKINS
+  { id: 'plane_hercules', name: 'IAF C-130J Hercules', category: 'plane', rarity: 'Common', primaryHex: 0x3b4552, secondaryHex: 0x475569, accentHex: 0xd97706, cssColor: '#64748b', unlockSource: 'starter' },
+  { id: 'plane_glacier_express', name: 'Rohtang Glacier Finish', category: 'plane', rarity: 'Mythic', primaryHex: 0x0284c7, secondaryHex: 0xe0f2fe, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'pass', unlockLevel: 15 },
+  { id: 'plane_pharaoh_gold', name: 'Royal Pharaoh Goldliner', category: 'plane', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 65 },
+  { id: 'plane_crimson_phoenix', name: 'Shimla Crimson Squadron', category: 'plane', rarity: 'Epic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#ef4444', unlockSource: 'crate' },
+  { id: 'plane_cyber_aurora', name: 'Spiti Neon Stealth Liner', category: 'plane', rarity: 'Mythic', primaryHex: 0x312e81, secondaryHex: 0x09090b, accentHex: 0x22d3ee, cssColor: '#a855f7', unlockSource: 'spin' },
 ];
 
 export const MAX_LEVEL = 100;
@@ -2481,6 +2684,8 @@ export function normalizeEquippedSkins(
     pants: partial?.pants ?? DEFAULT_EQUIPPED_SKINS.pants,
     parachute: partial?.parachute ?? DEFAULT_EQUIPPED_SKINS.parachute,
     vehicle: partial?.vehicle ?? DEFAULT_EQUIPPED_SKINS.vehicle,
+    xsuit: partial?.xsuit ?? DEFAULT_EQUIPPED_SKINS.xsuit,
+    plane: partial?.plane ?? DEFAULT_EQUIPPED_SKINS.plane,
   };
 }
 
@@ -2534,10 +2739,63 @@ export interface SquadInviteItem {
   id: string;
   fromId: string;
   fromName: string;
+  fromLevel?: number;
+  fromDistrict?: HimachalDistrict;
   toId: string;
   roomCode: string;
   matchMode: MatchModeId;
+  modeVariant?: GameModeVariant;
+  partyId?: string;
+  expiresAtMs?: number;
   createdAt: string;
+}
+
+export interface LobbyPartyMember {
+  id: string;
+  name: string;
+  level: number;
+  district: HimachalDistrict;
+  skinId: string;
+  creatureId: CreatureId;
+  equippedSkins: EquippedSkins;
+  xSuitLevels?: Record<string, number>;
+  preferredWeapon: WeaponId;
+  equippedPet: PetId;
+  equippedPetVariant: PetVariantId;
+  ready: boolean;
+  followingLeader: boolean;
+  activeEmote?: EmoteId | null;
+}
+
+export interface LobbyPartyState {
+  partyId: string;
+  roomCode: string;
+  leaderId: string;
+  mode: MatchModeId;
+  modeVariant: GameModeVariant;
+  dropZone: HimachalDistrict;
+  members: LobbyPartyMember[];
+}
+
+export interface CrewMemberEntry {
+  id: string;
+  name: string;
+  role: 'Leader' | 'Co-Leader' | 'Warrior';
+  district: HimachalDistrict;
+  level: number;
+  kills: number;
+}
+
+export interface CrewInfo {
+  id: string;
+  name: string;
+  tag: string;
+  district: HimachalDistrict;
+  emblemColor: string;
+  motto: string;
+  level: number;
+  points: number;
+  members: CrewMemberEntry[];
 }
 
 export interface PlayerProfile {
@@ -2562,6 +2820,10 @@ export interface PlayerProfile {
   equippedVehicleSkins?: Record<string, string>;
   equippedPet: PetId;
   equippedPetVariant: PetVariantId;
+  equippedEmotes?: EmoteId[];
+  xSuitLevels?: Record<string, number>;
+  weaponLabLevels?: Record<string, number>;
+  crew?: CrewInfo | null;
   faceDataUrl?: string;
   wins: number;
   kills: number;
@@ -2789,6 +3051,7 @@ export interface RoomSnapshot {
   planeZ: number;
   planeYaw: number;
   playersInPlane: number;
+  jumpLeaderIds?: Record<string, string>;
   phase: 'active' | 'ended';
   aliveCount: number;
   totalCount: number;

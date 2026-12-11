@@ -8,6 +8,7 @@ import {
   CloudLightning,
   CloudRain,
   CloudSnow,
+  Crown,
   DoorOpen,
   Flame,
   Hand,
@@ -106,6 +107,7 @@ interface GameHudProps {
   onVehicleBoost: (active: boolean) => void;
   onTriggerSlide: () => void;
   onToggleAutoSprint: () => void;
+  onToggleFollowLeader?: (following: boolean) => void;
 }
 
 function formatLootLabel(kind: LootKind, node?: LootNodeState | null): string {
@@ -217,6 +219,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onVehicleBoost,
   onTriggerSlide,
   onToggleAutoSprint,
+  onToggleFollowLeader,
 }) => {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
   const [joyAnchorPct, setJoyAnchorPct] = useState<{ xPct: number; yPct: number } | null>(null);
@@ -538,6 +541,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-amber-400 text-[8px] font-black text-slate-950">
                 1
               </span>
+              {hud.isJumpLeader && hud.squadmates.length > 0 && (
+                <Crown className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+              )}
               <span className={`truncate font-bold ${hud.knocked ? 'text-rose-400' : 'text-amber-200'}`}>
                 You
               </span>
@@ -1400,31 +1406,82 @@ export const GameHud: React.FC<GameHudProps> = ({
               ? 'Jump From Plane'
               : 'Jump From Plane [Space]'}
           </button>
+          {!hud.isJumpLeader && hud.squadmates.length > 0 && onToggleFollowLeader && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onToggleFollowLeader(!hud.followingJumpLeader)}
+              className={`pointer-events-auto flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[10px] font-black uppercase tracking-wider shadow-lg ${
+                hud.followingJumpLeader
+                  ? 'border-sky-300 bg-sky-500 text-slate-950'
+                  : 'border-slate-600 bg-slate-950/90 text-sky-300 hover:border-sky-400'
+              }`}
+            >
+              <Crown className="h-3 w-3" />
+              {hud.followingJumpLeader
+                ? `Following ${hud.jumpLeaderName ?? 'Leader'} (Tap Unfollow)`
+                : `Follow ${hud.jumpLeaderName ?? 'Leader'} Jump`}
+            </button>
+          )}
         </div>
       )}
 
       {hud.canOpenParachute && (
         <div className="fixed left-1/2 top-14 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
           <div className="rounded-md border border-sky-400/60 bg-slate-950/90 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-300">
-            Skydiving Over {hud.district} — Steer to Target
+            {hud.followingJumpLeader
+              ? `Following ${hud.jumpLeaderName ?? 'Leader'} Drop`
+              : `Skydiving Over ${hud.district} — Steer to Target`}
           </div>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenParachute();
-            }}
-            className="pointer-events-auto rounded-lg border-2 border-emerald-300 bg-emerald-500 px-6 py-2.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-emerald-400 active:scale-95"
-          >
-            {useMobileControls ? 'Open Parachute' : 'Open Parachute [Space]'}
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenParachute();
+              }}
+              className="pointer-events-auto rounded-lg border-2 border-emerald-300 bg-emerald-500 px-6 py-2.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-emerald-400 active:scale-95"
+            >
+              {useMobileControls ? 'Open Parachute' : 'Open Parachute [Space]'}
+            </button>
+            {!hud.isJumpLeader && hud.squadmates.length > 0 && onToggleFollowLeader && (
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onToggleFollowLeader(!hud.followingJumpLeader)}
+                className={`pointer-events-auto rounded-lg border px-3 py-2 text-[11px] font-black uppercase ${
+                  hud.followingJumpLeader
+                    ? 'border-sky-300 bg-sky-500 text-slate-950'
+                    : 'border-slate-600 bg-slate-950/90 text-sky-300'
+                }`}
+              >
+                {hud.followingJumpLeader ? 'Unfollow Leader' : 'Follow Leader'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       {hud.parachuting && (
-        <div className="fixed left-1/2 top-12 z-10 -translate-x-1/2 rounded-md border border-amber-400/50 bg-slate-950/90 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-300">
-          Parachute Open — Gliding to {hud.district}
+        <div className="fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
+          <div className="rounded-md border border-amber-400/50 bg-slate-950/90 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-300">
+            Parachute Open — Gliding to {hud.district}
+          </div>
+          {!hud.isJumpLeader && hud.squadmates.length > 0 && onToggleFollowLeader && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onToggleFollowLeader(!hud.followingJumpLeader)}
+              className={`pointer-events-auto rounded-full border px-3 py-0.5 text-[10px] font-black uppercase ${
+                hud.followingJumpLeader
+                  ? 'border-sky-300 bg-sky-500 text-slate-950'
+                  : 'border-slate-600 bg-slate-950/90 text-sky-300'
+              }`}
+            >
+              {hud.followingJumpLeader ? 'Unfollow Leader' : 'Follow Leader'}
+            </button>
+          )}
         </div>
       )}
 

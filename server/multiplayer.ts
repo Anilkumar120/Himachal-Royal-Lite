@@ -38,22 +38,29 @@ import {
   type GameModeVariant,
   type HimachalDistrict,
   type IndoorSpot,
+  type LobbyPartyMember,
+  type LobbyPartyState,
   type LootKind,
   type LootNodeState,
   type MatchModeId,
   type MatchPhase,
   type MatchWinnerMember,
+  type PetId,
+  type PetVariantId,
   type PlayerPosture,
   type RedZoneState,
   type RemoteActorState,
   type RoomSnapshot,
+  type SquadInviteItem,
   type VehicleKind,
   type VehicleState,
   type WeaponId,
 } from '../src/shared/types.ts';
 import {
+  createSquadInvite,
   getUserById,
   recordMatchResult,
+  removeSquadInvite,
   sanitizeCreature,
   sanitizeDistrict,
   sanitizeName,
@@ -88,6 +95,7 @@ interface ServerActor extends RemoteActorState {
   respawnAtMs?: number;
   ws?: WebSocket;
   recordedResult?: boolean;
+  followingLeader?: boolean;
 }
 
 interface GameRoom {
@@ -125,6 +133,7 @@ interface GameRoom {
   redZone: RedZoneState;
   artilleryAccumSec: number;
   actors: Map<string, ServerActor>;
+  jumpLeaders: Map<string, string>;
   vehicles: Map<string, VehicleState>;
   loot: Map<string, LootNodeState>;
   doors: Map<string, DoorSyncState>;
@@ -314,6 +323,7 @@ function computeZoneState(elapsedSec: number): {
 
 export function attachMultiplayerServer(httpServer: HttpServer): {
   getActiveRooms: () => ActiveRoomSummary[];
+  pushLobbyInvite: (invite: SquadInviteItem) => boolean;
 } {
   const wss = new WebSocketServer({ noServer: true });
   const worldData = buildWorldCollisionData();
@@ -341,6 +351,80 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
     }
   });
   const rooms = new Map<string, GameRoom>();
+
+  // Persistent Lobby Presence, 4-Player Shared Parties & 10-Second Live Invites
+  const lobbyClients = new Map<string, { ws: WebSocket; member: LobbyPartyMember; partyId: string }>();
+  const parties = new Map<string, LobbyPartyState>();
+  const pendingInvites = new Map<string, SquadInviteItem>();
+
+  function sendToLobbyUser(userId: string, payload: Record<string, unknown>): boolean {
+    const client = lobbyClients.get(userId);
+    if (!client || client.ws.readyState !== WebSocket.OPEN) return false;
+    client.ws.send(JSON.stringify(payload));
+    return true;
+  }
+
+  function broadcastPartyState(party: LobbyPartyState): void {
+    const msg = { type: 'lobby:party_state', party };
+    for (const m of party.members) {
+      sendToLobbyUser(m.id, msg);
+    }
+  }
+
+  function ensureSoloPartyForMember(member: LobbyPartyMember, opts?: { roomCode?: string; mode?: MatchModeId; modeVariant?: GameModeVariant; dropZone?: HimachalDistrict }): LobbyPartyState {
+    const partyId = `P_${member.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12)}`;
+    const roomClean =
+      (opts?.roomCode ?? '').replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) ||
+      `HP-${member.id.replace(/[^a-zA-Z0-9]/g, '').slice(-5).toUpperCase() || 'SQUAD1'}`;
+    const party: LobbyPartyState = {
+      partyId,
+      roomCode: roomClean,
+      leaderId: member.id,
+      mode: opts?.mode ?? 'squad',
+      modeVariant: opts?.modeVariant ?? 'classic',
+      dropZone: opts?.dropZone ?? member.district,
+      members: [{ ...member, ready: true, followingLeader: false }],
+    };
+    parties.set(partyId, party);
+    return party;
+  }
+
+  function findPartyContainingUser(userId: string): LobbyPartyState | undefined {
+    const client = lobbyClients.get(userId);
+    if (client) {
+      const p = parties.get(client.partyId);
+      if (p && p.members.some((m) => m.id === userId)) return p;
+    }
+    for (const p of parties.values()) {
+      if (p.members.some((m) => m.id === userId)) return p;
+    }
+    return undefined;
+  }
+
+  function removeUserFromCurrentParty(userId: string): void {
+    const existing = findPartyContainingUser(userId);
+    if (!existing) return;
+    existing.members = existing.members.filter((m) => m.id !== userId);
+    if (existing.members.length === 0) {
+      parties.delete(existing.partyId);
+      return;
+    }
+    if (existing.leaderId === userId) {
+      existing.leaderId = existing.members[0].id;
+      existing.members[0].followingLeader = false;
+      existing.members[0].ready = true;
+    }
+    broadcastPartyState(existing);
+  }
+
+  function pushLobbyInvite(invite: SquadInviteItem): boolean {
+    const enriched: SquadInviteItem = {
+      ...invite,
+      expiresAtMs: invite.expiresAtMs ?? Date.now() + 10_000,
+    };
+    pendingInvites.set(enriched.id, enriched);
+    return sendToLobbyUser(enriched.toId, { type: 'lobby:invite_received', invite: enriched });
+  }
 
   function getOrCreateRoom(
     rawRoomId: string,
@@ -415,6 +499,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       },
       artilleryAccumSec: 0,
       actors: new Map(),
+      jumpLeaders: new Map(),
       vehicles: isTdm ? new Map() : createVehiclesForRoom(worldData),
       loot: isTdm ? new Map() : createLootForRoom(worldData.indoorSpots),
       doors: createDoorsForRoom(doorEntries),
@@ -965,12 +1050,328 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
   wss.on('connection', (ws: WebSocket) => {
     let currentRoom: GameRoom | null = null;
     let currentActorId: string | null = null;
+    let lobbyUserId: string | null = null;
+
+    const buildMemberFromMsg = (m: Record<string, unknown>, uid: string | null): LobbyPartyMember => {
+      const user = uid ? getUserById(uid) : null;
+      const memberId = user?.id ?? (typeof m.userId === 'string' && m.userId ? m.userId.slice(0, 40) : `guest_${Math.random().toString(36).slice(2, 10)}`);
+      const xSuitLevelsRaw = m.xSuitLevels && typeof m.xSuitLevels === 'object' ? (m.xSuitLevels as Record<string, number>) : user?.xSuitLevels;
+      return {
+        id: memberId,
+        name: user ? user.name : sanitizeName(m.name),
+        level: user?.level ?? (typeof m.level === 'number' ? Math.max(1, Math.min(100, Math.round(m.level))) : 1),
+        district: sanitizeDistrict(m.district ?? user?.district),
+        skinId: typeof m.skinId === 'string' ? m.skinId : user?.equippedSkin ?? 'default',
+        creatureId: sanitizeCreature(m.creatureId ?? user?.creatureId),
+        equippedSkins: normalizeEquippedSkins((m.equippedSkins as Partial<EquippedSkins> | undefined) ?? user?.equippedSkins),
+        xSuitLevels: xSuitLevelsRaw,
+        preferredWeapon: sanitizeWeapon(m.preferredWeapon ?? user?.preferredWeapon),
+        equippedPet: (typeof m.equippedPet === 'string' ? m.equippedPet : user?.equippedPet ?? 'snow_leopard') as PetId,
+        equippedPetVariant: (typeof m.equippedPetVariant === 'string' ? m.equippedPetVariant : user?.equippedPetVariant ?? 'snow') as PetVariantId,
+        ready: true,
+        followingLeader: false,
+        activeEmote: null,
+      };
+    };
 
     ws.on('message', (rawBuf) => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(rawBuf.toString('utf8')) as Record<string, unknown>;
       } catch {
+        return;
+      }
+
+      // =========================================================================
+      // LOBBY PARTY, LIVE 10-SECOND INVITES, LEADER TRANSFER & SQUAD START
+      // =========================================================================
+      if (msg.type === 'lobby:hello') {
+        const token = typeof msg.token === 'string' ? msg.token : '';
+        const uid = verifySessionToken(token);
+        const member = buildMemberFromMsg(msg, uid);
+        lobbyUserId = member.id;
+
+        const existingParty = findPartyContainingUser(member.id);
+        let party: LobbyPartyState;
+        if (existingParty) {
+          party = existingParty;
+          const idx = party.members.findIndex((m) => m.id === member.id);
+          if (idx >= 0) {
+            party.members[idx] = {
+              ...member,
+              ready: party.members[idx].ready,
+              followingLeader: party.leaderId === member.id ? false : party.members[idx].followingLeader,
+            };
+          } else if (party.members.length < 4) {
+            party.members.push({ ...member, ready: true, followingLeader: party.leaderId !== member.id });
+          }
+          lobbyClients.set(member.id, { ws, member: party.members.find((m) => m.id === member.id) ?? member, partyId: party.partyId });
+          broadcastPartyState(party);
+        } else {
+          party = ensureSoloPartyForMember(member, {
+            roomCode: typeof msg.roomCode === 'string' ? msg.roomCode : undefined,
+            mode: sanitizeMode(msg.mode),
+            modeVariant: sanitizeModeVariant(msg.modeVariant),
+            dropZone: sanitizeDistrict(msg.district),
+          });
+          lobbyClients.set(member.id, { ws, member: party.members[0], partyId: party.partyId });
+          sendToLobbyUser(member.id, { type: 'lobby:party_state', party });
+        }
+        return;
+      }
+
+      if (msg.type === 'lobby:update_profile' && lobbyUserId) {
+        const client = lobbyClients.get(lobbyUserId);
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!client || !party) return;
+        const idx = party.members.findIndex((m) => m.id === lobbyUserId);
+        if (idx === -1) return;
+        const cur = party.members[idx];
+        const updated: LobbyPartyMember = {
+          ...cur,
+          name: typeof msg.name === 'string' ? sanitizeName(msg.name) : cur.name,
+          level: typeof msg.level === 'number' ? Math.max(1, Math.min(100, Math.round(msg.level))) : cur.level,
+          district: msg.district ? sanitizeDistrict(msg.district) : cur.district,
+          skinId: typeof msg.skinId === 'string' ? msg.skinId : cur.skinId,
+          creatureId: msg.creatureId ? sanitizeCreature(msg.creatureId) : cur.creatureId,
+          equippedSkins: msg.equippedSkins ? normalizeEquippedSkins(msg.equippedSkins as Partial<EquippedSkins>) : cur.equippedSkins,
+          xSuitLevels: msg.xSuitLevels && typeof msg.xSuitLevels === 'object' ? (msg.xSuitLevels as Record<string, number>) : cur.xSuitLevels,
+          preferredWeapon: msg.preferredWeapon ? sanitizeWeapon(msg.preferredWeapon) : cur.preferredWeapon,
+          equippedPet: typeof msg.equippedPet === 'string' ? (msg.equippedPet as PetId) : cur.equippedPet,
+          equippedPetVariant: typeof msg.equippedPetVariant === 'string' ? (msg.equippedPetVariant as PetVariantId) : cur.equippedPetVariant,
+        };
+        party.members[idx] = updated;
+        client.member = updated;
+        if (party.leaderId === lobbyUserId) {
+          if (msg.mode) party.mode = sanitizeMode(msg.mode);
+          if (msg.modeVariant) party.modeVariant = sanitizeModeVariant(msg.modeVariant);
+          if (msg.dropZone) party.dropZone = sanitizeDistrict(msg.dropZone);
+          if (typeof msg.roomCode === 'string' && msg.roomCode.trim()) {
+            party.roomCode = msg.roomCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) || party.roomCode;
+          }
+        }
+        broadcastPartyState(party);
+        return;
+      }
+
+      if (msg.type === 'lobby:emote' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party) return;
+        const emoteId = typeof msg.emoteId === 'string' ? (msg.emoteId as EmoteId) : null;
+        for (const m of party.members) {
+          sendToLobbyUser(m.id, { type: 'lobby:member_emote', userId: lobbyUserId, emoteId });
+        }
+        return;
+      }
+
+      if (msg.type === 'lobby:invite' && lobbyUserId) {
+        const toUserId = typeof msg.toUserId === 'string' ? msg.toUserId : '';
+        const party = findPartyContainingUser(lobbyUserId);
+        const sender = party?.members.find((m) => m.id === lobbyUserId) ?? lobbyClients.get(lobbyUserId)?.member;
+        if (!party || !sender || !toUserId || toUserId === lobbyUserId) return;
+        if (party.members.length >= 4) {
+          sendToLobbyUser(lobbyUserId, { type: 'lobby:error', message: 'Lobby squad already has 4/4 players.' });
+          return;
+        }
+        if (party.members.some((m) => m.id === toUserId)) {
+          sendToLobbyUser(lobbyUserId, { type: 'lobby:error', message: 'Player is already in your lobby.' });
+          return;
+        }
+        const now = Date.now();
+        const senderUser = getUserById(lobbyUserId);
+        let invite: SquadInviteItem | null = null;
+        if (senderUser) {
+          const res = createSquadInvite({
+            fromUser: senderUser,
+            toUserId,
+            roomCode: party.roomCode,
+            matchMode: party.mode,
+            modeVariant: party.modeVariant,
+            partyId: party.partyId,
+          });
+          if ('invite' in res) invite = res.invite;
+        }
+        if (!invite) {
+          invite = {
+            id: `inv_${Math.random().toString(36).slice(2, 12)}`,
+            fromId: sender.id,
+            fromName: sender.name,
+            fromLevel: sender.level,
+            fromDistrict: sender.district,
+            toId: toUserId,
+            roomCode: party.roomCode,
+            matchMode: party.mode,
+            modeVariant: party.modeVariant,
+            partyId: party.partyId,
+            expiresAtMs: now + 10_000,
+            createdAt: new Date(now).toISOString(),
+          };
+        }
+        const delivered = pushLobbyInvite(invite);
+        sendToLobbyUser(lobbyUserId, { type: 'lobby:invite_sent', invite, online: delivered });
+        return;
+      }
+
+      if (msg.type === 'lobby:invite_respond' && lobbyUserId) {
+        const inviteId = typeof msg.inviteId === 'string' ? msg.inviteId : '';
+        const accept = msg.accept === true;
+        const invite = pendingInvites.get(inviteId);
+        pendingInvites.delete(inviteId);
+        removeSquadInvite(lobbyUserId, inviteId);
+
+        const responderClient = lobbyClients.get(lobbyUserId);
+        if (!responderClient) return;
+
+        if (!accept) {
+          if (invite) {
+            sendToLobbyUser(invite.fromId, {
+              type: 'lobby:invite_declined',
+              inviteId,
+              byId: lobbyUserId,
+              byName: responderClient.member.name,
+              fromName: responderClient.member.name,
+            });
+          }
+          return;
+        }
+
+        if (!invite || (invite.expiresAtMs && Date.now() > invite.expiresAtMs + 1500)) {
+          sendToLobbyUser(lobbyUserId, { type: 'lobby:error', message: 'Invite expired after 10 seconds.' });
+          return;
+        }
+
+        const hostParty = (invite.partyId ? parties.get(invite.partyId) : undefined) ?? findPartyContainingUser(invite.fromId);
+        if (!hostParty) {
+          sendToLobbyUser(lobbyUserId, { type: 'lobby:error', message: 'Host lobby is no longer active.' });
+          return;
+        }
+        if (hostParty.members.length >= 4 && !hostParty.members.some((m) => m.id === lobbyUserId)) {
+          sendToLobbyUser(lobbyUserId, { type: 'lobby:error', message: 'Squad lobby is full (4/4).' });
+          return;
+        }
+
+        if (!hostParty.members.some((m) => m.id === lobbyUserId)) {
+          removeUserFromCurrentParty(lobbyUserId);
+          const joinedMember: LobbyPartyMember = {
+            ...responderClient.member,
+            ready: true,
+            followingLeader: hostParty.leaderId !== lobbyUserId,
+          };
+          hostParty.members.push(joinedMember);
+          responderClient.partyId = hostParty.partyId;
+          responderClient.member = joinedMember;
+        }
+        broadcastPartyState(hostParty);
+        return;
+      }
+
+      if (msg.type === 'lobby:transfer_leader' && lobbyUserId) {
+        const targetId =
+          typeof msg.targetUserId === 'string'
+            ? msg.targetUserId
+            : typeof msg.targetId === 'string'
+            ? msg.targetId
+            : '';
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party || party.leaderId !== lobbyUserId) return;
+        if (!party.members.some((m) => m.id === targetId)) return;
+        party.leaderId = targetId;
+        party.members = party.members.map((m) => ({
+          ...m,
+          followingLeader: m.id === targetId ? false : m.followingLeader,
+          ready: m.id === targetId ? true : m.ready,
+        }));
+        broadcastPartyState(party);
+        return;
+      }
+
+      if (msg.type === 'lobby:toggle_follow' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party || party.leaderId === lobbyUserId) return;
+        const m = party.members.find((x) => x.id === lobbyUserId);
+        if (!m) return;
+        m.followingLeader = typeof msg.following === 'boolean' ? msg.following : !m.followingLeader;
+        broadcastPartyState(party);
+        return;
+      }
+
+      if (msg.type === 'lobby:toggle_ready' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party) return;
+        const m = party.members.find((x) => x.id === lobbyUserId);
+        if (!m) return;
+        m.ready = typeof msg.ready === 'boolean' ? msg.ready : !m.ready;
+        broadcastPartyState(party);
+        return;
+      }
+
+      if (msg.type === 'lobby:leave_party' && lobbyUserId) {
+        const client = lobbyClients.get(lobbyUserId);
+        if (!client) return;
+        removeUserFromCurrentParty(lobbyUserId);
+        const solo = ensureSoloPartyForMember(client.member);
+        client.partyId = solo.partyId;
+        client.member = solo.members[0];
+        sendToLobbyUser(lobbyUserId, { type: 'lobby:party_state', party: solo });
+        return;
+      }
+
+      if (msg.type === 'lobby:kick_member' && lobbyUserId) {
+        const targetId =
+          typeof msg.targetUserId === 'string'
+            ? msg.targetUserId
+            : typeof msg.targetId === 'string'
+            ? msg.targetId
+            : '';
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party || party.leaderId !== lobbyUserId || targetId === lobbyUserId) return;
+        const kicked = party.members.find((m) => m.id === targetId);
+        if (!kicked) return;
+        party.members = party.members.filter((m) => m.id !== targetId);
+        broadcastPartyState(party);
+        const targetClient = lobbyClients.get(targetId);
+        if (targetClient) {
+          const solo = ensureSoloPartyForMember(targetClient.member);
+          targetClient.partyId = solo.partyId;
+          targetClient.member = solo.members[0];
+          sendToLobbyUser(targetId, { type: 'lobby:party_state', party: solo });
+          sendToLobbyUser(targetId, { type: 'lobby:kicked' });
+          sendToLobbyUser(targetId, { type: 'lobby:error', message: 'You were removed from the squad lobby.' });
+        }
+        return;
+      }
+
+      if (msg.type === 'lobby:start_match' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party || party.leaderId !== lobbyUserId) return;
+        if (msg.mode) party.mode = sanitizeMode(msg.mode);
+        const overrideVariant = msg.modeVariant ? sanitizeModeVariant(msg.modeVariant) : party.modeVariant;
+        party.modeVariant = overrideVariant;
+        if (msg.dropZone) party.dropZone = sanitizeDistrict(msg.dropZone);
+        if (typeof msg.roomCode === 'string' && msg.roomCode.trim()) {
+          party.roomCode =
+            msg.roomCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) || party.roomCode;
+        }
+        const effectiveMode: MatchModeId =
+          party.members.length >= 3 ? 'squad' : party.members.length === 2 && party.mode === 'solo' ? 'duo' : party.mode;
+        party.mode = effectiveMode;
+        const matchRoomCode =
+          party.roomCode || `HP-${party.partyId.replace(/[^a-zA-Z0-9]/g, '').slice(-5).toUpperCase() || 'LIVE1'}`;
+        party.roomCode = matchRoomCode;
+        const payload = {
+          type: 'lobby:match_starting',
+          partyId: party.partyId,
+          roomCode: matchRoomCode,
+          leaderId: party.leaderId,
+          mode: party.mode,
+          modeVariant: party.modeVariant,
+          dropZone: party.dropZone,
+          party,
+          startedAtMs: Date.now(),
+        };
+        for (const m of party.members) {
+          sendToLobbyUser(m.id, payload);
+        }
         return;
       }
 
@@ -983,6 +1384,11 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         const requestedVariant = sanitizeModeVariant(msg.modeVariant);
         const dropId = sanitizeDistrict(msg.dropZone);
         const dropZone = HIMACHAL_DROP_ZONES.find((d) => d.id === dropId) ?? HIMACHAL_DROP_ZONES[0];
+        const cleanPartyId =
+          typeof msg.partyId === 'string' && msg.partyId.trim()
+            ? msg.partyId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+            : '';
+        const requestedLeaderId = typeof msg.leaderId === 'string' ? msg.leaderId : '';
 
         const room = getOrCreateRoom(roomId, requestedMode, requestedVariant);
         currentRoom = room;
@@ -992,13 +1398,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         const isTdmRoom = room.modeVariant.startsWith('tdm_');
         const modeSpec = MATCH_MODES.find((m) => m.id === room.mode) ?? MATCH_MODES[0];
 
-        // Assign player to 'team_player' if open slot exists, else create a squad (or Red team in TDM)
+        const preferredTeamId = cleanPartyId ? `team_p_${cleanPartyId}` : 'team_player';
+        const existingPartyMates = Array.from(room.actors.values()).filter(
+          (a) => !a.isBot && a.teamId === preferredTeamId && a.alive
+        );
         const playerTeamMembers = Array.from(room.actors.values()).filter(
           (a) => !a.isBot && a.teamId === 'team_player' && a.alive
         );
-        let assignedTeamId = 'team_player';
+
+        let assignedTeamId = cleanPartyId ? preferredTeamId : 'team_player';
         if (isTdmRoom) {
-          if (playerTeamMembers.length >= 4) {
+          if (playerTeamMembers.length >= 4 && !cleanPartyId) {
             assignedTeamId = 'team_tdm_red';
             for (const [bId, bActor] of room.actors.entries()) {
               if (bActor.isBot && bActor.teamId === 'team_tdm_red') {
@@ -1007,12 +1417,19 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
               }
             }
           } else {
+            assignedTeamId = 'team_player';
             for (const [bId, bActor] of room.actors.entries()) {
               if (bActor.isBot && bActor.teamId === 'team_player') {
                 room.actors.delete(bId);
                 break;
               }
             }
+          }
+        } else if (cleanPartyId) {
+          assignedTeamId = preferredTeamId;
+          // If party team replaces initial bots from team_player or other solo slots, keep room <= 100
+          if (existingPartyMates.length === 0) {
+            // Re-team up to 0 bots initially; keep human party pure (or allow bots in team_player only)
           }
         } else if (playerTeamMembers.length >= modeSpec.playerTeamSize) {
           assignedTeamId = `team_h_${actorId.slice(0, 8)}`;
@@ -1024,6 +1441,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
               break;
             }
           }
+        }
+
+        if (requestedLeaderId) {
+          room.jumpLeaders.set(assignedTeamId, requestedLeaderId);
+        } else if (!room.jumpLeaders.has(assignedTeamId)) {
+          room.jumpLeaders.set(assignedTeamId, actorId);
         }
 
         // Keep total actors <= 100
@@ -1135,6 +1558,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           botJumpProgress: 0.996,
           zoneDmgAccum: 0,
           botStuckSec: 0,
+          followingLeader: Boolean(msg.followingLeader) && room.jumpLeaders.get(assignedTeamId) !== actorId,
           ws,
         };
         room.actors.set(actorId, actor);
@@ -1144,6 +1568,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
             type: 'joined',
             actorId,
             teamId: assignedTeamId,
+            jumpLeaderId: room.jumpLeaders.get(assignedTeamId) ?? actorId,
             mode: room.mode,
             modeVariant: room.modeVariant,
             roomId: room.id,
@@ -1174,15 +1599,54 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         return;
       }
 
+      if (msg.type === 'team:set_follow') {
+        const isLeader = currentRoom.jumpLeaders.get(actor.teamId) === actor.id;
+        actor.followingLeader = !isLeader && Boolean(msg.following);
+        return;
+      }
+
       if (msg.type === 'plane:jump' && currentRoom.matchPhase === 'plane' && actor.inPlane) {
         if (currentRoom.planeProgress * PLANE_DURATION_SEC < PLANE_JUMP_LOCK_SEC) {
           return;
         }
         actor.inPlane = false;
         actor.parachuting = false;
+        actor.followingLeader = false;
         actor.x = currentRoom.planeX;
         actor.y = currentRoom.planeY - 3;
         actor.z = currentRoom.planeZ;
+
+        // If Jump Leader jumps, launch all teammates who enabled Follow Leader!
+        if (currentRoom.jumpLeaders.get(actor.teamId) === actor.id) {
+          let offsetIdx = 1;
+          for (const mate of currentRoom.actors.values()) {
+            if (
+              mate.id !== actor.id &&
+              mate.teamId === actor.teamId &&
+              mate.alive &&
+              mate.inPlane &&
+              mate.followingLeader
+            ) {
+              mate.inPlane = false;
+              mate.parachuting = false;
+              mate.x = Math.max(-255, Math.min(255, currentRoom.planeX + offsetIdx * 2.2));
+              mate.y = currentRoom.planeY - 3.5;
+              mate.z = Math.max(-255, Math.min(255, currentRoom.planeZ + offsetIdx * 1.6));
+              offsetIdx += 1;
+              if (mate.ws && mate.ws.readyState === WebSocket.OPEN) {
+                mate.ws.send(
+                  JSON.stringify({
+                    type: 'team:leader_jumped',
+                    leaderId: actor.id,
+                    x: mate.x,
+                    y: mate.y,
+                    z: mate.z,
+                  })
+                );
+              }
+            }
+          }
+        }
         return;
       }
 
@@ -1508,6 +1972,13 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
     });
 
     ws.on('close', () => {
+      if (lobbyUserId) {
+        const entry = lobbyClients.get(lobbyUserId);
+        if (entry && entry.ws === ws) {
+          lobbyClients.delete(lobbyUserId);
+          removeUserFromCurrentParty(lobbyUserId);
+        }
+      }
       if (currentRoom && currentActorId) {
         const actor = currentRoom.actors.get(currentActorId);
         if (actor) {
@@ -2076,6 +2547,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         planeZ: Math.round(room.planeZ * 100) / 100,
         planeYaw: room.planeYaw,
         playersInPlane,
+        jumpLeaderIds: Object.fromEntries(room.jumpLeaders),
         phase: room.phase,
         aliveCount: aliveOnly.length,
         totalCount: room.actors.size,
@@ -2150,6 +2622,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
   }, 100);
 
   return {
+    pushLobbyInvite,
     getActiveRooms: () => {
       const summaries: ActiveRoomSummary[] = [];
       for (const room of rooms.values()) {

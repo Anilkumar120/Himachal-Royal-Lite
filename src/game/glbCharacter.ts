@@ -8,6 +8,7 @@ import {
   DEFAULT_EQUIPPED_SKINS,
   PET_CATALOG,
   WEAPON_SPECS,
+  XSUIT_CATALOG,
   normalizeEquippedSkins,
   type CreatureId,
   type EmoteId,
@@ -26,7 +27,7 @@ import {
 } from './characters.ts';
 
 export type GlbCharacterArchetype = 'soldier' | 'michelle' | 'xbot';
-export type GlbPetArchetype = 'fox' | 'parrot';
+export type GlbPetArchetype = 'fox' | 'parrot' | 'flamingo' | 'stork' | 'robot' | 'horse';
 
 export const LOCAL_GLB_PATHS = {
   soldier: '/assets/models/Soldier.glb',
@@ -79,6 +80,7 @@ export interface GlbLoadoutConfig {
   creatureId: CreatureId;
   skinId: string;
   equippedSkins?: Partial<EquippedSkins>;
+  xSuitLevel?: number;
   weaponId: WeaponId;
   unarmed?: boolean;
   attachments?: Partial<EquippedAttachments>;
@@ -106,6 +108,7 @@ const _handLeftRoot = new THREE.Vector3();
 const _weaponTargetPos = new THREE.Vector3();
 const _aimDirRoot = new THREE.Vector3();
 const _cTmp = new THREE.Color();
+const _WHITE_COLOR = new THREE.Color(0xffffff);
 
 interface CachedTemplate {
   scene: THREE.Object3D;
@@ -143,10 +146,27 @@ export function hasCachedSampleGltfTemplate(): boolean {
   return Boolean(cachedTemplates.soldier);
 }
 
+export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
+  switch (petId) {
+    case 'parrot':
+      return 'parrot';
+    case 'flamingo':
+      return 'flamingo';
+    case 'stork':
+      return 'stork';
+    case 'cyber_mech':
+      return 'robot';
+    case 'himalayan_pony':
+      return 'horse';
+    case 'snow_leopard':
+    default:
+      return 'fox';
+  }
+}
+
 export function hasCachedPetGlbTemplate(petId: PetId): boolean {
   if (petId === 'none') return false;
-  const archetype: GlbPetArchetype = petId === 'parrot' ? 'parrot' : 'fox';
-  return Boolean(cachedTemplates[archetype]);
+  return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
 export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArchetype {
@@ -158,8 +178,9 @@ export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArc
   if (
     creatureId === 'yeti' ||
     creatureId === 'man_white_tactical' ||
-    creatureId === 'cyber_pahadi' ||
     creatureId === 'kullu_shera' ||
+    creatureId === 'man_charcoal_suit' ||
+    creatureId === 'alpine_wolf' ||
     spec.gender === 'boy'
   ) {
     return 'xbot';
@@ -187,8 +208,6 @@ function detectModelNeedsFlip180(model: THREE.Object3D): boolean {
   if (bones.leftArm && bones.rightArm) {
     bones.leftArm.getWorldPosition(_tmpVec);
     bones.rightArm.getWorldPosition(_tmpVec2);
-    // Facing +Z (toward camera at -Z with Math.PI player rotation, so LeftArm is +X, RightArm is -X).
-    // If RightArm is at +X and LeftArm is at -X, the raw model faces -Z and needs a 180-deg flip.
     return _tmpVec2.x > _tmpVec.x;
   }
   return false;
@@ -206,7 +225,9 @@ async function fetchTemplateFromPath(
     const flip180 =
       expectedArchetype === 'soldier'
         ? true
-        : expectedArchetype === 'michelle' || expectedArchetype === 'xbot'
+        : expectedArchetype === 'michelle' ||
+          expectedArchetype === 'xbot' ||
+          expectedArchetype === 'robot'
         ? false
         : detectModelNeedsFlip180(gltf.scene);
     return {
@@ -238,6 +259,10 @@ export function preloadAllGlbTemplates(): Promise<void> {
       ['xbot', LOCAL_GLB_PATHS.xbot],
       ['fox', LOCAL_GLB_PATHS.fox],
       ['parrot', LOCAL_GLB_PATHS.parrot],
+      ['flamingo', LOCAL_GLB_PATHS.flamingo],
+      ['stork', LOCAL_GLB_PATHS.stork],
+      ['robot', LOCAL_GLB_PATHS.robot],
+      ['horse', LOCAL_GLB_PATHS.horse],
     ];
     await Promise.all(
       entries.map(async ([key, url]) => {
@@ -516,14 +541,29 @@ function cloneAndStyleMaterials(
 ): void {
   const spec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
   const eq = normalizeEquippedSkins(equippedSkins);
+  const xSuitSpec =
+    eq.xsuit && eq.xsuit !== 'xsuit_none'
+      ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
+      : undefined;
   const outfitSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.outfit);
   const pantsSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.pants);
   const hasCustomOutfit = eq.outfit !== DEFAULT_EQUIPPED_SKINS.outfit && Boolean(outfitSkin);
 
-  const primaryHex = hasCustomOutfit ? outfitSkin!.primaryHex : spec.primaryHex;
-  const accentHex = hasCustomOutfit ? outfitSkin!.accentHex : spec.accentHex;
-  const secondaryHex =
-    eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && pantsSkin ? pantsSkin.primaryHex : spec.secondaryHex;
+  const primaryHex = xSuitSpec
+    ? xSuitSpec.primaryHex
+    : hasCustomOutfit
+    ? outfitSkin!.primaryHex
+    : spec.primaryHex;
+  const accentHex = xSuitSpec
+    ? xSuitSpec.accentHex
+    : hasCustomOutfit
+    ? outfitSkin!.accentHex
+    : spec.accentHex;
+  const secondaryHex = xSuitSpec
+    ? xSuitSpec.secondaryHex
+    : eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && pantsSkin
+    ? pantsSkin.primaryHex
+    : spec.secondaryHex;
 
   model.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -538,43 +578,51 @@ function cloneAndStyleMaterials(
       std.transparent = false;
       std.opacity = 1;
       std.side = THREE.DoubleSide;
-      std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 0.95);
+      std.envMapIntensity = xSuitSpec ? 1.45 : Math.max(std.envMapIntensity ?? 1, 1.05);
       const meshName = `${mesh.name} ${std.name}`.toLowerCase();
 
       if (archetype === 'xbot') {
         if (meshName.includes('joint')) {
           std.color.setHex(accentHex);
           std.emissive.setHex(accentHex);
-          std.emissiveIntensity = 0.25;
-          std.roughness = 0.35;
-          std.metalness = 0.65;
+          std.emissiveIntensity = xSuitSpec ? 0.55 : 0.28;
+          std.roughness = 0.28;
+          std.metalness = 0.72;
         } else {
           std.color.setHex(primaryHex);
-          std.roughness = 0.42;
-          std.metalness = 0.52;
+          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : secondaryHex);
+          std.emissiveIntensity = xSuitSpec ? 0.16 : 0.05;
+          std.roughness = xSuitSpec ? 0.24 : 0.38;
+          std.metalness = xSuitSpec ? 0.8 : 0.55;
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
           std.color.setHex(accentHex);
           std.emissive.setHex(accentHex);
-          std.emissiveIntensity = 0.18;
-          std.roughness = 0.22;
-          std.metalness = 0.8;
+          std.emissiveIntensity = 0.35;
+          std.roughness = 0.18;
+          std.metalness = 0.85;
         } else {
-          _cTmp.setHex(primaryHex).lerp(new THREE.Color(0xffffff), 0.38);
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.14);
           std.color.copy(_cTmp);
+          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
+          std.emissiveIntensity = xSuitSpec ? 0.15 : 0.06;
+          std.roughness = xSuitSpec ? 0.28 : 0.48;
+          std.metalness = xSuitSpec ? 0.75 : 0.36;
         }
       } else if (archetype === 'michelle') {
-        // Keep female character diffuse texture vibrant & natural with subtle outfit accent tint
         if (!meshName.includes('skin') && !meshName.includes('face')) {
-          _cTmp.setHex(primaryHex).lerp(new THREE.Color(0xffffff), 0.56);
-          if (std.map) {
-            std.color.copy(_cTmp);
-          } else {
-            std.color.setHex(secondaryHex);
-          }
+          // Strong vibrant character palette tint + subtle emissive luminance so baked muted leather never washes out Woman/Girl outfits!
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.22);
+          std.color.copy(_cTmp);
+          std.emissive.setHex(primaryHex);
+          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.14;
+          std.roughness = xSuitSpec ? 0.26 : 0.45;
+          std.metalness = xSuitSpec ? 0.68 : 0.24;
         } else {
-          std.color.setHex(0xffffff);
+          std.color.setHex(spec.skinToneHex);
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0;
         }
       }
       std.needsUpdate = true;
@@ -582,6 +630,297 @@ function cloneAndStyleMaterials(
 
     mesh.material = Array.isArray(origMat) ? mats : mats[0];
   });
+}
+
+interface GlbCosmeticRig {
+  headMount: THREE.Group;
+  spineMount: THREE.Group;
+  updateLook: (creatureId: CreatureId, equippedSkins?: Partial<EquippedSkins>, xSuitLevel?: number) => void;
+  animate: (timeSec: number) => void;
+  dispose: () => void;
+}
+
+function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
+  const headMount = new THREE.Group();
+  const spineMount = new THREE.Group();
+
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.6, metalness: 0.12 });
+  const hairTipMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.25 });
+  const crownGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.32,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const topiBandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6, metalness: 0.12 });
+  const shadesMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.12, metalness: 0.9 });
+  const maskMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48, metalness: 0.45 });
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: 0xd97706,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.18,
+    roughness: 0.24,
+    metalness: 0.85,
+  });
+  const wingGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xfbbf24,
+    emissiveIntensity: 0.65,
+    roughness: 0.2,
+    metalness: 0.55,
+    side: THREE.DoubleSide,
+  });
+  const collarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92, metalness: 0.04 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.08, side: THREE.DoubleSide });
+
+  // 1. Hairstyles (Mounted on bones.head)
+  const hairGroup = new THREE.Group();
+  // Hair cap blends seamlessly with top crown
+  const hairCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.118, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    hairMat
+  );
+  hairCap.position.set(0, 0.068, -0.008);
+
+  const ponytailGrp = new THREE.Group();
+  const ponyTail1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.22, 6, 10), hairMat);
+  ponyTail1.position.set(0, 0.02, -0.155);
+  ponyTail1.rotation.x = -0.58;
+  const ponyTail2 = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 8), hairTipMat);
+  ponyTail2.position.set(0, -0.12, -0.225);
+  ponyTail2.rotation.x = Math.PI - 0.35;
+  ponytailGrp.add(ponyTail1, ponyTail2);
+
+  const longHairGrp = new THREE.Group();
+  const backSheet = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.125, 0.34, 12, 1, false, Math.PI * 0.65, Math.PI * 0.7), hairMat);
+  backSheet.position.set(0, -0.06, -0.03);
+  const sideL = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.2, 6, 8), hairTipMat);
+  sideL.position.set(-0.095, -0.02, 0.045);
+  const sideR = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.2, 6, 8), hairTipMat);
+  sideR.position.set(0.095, -0.02, 0.045);
+  longHairGrp.add(backSheet, sideL, sideR);
+
+  const bobGrp = new THREE.Group();
+  const bobDome = new THREE.Mesh(new THREE.SphereGeometry(0.132, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.72), hairMat);
+  bobDome.position.set(0, 0.055, -0.01);
+  const bobWaveL = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairTipMat);
+  bobWaveL.scale.set(0.65, 1.45, 0.85);
+  bobWaveL.position.set(-0.105, 0.0, 0.01);
+  const bobWaveR = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairTipMat);
+  bobWaveR.scale.set(0.65, 1.45, 0.85);
+  bobWaveR.position.set(0.105, 0.0, 0.01);
+  bobGrp.add(bobDome, bobWaveL, bobWaveR);
+
+  const quiffMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.11, 6, 8), hairMat);
+  quiffMesh.rotation.x = Math.PI * 0.42;
+  quiffMesh.position.set(0, 0.135, 0.035);
+
+  hairGroup.add(hairCap, ponytailGrp, longHairGrp, bobGrp, quiffMesh);
+
+  // 2. Signature Crowns & Hats
+  const haloCrownGrp = new THREE.Group();
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.012, 8, 28), crownGoldMat);
+  haloRing.position.set(0, 0.12, -0.095);
+  haloCrownGrp.add(haloRing);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.11, 5), wingGlowMat);
+    spike.position.set(Math.cos(a) * 0.255, 0.12 + Math.sin(a) * 0.255, -0.095);
+    spike.rotation.z = a - Math.PI / 2;
+    haloCrownGrp.add(spike);
+  }
+
+  const pahadiCrownGrp = new THREE.Group();
+  const topiBase = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.124, 0.09, 16), topiBandMat);
+  topiBase.position.set(0, 0.115, 0);
+  const topiRim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.016, 6, 18), crownGoldMat);
+  topiRim.rotation.x = Math.PI / 2;
+  topiRim.position.set(0, 0.085, 0);
+  const topiCrest = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.07, 6), crownGoldMat);
+  topiCrest.position.set(0, 0.155, 0.115);
+  topiCrest.rotation.x = 0.25;
+  pahadiCrownGrp.add(topiBase, topiRim, topiCrest);
+
+  const boonieGrp = new THREE.Group();
+  const boonieTop = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.118, 0.085, 14), clothMat);
+  boonieTop.position.set(0, 0.11, 0);
+  const boonieBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.014, 16), clothMat);
+  boonieBrim.position.set(0, 0.075, 0);
+  boonieGrp.add(boonieTop, boonieBrim);
+
+  const headbandMesh = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.016, 6, 18), topiBandMat);
+  headbandMesh.rotation.x = Math.PI / 2;
+  headbandMesh.position.set(0, 0.072, 0.005);
+
+  // 3. Face Gear (Shades, Half-Mask, Beard)
+  const shadesGrp = new THREE.Group();
+  const lensL = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.032, 0.018), shadesMat);
+  lensL.position.set(-0.038, 0.042, 0.108);
+  const lensR = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.032, 0.018), shadesMat);
+  lensR.position.set(0.038, 0.042, 0.108);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.014), crownGoldMat);
+  bridge.position.set(0, 0.048, 0.112);
+  shadesGrp.add(lensL, lensR, bridge);
+
+  const halfMask = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.11, 6), maskMat);
+  halfMask.rotation.x = -Math.PI * 0.42;
+  halfMask.position.set(0, -0.025, 0.088);
+
+  headMount.add(hairGroup, haloCrownGrp, pahadiCrownGrp, boonieGrp, headbandMesh, shadesGrp, halfMask);
+
+  // 4. Torso Accessories & Mythic X-Suit Wings / Armor (Mounted on bones.spine)
+  const furCollar = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.044, 8, 16), collarMat);
+  furCollar.rotation.x = Math.PI / 2 + 0.15;
+  furCollar.position.set(0, 0.255, 0.01);
+
+  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.035, 8, 16), clothMat);
+  scarfWrap.rotation.x = Math.PI / 2;
+  scarfWrap.position.set(0, 0.245, 0.015);
+
+  const tieGrp = new THREE.Group();
+  const tieBody = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.22, 0.014), shadesMat);
+  tieBody.position.set(0, 0.11, 0.128);
+  const tieTip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.05, 4), shadesMat);
+  tieTip.rotation.x = Math.PI;
+  tieTip.position.set(0, -0.01, 0.128);
+  tieGrp.add(tieBody, tieTip);
+
+  const goldChain = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.011, 6, 16), crownGoldMat);
+  goldChain.rotation.x = Math.PI * 0.35;
+  goldChain.position.set(0, 0.21, 0.08);
+
+  const skirtFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.31, 0.32, 16, 1, true), clothMat);
+  skirtFlare.position.set(0, -0.14, 0);
+
+  // X-Suit Mythic Armor & Articulated Wings
+  const xSuitGroup = new THREE.Group();
+  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), wingGlowMat);
+  chestCore.position.set(0, 0.16, 0.135);
+  const pauldronL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), armorMat);
+  pauldronL.position.set(-0.22, 0.24, 0);
+  pauldronL.rotation.z = 0.55;
+  const pauldronR = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), armorMat);
+  pauldronR.position.set(0.22, 0.24, 0);
+  pauldronR.rotation.z = -0.55;
+
+  const wingLeftPivot = new THREE.Group();
+  wingLeftPivot.position.set(-0.07, 0.18, -0.13);
+  const wingRightPivot = new THREE.Group();
+  wingRightPivot.position.set(0.07, 0.18, -0.13);
+
+  for (let b = 0; b < 4; b++) {
+    const bladeLen = 0.56 - b * 0.085;
+    const angleSpread = 0.24 + b * 0.24;
+    const lBlade = new THREE.Mesh(new THREE.BoxGeometry(bladeLen, 0.055, 0.014), b % 2 === 0 ? armorMat : wingGlowMat);
+    lBlade.position.set(-Math.cos(angleSpread) * bladeLen * 0.52, Math.sin(angleSpread) * bladeLen * 0.48 - b * 0.06, -0.05);
+    lBlade.rotation.z = -angleSpread;
+    lBlade.rotation.y = 0.22;
+    wingLeftPivot.add(lBlade);
+
+    const rBlade = new THREE.Mesh(new THREE.BoxGeometry(bladeLen, 0.055, 0.014), b % 2 === 0 ? armorMat : wingGlowMat);
+    rBlade.position.set(Math.cos(angleSpread) * bladeLen * 0.52, Math.sin(angleSpread) * bladeLen * 0.48 - b * 0.06, -0.05);
+    rBlade.rotation.z = angleSpread;
+    rBlade.rotation.y = -0.22;
+    wingRightPivot.add(rBlade);
+  }
+  xSuitGroup.add(chestCore, pauldronL, pauldronR, wingLeftPivot, wingRightPivot);
+
+  spineMount.add(furCollar, scarfWrap, tieGrp, goldChain, skirtFlare, xSuitGroup);
+
+  for (const grp of [headMount, spineMount]) {
+    grp.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = castShadow;
+        o.receiveShadow = true;
+      }
+    });
+  }
+
+  return {
+    headMount,
+    spineMount,
+    updateLook: (creatureId, equippedSkins, xSuitLevel = 1) => {
+      const spec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
+      const eq = normalizeEquippedSkins(equippedSkins);
+      const xSpec =
+        eq.xsuit && eq.xsuit !== 'xsuit_none'
+          ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
+          : undefined;
+
+      hairMat.color.setHex(xSpec ? xSpec.secondaryHex : spec.hairHex);
+      hairTipMat.color.setHex(xSpec ? xSpec.accentHex : spec.secondaryHairHex ?? spec.accentHex);
+      crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex);
+      crownGoldMat.emissive.setHex(xSpec ? xSpec.auraHex : spec.accentHex);
+      topiBandMat.color.setHex(spec.headbandHex ?? spec.primaryHex);
+      clothMat.color.setHex(spec.primaryHex);
+      collarMat.color.setHex(spec.primaryHex === 0x18181b ? 0xf8fafc : spec.accentHex);
+
+      // Hairstyle selection
+      const hs = spec.hairStyle ?? 'short_quiff';
+      const hideHairForTop = Boolean(spec.hatStyle === 'boonie' || spec.hatStyle === 'spetsnaz');
+      hairGroup.visible = !hideHairForTop && !xSpec;
+      hairCap.visible = spec.isFemale || hs !== 'short_quiff';
+      ponytailGrp.visible = hs === 'ponytail';
+      longHairGrp.visible = hs === 'long_straight' || hs === 'flame_long';
+      bobGrp.visible = hs === 'wavy_bob';
+      quiffMesh.visible = !spec.isFemale && hs === 'short_quiff';
+
+      // Headgear & X-Suit halo
+      haloCrownGrp.visible = spec.hatStyle === 'halo_crown' || Boolean(xSpec);
+      pahadiCrownGrp.visible = !xSpec && spec.hatStyle === 'pahadi_crown';
+      boonieGrp.visible = !xSpec && spec.hatStyle === 'boonie';
+      headbandMesh.visible = !xSpec && Boolean(spec.headbandHex);
+
+      // Face gear
+      shadesGrp.visible = Boolean(spec.hasShades);
+      halfMask.visible = Boolean(spec.hasHalfMask);
+
+      // Torso accessories
+      furCollar.visible = !xSpec && Boolean(spec.hasFurCollar);
+      scarfWrap.visible = !xSpec && Boolean(spec.hasScarf);
+      tieGrp.visible = !xSpec && Boolean(spec.hasTie);
+      goldChain.visible = !xSpec && Boolean(spec.hasGoldChain);
+      skirtFlare.visible = !xSpec && Boolean(spec.isDress);
+
+      // Mythic X-Suit wings + armor
+      if (xSpec && xSpec.wingStyle !== 'none') {
+        xSuitGroup.visible = true;
+        armorMat.color.setHex(xSpec.primaryHex);
+        armorMat.emissive.setHex(xSpec.secondaryHex);
+        wingGlowMat.color.setHex(xSpec.accentHex);
+        wingGlowMat.emissive.setHex(xSpec.auraHex);
+        wingGlowMat.emissiveIntensity = 0.45 + Math.max(0, xSuitLevel - 1) * 0.18;
+        const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.1;
+        wingLeftPivot.scale.setScalar(wingScale);
+        wingRightPivot.scale.setScalar(wingScale);
+      } else {
+        xSuitGroup.visible = false;
+      }
+    },
+    animate: (timeSec) => {
+      if (haloCrownGrp.visible) {
+        haloCrownGrp.rotation.z = timeSec * 0.55;
+      }
+      if (xSuitGroup.visible) {
+        const flap = Math.sin(timeSec * 2.2) * 0.1;
+        wingLeftPivot.rotation.y = 0.16 + flap;
+        wingRightPivot.rotation.y = -0.16 - flap;
+        chestCore.rotation.y = timeSec * 2.4;
+      }
+    },
+    dispose: () => {
+      for (const m of [hairMat, hairTipMat, crownGoldMat, topiBandMat, shadesMat, maskMat, armorMat, wingGlowMat, collarMat, clothMat]) {
+        m.dispose();
+      }
+      for (const grp of [headMount, spineMount]) {
+        grp.traverse((o) => {
+          const g = (o as THREE.Mesh).geometry;
+          if (g) g.dispose();
+        });
+      }
+    },
+  };
 }
 
 function parseHexColor(hexStr: string | undefined, fallback: number): number {
@@ -874,10 +1213,16 @@ export class GlbPetAnimator {
   private readonly orientPivot = new THREE.Group();
   private readonly model: THREE.Object3D;
   private readonly mixer: THREE.AnimationMixer;
-  private readonly clips: { idle?: THREE.AnimationClip; walk?: THREE.AnimationClip; run?: THREE.AnimationClip } = {};
+  private readonly clips: {
+    idle?: THREE.AnimationClip;
+    walk?: THREE.AnimationClip;
+    run?: THREE.AnimationClip;
+    dance?: THREE.AnimationClip;
+  } = {};
   private currentAction: THREE.AnimationAction | null = null;
-  private currentRole: 'idle' | 'walk' | 'run' = 'idle';
+  private currentRole: 'idle' | 'walk' | 'run' | 'dance' = 'idle';
   private readonly petId: Exclude<PetId, 'none'>;
+  private readonly archetype: GlbPetArchetype;
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
 
   constructor(
@@ -886,11 +1231,11 @@ export class GlbPetAnimator {
     castShadow: boolean
   ) {
     this.petId = petId;
+    this.archetype = getPetGlbArchetype(petId);
     this.root.name = 'GlbPetRoot';
     this.root.add(this.orientPivot);
 
-    const archetype: GlbPetArchetype = petId === 'parrot' ? 'parrot' : 'fox';
-    const tpl = cachedTemplates[archetype];
+    const tpl = cachedTemplates[this.archetype];
     if (!tpl) {
       this.model = new THREE.Group();
       this.mixer = new THREE.AnimationMixer(this.model);
@@ -903,7 +1248,18 @@ export class GlbPetAnimator {
     const rawBox = new THREE.Box3().setFromObject(this.model);
     const rawSize = new THREE.Vector3();
     rawBox.getSize(rawSize);
-    const targetH = petId === 'parrot' ? 0.52 : 0.66;
+    const targetH =
+      this.archetype === 'parrot'
+        ? 0.52
+        : this.archetype === 'stork'
+        ? 0.68
+        : this.archetype === 'flamingo'
+        ? 0.72
+        : this.archetype === 'robot'
+        ? 0.8
+        : this.archetype === 'horse'
+        ? 0.78
+        : 0.66;
     const span = Number.isFinite(rawSize.y) && rawSize.y > 0.02 ? rawSize.y : 1;
     const norm = THREE.MathUtils.clamp(targetH / span, 0.001, 100);
     this.model.scale.multiplyScalar(norm);
@@ -927,7 +1283,9 @@ export class GlbPetAnimator {
           const cloned = Array.isArray(orig) ? orig.map((m) => m.clone()) : [orig.clone()];
           for (const m of cloned) {
             if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-              this.bodyMaterials.push(m as THREE.MeshStandardMaterial);
+              const std = m as THREE.MeshStandardMaterial;
+              std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.0);
+              this.bodyMaterials.push(std);
             }
           }
           mesh.material = Array.isArray(orig) ? cloned : cloned[0];
@@ -940,9 +1298,10 @@ export class GlbPetAnimator {
 
     const anims = tpl.animations ?? [];
     this.mixer = new THREE.AnimationMixer(this.model);
-    this.clips.idle = matchClip(anims, [/survey|idle/i]) ?? anims[0];
-    this.clips.walk = matchClip(anims, [/walk|fly/i]) ?? this.clips.idle;
-    this.clips.run = matchClip(anims, [/run|fly/i]) ?? this.clips.walk;
+    this.clips.idle = matchClip(anims, [/survey|idle|standing/i]) ?? anims[0];
+    this.clips.walk = matchClip(anims, [/walking|walk|fly|gallop/i]) ?? this.clips.idle;
+    this.clips.run = matchClip(anims, [/running|run|gallop|fly|jump/i]) ?? this.clips.walk;
+    this.clips.dance = matchClip(anims, [/dance|wave|thumbsup|yes|jump/i]) ?? this.clips.walk;
 
     if (this.clips.idle) {
       const act = this.mixer.clipAction(this.clips.idle);
@@ -954,7 +1313,9 @@ export class GlbPetAnimator {
   public setVariant(variantId: PetVariantId): void {
     const spec = PET_CATALOG.find((p) => p.id === this.petId) ?? PET_CATALOG[0];
     const v = spec.variants.find((item) => item.id === variantId) ?? spec.variants[0];
-    const tint = new THREE.Color(v.bodyHex).lerp(new THREE.Color(0xffffff), this.petId === 'parrot' ? 0.35 : 0.25);
+    const blend =
+      this.archetype === 'robot' ? 0.14 : this.archetype === 'parrot' || this.archetype === 'flamingo' ? 0.22 : 0.24;
+    const tint = new THREE.Color(v.bodyHex).lerp(new THREE.Color(0xffffff), blend);
     for (const mat of this.bodyMaterials) {
       mat.color.copy(tint);
       mat.needsUpdate = true;
@@ -967,16 +1328,18 @@ export class GlbPetAnimator {
     anim: 'idle' | 'run' | 'jump' | 'sleep' | 'fly' | 'dance' | 'love',
     speedNorm = 0
   ): void {
-    const role: 'idle' | 'walk' | 'run' =
-      anim === 'run' || anim === 'fly' || speedNorm > 0.5
+    const role: 'idle' | 'walk' | 'run' | 'dance' =
+      anim === 'dance' || anim === 'love'
+        ? 'dance'
+        : anim === 'run' || anim === 'fly' || speedNorm > 0.5
         ? 'run'
-        : anim === 'dance' || speedNorm > 0.08
+        : speedNorm > 0.08
         ? 'walk'
         : 'idle';
     const nextClip = this.clips[role] ?? this.clips.idle;
     if (nextClip) {
       const next = this.mixer.clipAction(nextClip);
-      next.setEffectiveTimeScale(role === 'run' ? 1.25 : anim === 'dance' ? 1.5 : 1.0);
+      next.setEffectiveTimeScale(role === 'run' ? 1.25 : anim === 'dance' ? 1.35 : 1.0);
       if (next !== this.currentAction || this.currentRole !== role) {
         next.reset().play();
         if (this.currentAction && this.currentAction !== next) {
@@ -988,14 +1351,16 @@ export class GlbPetAnimator {
     }
     this.mixer.update(Math.max(0.001, dt));
 
+    const isBird = this.archetype === 'parrot' || this.archetype === 'flamingo' || this.archetype === 'stork';
     if (anim === 'jump') {
-      this.orientPivot.position.y = Math.abs(Math.sin(timeSec * 8)) * 0.28;
+      this.orientPivot.position.y = (isBird ? 0.22 : 0) + Math.abs(Math.sin(timeSec * 8)) * 0.28;
       this.orientPivot.rotation.set(0, Math.sin(timeSec * 5) * 0.22, 0);
-    } else if (anim === 'dance') {
-      this.orientPivot.position.y = Math.abs(Math.sin(timeSec * 9)) * 0.18;
+    } else if (anim === 'dance' || anim === 'love') {
+      this.orientPivot.position.y = (isBird ? 0.18 : 0) + Math.abs(Math.sin(timeSec * 9)) * 0.18;
       this.orientPivot.rotation.set(0, Math.sin(timeSec * 4.5) * 0.65, Math.sin(timeSec * 9) * 0.12);
-    } else if (this.petId === 'parrot') {
-      this.orientPivot.position.y = 0.22 + Math.sin(timeSec * 3.5) * 0.08;
+    } else if (isBird) {
+      const baseH = this.archetype === 'parrot' ? 0.24 : 0.15;
+      this.orientPivot.position.y = baseH + Math.sin(timeSec * 3.5) * 0.08;
       this.orientPivot.rotation.set(0, 0, 0);
     } else {
       this.orientPivot.position.y = 0;
@@ -1028,6 +1393,7 @@ export class GlbBotAnimator {
   private readonly bones: SkeletonBoneRefs;
   private readonly weaponBundle: WeaponVisualBundle;
   private readonly gearBundle: TacticalGearBundle;
+  private readonly cosmeticRig: GlbCosmeticRig;
   private normScale = 1;
   private currentWeaponId: WeaponId = 'm416lite';
   private lastAppearanceSig = '';
@@ -1047,6 +1413,7 @@ export class GlbBotAnimator {
 
     this.weaponBundle = createWeaponVisualBundle(castShadow);
     this.gearBundle = createTacticalGearBundle(castShadow);
+    this.cosmeticRig = createGlbCosmeticRig(castShadow);
 
     if (!template) {
       this.modelFlip180 = false;
@@ -1093,11 +1460,16 @@ export class GlbBotAnimator {
     if (this.bones.head) {
       this.gearBundle.headAnchor.scale.setScalar(1 / this.normScale);
       this.bones.head.add(this.gearBundle.headAnchor);
+      this.cosmeticRig.headMount.scale.setScalar(1 / this.normScale);
+      this.bones.head.add(this.cosmeticRig.headMount);
     }
     if (this.bones.spine) {
       this.gearBundle.backAnchor.scale.setScalar(1 / this.normScale);
       this.bones.spine.add(this.gearBundle.backAnchor);
+      this.cosmeticRig.spineMount.scale.setScalar(1 / this.normScale);
+      this.bones.spine.add(this.cosmeticRig.spineMount);
     }
+    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1);
 
     const clips = buildClipsForArchetype(
       cachedTemplates[this.archetype] ? this.archetype : 'soldier',
@@ -1129,7 +1501,7 @@ export class GlbBotAnimator {
     bagLevel = 0
   ): void {
     const eq = normalizeEquippedSkins(equippedSkins);
-    const sig = `${creatureId}|${weaponId}|${helmetLevel}|${bagLevel}|${eq.gun}|${eq.helmet}|${eq.cap}|${eq.bag}`;
+    const sig = `${creatureId}|${weaponId}|${helmetLevel}|${bagLevel}|${eq.xsuit}|${eq.outfit}|${eq.gun}|${eq.helmet}|${eq.cap}|${eq.bag}`;
     if (sig === this.lastAppearanceSig) return;
     this.lastAppearanceSig = sig;
     this.currentWeaponId = weaponId;
@@ -1149,6 +1521,8 @@ export class GlbBotAnimator {
       showCap: Boolean(cSpec.hasCap),
       spetsnaz: creatureId === 'survivor_classic' || helmetLevel >= 3,
     });
+    cloneAndStyleMaterials(this.model, this.archetype, creatureId, equippedSkins);
+    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1);
     void vestLevel;
   }
 
@@ -1159,9 +1533,12 @@ export class GlbBotAnimator {
       knocked: boolean;
       posture: PlayerPosture;
       parachuting: boolean;
+      freefalling?: boolean;
       peekLean: number;
       isShooting?: boolean;
       activeEmote?: EmoteId | null;
+      emotePhaseSec?: number;
+      lobbyStance?: boolean;
       timeSec?: number;
     }
   ): void {
@@ -1185,7 +1562,7 @@ export class GlbBotAnimator {
 
     const next = this.actions[role];
     if (next) {
-      next.setEffectiveTimeScale(role === 'run' ? 0.78 + spd * 0.45 : 1);
+      next.setEffectiveTimeScale(role === 'run' ? 0.78 + spd * 0.45 : opts.lobbyStance ? 0.92 : 1);
       if (next !== this.currentAction || this.currentRole !== role) {
         next.reset().play();
         if (this.currentAction && this.currentAction !== next) {
@@ -1218,14 +1595,15 @@ export class GlbBotAnimator {
 
     const unarmed = !this.currentWeaponId;
     const timeSec = opts.timeSec ?? 0;
+    const emotePhase = opts.emotePhaseSec ?? timeSec;
     applyBoneEmoteAndWeaponPose(this.root, this.bones, {
       activeEmote: opts.activeEmote,
-      emotePhaseSec: timeSec,
-      lobbyStance: false,
+      emotePhaseSec: emotePhase,
+      lobbyStance: Boolean(opts.lobbyStance),
       isShooting: this.shootHoldSec > 0,
       unarmed,
       parachuting: opts.parachuting,
-      freefalling: false,
+      freefalling: Boolean(opts.freefalling),
       knocked: opts.knocked,
       posture: opts.posture,
       shootBlend: this.shootBlend,
@@ -1233,11 +1611,13 @@ export class GlbBotAnimator {
       hasDanceClip: Boolean(this.actions.dance),
     });
 
+    this.cosmeticRig.animate(timeSec);
+
     const showGun = !unarmed && !opts.parachuting && !opts.knocked && !opts.activeEmote;
     this.weaponBundle.setVisible(showGun);
     if (showGun) {
       updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
-        lobbyStance: false,
+        lobbyStance: Boolean(opts.lobbyStance),
         posture: opts.posture,
         shootBlend: this.shootBlend,
         peekLean: opts.peekLean,
@@ -1250,6 +1630,7 @@ export class GlbBotAnimator {
     this.mixer.uncacheRoot(this.model);
     this.weaponBundle.dispose();
     this.gearBundle.dispose();
+    this.cosmeticRig.dispose();
     this.orientPivot.remove(this.model);
     disposeObjectSubtree(this.model);
   }
@@ -1288,9 +1669,11 @@ export class GlbCharacterController {
 
   private weaponBundle: WeaponVisualBundle;
   private gearBundle: TacticalGearBundle;
+  private cosmeticRig: GlbCosmeticRig;
   private loadout: GlbLoadoutConfig = {
     creatureId: 'commando',
     skinId: 'default',
+    xSuitLevel: 1,
     weaponId: 'm416lite',
     vestLevel: 0,
     helmetLevel: 0,
@@ -1322,6 +1705,7 @@ export class GlbCharacterController {
     this.muzzleAnchor.position.set(-0.14, 1.36, 0.72);
     this.weaponBundle = createWeaponVisualBundle(castShadow);
     this.gearBundle = createTacticalGearBundle(castShadow);
+    this.cosmeticRig = createGlbCosmeticRig(castShadow);
     this.leanPivot.add(this.orientPivot);
     this.root.add(this.leanPivot, this.muzzleAnchor, this.weaponBundle.group);
   }
@@ -1340,6 +1724,11 @@ export class GlbCharacterController {
 
   public setCastShadow(castShadow: boolean): void {
     this.castShadow = castShadow;
+    for (const grp of [this.cosmeticRig.headMount, this.cosmeticRig.spineMount]) {
+      grp.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) c.castShadow = castShadow;
+      });
+    }
     if (!this.activeModel) return;
     this.activeModel.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
@@ -1381,11 +1770,16 @@ export class GlbCharacterController {
       spetsnaz: this.loadout.creatureId === 'survivor_classic' || (this.loadout.helmetLevel ?? 0) >= 3,
     });
 
+    this.cosmeticRig.updateLook(this.loadout.creatureId, this.loadout.equippedSkins, this.loadout.xSuitLevel ?? 1);
+
     if (this.state.sourceType !== 'custom') {
       const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
       if (targetArchetype !== this.activeArchetype || !this.activeModel) {
         this.ensurePresetCreatureGlb(this.loadout.creatureId);
-      } else if (this.activeModel && (prevCreature !== this.loadout.creatureId || next.equippedSkins || next.skinId)) {
+      } else if (
+        this.activeModel &&
+        (prevCreature !== this.loadout.creatureId || next.equippedSkins || next.skinId || next.xSuitLevel !== undefined)
+      ) {
         cloneAndStyleMaterials(this.activeModel, targetArchetype, this.loadout.creatureId, this.loadout.equippedSkins);
       }
     }
@@ -1582,6 +1976,8 @@ export class GlbCharacterController {
     this.currentAction = null;
     this.bones.head?.remove(this.gearBundle.headAnchor);
     this.bones.spine?.remove(this.gearBundle.backAnchor);
+    this.bones.head?.remove(this.cosmeticRig.headMount);
+    this.bones.spine?.remove(this.cosmeticRig.spineMount);
     this.bones = collectSkeletonBones(new THREE.Group());
     if (this.activeModel) {
       this.orientPivot.remove(this.activeModel);
@@ -1646,11 +2042,16 @@ export class GlbCharacterController {
     if (this.bones.head) {
       this.gearBundle.headAnchor.scale.setScalar(1 / this.normScale);
       this.bones.head.add(this.gearBundle.headAnchor);
+      this.cosmeticRig.headMount.scale.setScalar(1 / this.normScale);
+      this.bones.head.add(this.cosmeticRig.headMount);
     }
     if (this.bones.spine) {
       this.gearBundle.backAnchor.scale.setScalar(1 / this.normScale);
       this.bones.spine.add(this.gearBundle.backAnchor);
+      this.cosmeticRig.spineMount.scale.setScalar(1 / this.normScale);
+      this.bones.spine.add(this.cosmeticRig.spineMount);
     }
+    this.cosmeticRig.updateLook(this.loadout.creatureId, this.loadout.equippedSkins, this.loadout.xSuitLevel ?? 1);
 
     const clips =
       sourceType === 'custom'
@@ -1851,6 +2252,8 @@ export class GlbCharacterController {
       });
     }
 
+    this.cosmeticRig.animate(u.timeSec);
+
     const anchorY =
       u.posture === 'prone' || u.knocked
         ? 0.42
@@ -1883,5 +2286,6 @@ export class GlbCharacterController {
     this.clearActiveModel();
     this.weaponBundle.dispose();
     this.gearBundle.dispose();
+    this.cosmeticRig.dispose();
   }
 }

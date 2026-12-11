@@ -29,6 +29,7 @@ import {
   Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { type LobbyCameraFocus } from '../game/GameEngine.ts';
 import type { GlbAvatarState } from '../game/glbCharacter.ts';
@@ -45,6 +46,7 @@ import {
   type GameModeVariant,
   type GameSettings,
   type HimachalDistrict,
+  type LobbyPartyState,
   type MatchModeId,
   type PetId,
   type PlayerProfile,
@@ -92,9 +94,16 @@ interface LobbyHudProps {
   onOpenModeSelect: () => void;
   onOpenSquadSearch: () => void;
   onOpenArmory: () => void;
+  onOpenXSuits?: () => void;
+  onOpenGarage?: () => void;
   onOpenShop: () => void;
+  onOpenWorkshop?: () => void;
+  onOpenCrates?: () => void;
+  onOpenSpin?: () => void;
   onOpenLeaderboard: () => void;
+  onOpenSeason?: () => void;
   onOpenCommunity: () => void;
+  onOpenCrew?: () => void;
   onOpenCustomizeHud: () => void;
   onOpenSettings: () => void;
   glbAvatarState?: GlbAvatarState;
@@ -104,6 +113,14 @@ interface LobbyHudProps {
   onToggleGlbFlip?: () => void;
   onPlayEmote?: (emoteId: EmoteId) => void;
   activeEmote?: EmoteId | null;
+  equippedEmotes?: EmoteId[];
+  lobbyParty?: LobbyPartyState | null;
+  localUserId?: string;
+  onTransferLeader?: (targetUserId: string) => void;
+  onToggleFollowLeader?: (following: boolean) => void;
+  onToggleReady?: (ready: boolean) => void;
+  onLeaveParty?: () => void;
+  onKickMember?: (targetUserId: string) => void;
 }
 
 export const LobbyHud: React.FC<LobbyHudProps> = ({
@@ -131,9 +148,16 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onOpenModeSelect,
   onOpenSquadSearch,
   onOpenArmory,
+  onOpenXSuits,
+  onOpenGarage,
   onOpenShop,
+  onOpenWorkshop,
+  onOpenCrates,
+  onOpenSpin,
   onOpenLeaderboard,
+  onOpenSeason,
   onOpenCommunity,
+  onOpenCrew,
   onOpenCustomizeHud,
   onOpenSettings,
   glbAvatarState,
@@ -143,6 +167,14 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onToggleGlbFlip,
   onPlayEmote,
   activeEmote,
+  equippedEmotes,
+  lobbyParty,
+  localUserId,
+  onTransferLeader,
+  onToggleFollowLeader,
+  onToggleReady,
+  onLeaveParty,
+  onKickMember,
 }) => {
   const dragPointerRef = useRef<number | null>(null);
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -158,7 +190,23 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   const activeMode = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
   const activeMapThumb =
     mapPreviewUrls?.[selectedModeVariant] ?? getLobbyReliefFallback(selectedModeVariant, selectedZone);
-  const teamSize = selectedModeVariant === 'classic' ? activeMode.playerTeamSize : 4;
+  const partyMembers = lobbyParty?.members ?? [];
+  const hasSharedParty = partyMembers.length > 1;
+  const effectiveLocalId = localUserId ?? user?.id ?? '';
+  const localPartyMember = partyMembers.find((m) => m.id === effectiveLocalId) ?? null;
+  const isPartyLeader =
+    !hasSharedParty || !lobbyParty || lobbyParty.leaderId === effectiveLocalId;
+  const orderedPartyMembers =
+    partyMembers.length > 0
+      ? [
+          ...(localPartyMember ? [localPartyMember] : []),
+          ...partyMembers.filter((m) => m.id !== effectiveLocalId),
+        ]
+      : [];
+  const teamSize = Math.max(
+    selectedModeVariant === 'classic' ? activeMode.playerTeamSize : 4,
+    orderedPartyMembers.length
+  );
   const level = user?.level ?? 1;
   const rankPts = user?.rankPoints ?? 1200;
   const rankTier = computeRankTier(rankPts);
@@ -194,10 +242,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   };
 
   const bottomMenuItems = [
-    { id: 'theme', label: 'THEME', onClick: onOpenArmory, icon: Palette },
-    { id: 'season', label: 'SEASON', onClick: onOpenLeaderboard, icon: Trophy },
-    { id: 'workshop', label: 'WORKSHOP', onClick: onOpenShop, icon: Sparkles },
-    { id: 'crew', label: 'CREW', onClick: onOpenSquadSearch, icon: Users },
+    { id: 'theme', label: 'X-SUIT', onClick: onOpenXSuits ?? onOpenArmory, icon: Palette },
+    { id: 'season', label: 'SEASON', onClick: onOpenSeason ?? onOpenLeaderboard, icon: Trophy },
+    { id: 'workshop', label: 'WORKSHOP', onClick: onOpenWorkshop ?? onOpenShop, icon: Sparkles },
+    { id: 'crew', label: 'CREW', onClick: onOpenCrew ?? onOpenSquadSearch, icon: Users },
     { id: 'inventory', label: 'INVENTORY', onClick: onOpenArmory, icon: Package },
     { id: 'hud', label: 'CUSTOM HUD', onClick: onOpenCustomizeHud, icon: Gamepad2 },
   ] as const;
@@ -271,8 +319,16 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               </span>
             </div>
             <div className="min-w-[100px] leading-tight sm:min-w-[120px]">
-              <div className="max-w-[115px] truncate text-[11px] font-extrabold tracking-wide text-white sm:max-w-[150px]">
-                {user?.name ?? 'Guest Warrior'}
+              <div className="flex max-w-[135px] items-center gap-1 truncate text-[11px] font-extrabold tracking-wide text-white sm:max-w-[170px]">
+                {user?.crew?.tag && (
+                  <span
+                    className="shrink-0 rounded px-1 py-0.2 text-[8.5px] font-black text-slate-950"
+                    style={{ backgroundColor: user.crew.emblemColor }}
+                  >
+                    {user.crew.tag}
+                  </span>
+                )}
+                <span className="truncate">{user?.name ?? 'Guest Warrior'}</span>
               </div>
               <div className="flex items-center gap-1 whitespace-nowrap text-[9.5px] font-bold">
                 <span style={{ color: rankTier.colorHex }}>{rankTier.name}</span>
@@ -316,12 +372,12 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <div className="h-3.5 w-px bg-slate-700" />
           <button
             type="button"
-            onClick={onOpenLeaderboard}
+            onClick={onOpenSeason ?? onOpenLeaderboard}
             className="flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-slate-800 hover:text-amber-300"
-            title="Rank Leaderboard"
+            title="Season & Rank Leaderboard"
           >
             <Trophy className="h-3.5 w-3.5 text-amber-400" />
-            <span>Rank</span>
+            <span>Season</span>
           </button>
           <div className="h-3.5 w-px bg-slate-700" />
           <button
@@ -399,17 +455,30 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
 
       {/* MIDDLE ROW: Left Vertical Squad 1-4 Stack & Right Royal Pass / Prize Path Stack (Center Hero Open!) */}
       <div className="relative z-10 my-auto flex items-center justify-between gap-2">
-        {/* Left Edge: Vertical Squad 1-4 Cards (matches Reference Lobby) */}
+        {/* Left Edge: Vertical Squad 1-4 Cards (4-Player Shared Lobby + Leader Transfer + Follow Drop) */}
         <div className="pointer-events-auto flex flex-col gap-1.5">
-          <div className="flex items-center gap-1 px-1 text-[9px] font-extrabold uppercase tracking-wider text-slate-300">
-            <Users className="h-3 w-3 text-amber-400" />
-            <span>
-              Squad {Math.min(teamSize, 4)}/{teamSize}
-            </span>
+          <div className="flex items-center justify-between gap-1 px-1 text-[9px] font-extrabold uppercase tracking-wider text-slate-300">
+            <div className="flex items-center gap-1">
+              <Users className="h-3 w-3 text-amber-400" />
+              <span>
+                Squad {Math.max(1, orderedPartyMembers.length)}/{Math.min(4, Math.max(1, teamSize))}
+              </span>
+            </div>
+            {hasSharedParty && onLeaveParty && (
+              <button
+                type="button"
+                onClick={onLeaveParty}
+                className="rounded border border-rose-500/60 bg-rose-950/70 px-1.5 py-0.2 text-[8px] font-black uppercase text-rose-300 hover:bg-rose-900"
+              >
+                Leave
+              </button>
+            )}
           </div>
           {[1, 2, 3, 4].map((slotNum) => {
-            const isSelf = slotNum === 1;
-            const isSlotActive = slotNum <= teamSize;
+            const member = orderedPartyMembers[slotNum - 1];
+            const isSelf = slotNum === 1 || (member && member.id === effectiveLocalId);
+            const isSlotActive = slotNum <= Math.max(1, teamSize);
+            const isLeader = member ? lobbyParty?.leaderId === member.id : isSelf;
             const numColor =
               slotNum === 1
                 ? 'bg-amber-400 text-slate-950'
@@ -419,40 +488,116 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 ? 'bg-emerald-400 text-slate-950'
                 : 'bg-purple-400 text-slate-950';
             return (
-              <button
+              <div
                 key={slotNum}
-                type="button"
-                onClick={isSelf ? onOpenAuth : onOpenSquadSearch}
-                className={`flex w-28 items-center gap-1.5 rounded border px-1.5 py-1 text-left shadow-md transition sm:w-32 ${
+                className={`flex w-36 items-center gap-1.5 rounded border px-1.5 py-1 shadow-md transition sm:w-44 ${
                   isSelf
                     ? 'border-amber-400/75 bg-slate-950/92 text-white'
+                    : member
+                    ? 'border-emerald-400/70 bg-slate-950/92 text-white'
                     : isSlotActive
                     ? 'border-slate-700 bg-slate-950/88 text-slate-200 hover:border-sky-400'
                     : 'border-slate-800/70 bg-slate-950/50 text-slate-600'
                 }`}
               >
-                <span
-                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-sm font-mono text-[11px] font-black ${
-                    isSlotActive ? numColor : 'bg-slate-800 text-slate-500'
-                  }`}
+                <button
+                  type="button"
+                  onClick={
+                    isSelf
+                      ? onOpenAuth
+                      : !member && isSlotActive
+                      ? onOpenSquadSearch
+                      : undefined
+                  }
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                 >
-                  {slotNum}
-                </span>
-                <div className="min-w-0 leading-tight">
-                  <div className="truncate text-[10px] font-extrabold">
-                    {isSelf
-                      ? user?.name ?? 'You'
-                      : isSlotActive
-                      ? offlineMode || !isOnline
-                        ? `Bot Unit ${slotNum}`
-                        : '+ Invite Mate'
-                      : 'Solo Lock'}
+                  <span
+                    className={`relative flex h-6 w-6 shrink-0 items-center justify-center rounded-sm font-mono text-[11px] font-black ${
+                      member || isSlotActive ? numColor : 'bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {slotNum}
+                    {isLeader && (member || isSelf) && (
+                      <Crown className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-slate-950 text-amber-300" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="flex items-center gap-1 truncate text-[10px] font-extrabold">
+                      <span className="truncate">
+                        {member
+                          ? member.name
+                          : isSelf
+                          ? user?.name ?? 'You'
+                          : isSlotActive
+                          ? offlineMode || !isOnline
+                            ? `Bot Unit ${slotNum}`
+                            : '+ Invite Mate'
+                          : 'Solo Lock'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 text-[8px] font-semibold uppercase text-slate-400">
+                      {member ? (
+                        <>
+                          <span>Lv.{member.level}</span>
+                          {isLeader ? (
+                            <span className="text-amber-300">Leader</span>
+                          ) : member.followingLeader ? (
+                            <span className="text-sky-300">Follow</span>
+                          ) : (
+                            <span className={member.ready ? 'text-emerald-300' : 'text-slate-400'}>
+                              {member.ready ? 'Ready' : 'Wait'}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span>{isSelf ? `Lv.${level}` : isSlotActive ? 'Open Slot' : 'Locked'}</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[8px] font-semibold uppercase text-slate-400">
-                    {isSelf ? `Lv.${level}` : isSlotActive ? 'Ready' : 'Locked'}
+                </button>
+
+                {/* Leader can transfer leadership or kick joined teammates */}
+                {member && !isSelf && isPartyLeader && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {onTransferLeader && (
+                      <button
+                        type="button"
+                        onClick={() => onTransferLeader(member.id)}
+                        title={`Transfer Jump & Lobby Leader to ${member.name}`}
+                        className="rounded border border-amber-400/50 bg-amber-500/15 p-1 text-amber-300 hover:bg-amber-500/35"
+                      >
+                        <Crown className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                    {onKickMember && (
+                      <button
+                        type="button"
+                        onClick={() => onKickMember(member.id)}
+                        title={`Remove ${member.name}`}
+                        className="rounded border border-slate-700 bg-slate-900 p-1 text-slate-400 hover:border-rose-400 hover:text-rose-300"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
                   </div>
-                </div>
-              </button>
+                )}
+
+                {/* Non-leader teammate can toggle Follow Jump Leader */}
+                {member && isSelf && hasSharedParty && !isPartyLeader && onToggleFollowLeader && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFollowLeader(!member.followingLeader)}
+                    title="Follow Squad Leader out of the C-130 Plane"
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[8px] font-black uppercase ${
+                      member.followingLeader
+                        ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-sky-400'
+                    }`}
+                  >
+                    {member.followingLeader ? 'Follow On' : 'Follow'}
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -479,7 +624,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <div className="grid grid-cols-2 divide-x divide-slate-800 border-t border-amber-500/30 bg-slate-950/95">
               <button
                 type="button"
-                onClick={onOpenShop}
+                onClick={onOpenCrates ?? onOpenShop}
                 className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-amber-300 hover:bg-slate-900"
               >
                 <Box className="h-3.5 w-3.5 text-amber-400" />
@@ -487,7 +632,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onOpenShop}
+                onClick={onOpenSpin ?? onOpenShop}
                 className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-sky-300 hover:bg-slate-900"
               >
                 <Sparkles className="h-3.5 w-3.5 text-sky-400" />
@@ -507,8 +652,9 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             </button>
             <button
               type="button"
-              onClick={onOpenArmory}
+              onClick={onOpenGarage ?? onOpenArmory}
               className="flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-950/90 px-1.5 py-1 text-[9.5px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400"
+              title="3D Car Garage & Pets"
             >
               {activePetSpec ? (
                 <PetPortraitIcon
@@ -519,7 +665,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               ) : (
                 <HimachalCrest size="sm" className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span>{activePetSpec ? 'Pet' : 'Hero'}</span>
+              <span>{activePetSpec ? 'Garage' : 'Hero'}</span>
             </button>
           </div>
 
@@ -617,13 +763,27 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           </button>
 
-          <button
-            type="button"
-            onClick={onDeploy}
-            className="font-display w-full rounded-md border-2 border-amber-200 bg-[#f5b922] py-1 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-[0_8px_28px_rgba(245,185,34,0.45)] transition hover:bg-amber-300 active:scale-95 sm:py-1.5 sm:text-2xl"
-          >
-            START
-          </button>
+          {hasSharedParty && !isPartyLeader ? (
+            <button
+              type="button"
+              onClick={() => onToggleReady?.(!(localPartyMember?.ready ?? true))}
+              className={`font-display w-full rounded-md border-2 py-1 text-lg font-extrabold uppercase tracking-[0.16em] shadow-xl transition active:scale-95 sm:py-1.5 sm:text-xl ${
+                localPartyMember?.ready
+                  ? 'border-emerald-300 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                  : 'border-amber-300 bg-amber-500 text-slate-950 hover:bg-amber-400'
+              }`}
+            >
+              {localPartyMember?.ready ? 'READY · WAIT LEADER' : 'TAP TO READY'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onDeploy}
+              className="font-display w-full rounded-md border-2 border-amber-200 bg-[#f5b922] py-1 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-[0_8px_28px_rgba(245,185,34,0.45)] transition hover:bg-amber-300 active:scale-95 sm:py-1.5 sm:text-2xl"
+            >
+              START
+            </button>
+          )}
         </div>
 
         {/* Bottom-Center & Bottom-Right: Custom .GLB Model Loader + Squad Chat + Horizontal Icon Nav Strip */}
@@ -721,7 +881,15 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                   <div className="w-full px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
                     Emotes · Hero &amp; Pet
                   </div>
-                  {EMOTE_CATALOG.map((em) => (
+                  {(equippedEmotes && equippedEmotes.length > 0
+                    ? [
+                        ...equippedEmotes
+                          .map((id) => EMOTE_CATALOG.find((e) => e.id === id))
+                          .filter((e): e is (typeof EMOTE_CATALOG)[number] => Boolean(e)),
+                        ...EMOTE_CATALOG.filter((e) => !equippedEmotes.includes(e.id)),
+                      ]
+                    : EMOTE_CATALOG
+                  ).map((em) => (
                     <button
                       key={em.id}
                       type="button"

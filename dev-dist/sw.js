@@ -82,7 +82,7 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.ar6fsqcv5v8"
+    "revision": "0.11ihvuc2l58"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -90,6 +90,15 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     denylist: [/^\/api\//, /^\/auth\//, /^\/ws/, /^\/assets\//]
   }));
   workbox.registerRoute(/^\/(api|auth|ws)\b.*/i, new workbox.NetworkOnly(), 'GET');
+  workbox.registerRoute(/^\/assets\/models\/.*\.glb$/i, new workbox.CacheFirst({
+    "cacheName": "glb-models-cache",
+    plugins: [new workbox.ExpirationPlugin({
+      maxEntries: 24,
+      maxAgeSeconds: 7776000
+    }), new workbox.CacheableResponsePlugin({
+      statuses: [0, 200]
+    })]
+  }), 'GET');
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",
     plugins: [new workbox.ExpirationPlugin({

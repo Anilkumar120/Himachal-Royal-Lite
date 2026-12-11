@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   WATER_LEVEL,
   createPlaneRoute,
@@ -43,6 +44,7 @@ import {
   SIDEARM_WEAPON_IDS,
   VEHICLE_SPEC_MAP,
   WEAPON_SPECS,
+  XSUIT_CATALOG,
   ZONE_SCHEDULE_10MIN,
   type ActiveWeaponSlot,
   type AirDropState,
@@ -61,6 +63,7 @@ import {
   type IndoorSpot,
   type KillEffectEvent,
   type KillFeedItem,
+  type LobbyPartyMember,
   type LootKind,
   type LootNodeState,
   type MatchEndResult,
@@ -250,6 +253,9 @@ export interface HudSnapshot {
     knocked: boolean;
     squadNumber?: number;
   }>;
+  isJumpLeader?: boolean;
+  followingJumpLeader?: boolean;
+  jumpLeaderName?: string | null;
   weather: LiveWeatherState;
 }
 
@@ -368,6 +374,14 @@ const _rayDir = new THREE.Vector3();
 const _rayOrig = new THREE.Vector3();
 const _lobbyRaycaster = new THREE.Raycaster();
 const _lobbyPointerNdc = new THREE.Vector2();
+const _dayFog = new THREE.Color();
+const _nightFog = new THREE.Color();
+const _daySunCol = new THREE.Color();
+const _nightMoonCol = new THREE.Color(0x9ec0ff);
+const _dayHemiSky = new THREE.Color();
+const _nightHemiSky = new THREE.Color(0x2d4878);
+const _dayHemiGround = new THREE.Color(0x3f3829);
+const _nightHemiGround = new THREE.Color(0x141a24);
 
 function isSoftwareRendererContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
@@ -410,6 +424,7 @@ export class GameEngine {
 
   private cargoPlaneGroup!: THREE.Group;
   private cargoPropellers: THREE.Object3D[] = [];
+  private setCargoPlaneSkin: ((skinId?: string) => void) | null = null;
   private skyDomeMesh: THREE.Mesh | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private terrainMesh!: THREE.Mesh;
@@ -445,6 +460,11 @@ export class GameEngine {
   private lobbyRimLight: THREE.PointLight | null = null;
   private lobbyCampFireLight: THREE.PointLight | null = null;
   private lobbyGoldEdgeMat: THREE.MeshStandardMaterial | null = null;
+  private lobbyAuraRing: THREE.Mesh | null = null;
+  private lobbyAuraMat: THREE.MeshBasicMaterial | null = null;
+  private lobbyAuraOrbs: THREE.Points | null = null;
+  private lobbyAuraOrbsMat: THREE.PointsMaterial | null = null;
+  private xSuitLevels: Record<string, number> = {};
   private hasAppliedInitialAppearance = false;
   private victoryPodiumGroup: THREE.Group | null = null;
   private victoryStatueGroup: THREE.Group | null = null;
@@ -484,6 +504,22 @@ export class GameEngine {
   private inGamePetRig: PetRig | null = null;
   private localPet: PetId = 'snow_leopard';
   private localPetVariant: PetVariantId = 'snow';
+  private lobbyPartyMembersCache: LobbyPartyMember[] = [];
+  private lobbyLocalMemberId = '';
+  private lobbyPartySlots: Array<{
+    memberId: string;
+    creatureId: CreatureId;
+    outfitSkin: string;
+    weaponId: WeaponId;
+    rig: CharacterRig;
+    glbBot: GlbBotAnimator | null;
+    activeEmote: EmoteId | null;
+    emoteRemainSec: number;
+    emoteElapsedSec: number;
+  }> = [];
+  private animalAccum = 0;
+  private jumpLeaderId: string | null = null;
+  private followingJumpLeader = false;
   private rigPool: PooledRigSlot[] = [];
   private vehicleMeshes = new Map<
     string,
@@ -968,32 +1004,13 @@ export class GameEngine {
     this.skyDomeMesh.frustumCulled = false;
     this.scene.add(this.skyDomeMesh);
 
-    // Procedural Atmospheric PMREM IBL on hardware WebGL (natural sky+ground bounce)
+    // Studio-Grade PBR RoomEnvironment PMREM IBL on hardware WebGL (crisp reflections on cars, guns, X-Suits)
     if (!this.isSoftwareGl) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const envScene = new THREE.Scene();
-      const envSphere = new THREE.Mesh(
-        new THREE.SphereGeometry(20, 16, 12),
-        new THREE.ShaderMaterial({
-          side: THREE.BackSide,
-          vertexShader: `varying vec3 vPos; void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-          fragmentShader: `
-            varying vec3 vPos;
-            void main() {
-              float y = normalize(vPos).y;
-              vec3 sky = mix(vec3(0.7, 0.78, 0.86), vec3(0.24, 0.48, 0.78), clamp(y, 0.0, 1.0));
-              vec3 ground = vec3(0.22, 0.24, 0.18);
-              vec3 col = y >= 0.0 ? sky : mix(vec3(0.55, 0.6, 0.62), ground, clamp(-y * 1.4, 0.0, 1.0));
-              gl_FragColor = vec4(col, 1.0);
-            }
-          `,
-        })
-      );
-      envScene.add(envSphere);
-      this.envRenderTarget = pmrem.fromScene(envScene, 0.04);
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
       this.scene.environment = this.envRenderTarget.texture;
-      envSphere.geometry.dispose();
-      (envSphere.material as THREE.Material).dispose();
+      roomEnv.dispose();
       pmrem.dispose();
     }
 
@@ -1044,6 +1061,8 @@ export class GameEngine {
     const planeRig = createCargoPlaneGroup(!isLite, this.textures);
     this.cargoPlaneGroup = planeRig.group;
     this.cargoPropellers = planeRig.propellers;
+    this.setCargoPlaneSkin = planeRig.setPlaneSkin;
+    this.setCargoPlaneSkin(this.localEquippedSkins.plane);
     this.cargoPlaneGroup.visible = false;
     this.scene.add(this.cargoPlaneGroup);
 
@@ -1098,6 +1117,7 @@ export class GameEngine {
       if (this.disposed) return;
       this.syncGlbLoadout();
       this.rebuildPetRigs();
+      this.refreshLobbySquadRigs();
       this.localRig?.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
     });
 
@@ -1133,13 +1153,55 @@ export class GameEngine {
     );
     goldEdge.rotation.x = -Math.PI / 2;
     goldEdge.position.y = 0.092;
+
+    // Mythic X-Suit Orbital Aura Ring + Rising VFX Particles
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const auraRing = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.18, 40), auraMat);
+    auraRing.rotation.x = -Math.PI / 2;
+    auraRing.position.y = 0.105;
+    auraRing.visible = false;
+
+    const orbCount = 36;
+    const orbPos = new Float32Array(orbCount * 3);
+    for (let i = 0; i < orbCount; i++) {
+      const ang = (i / orbCount) * Math.PI * 2;
+      const rad = 0.75 + (i % 4) * 0.2;
+      orbPos[i * 3] = Math.cos(ang) * rad;
+      orbPos[i * 3 + 1] = 0.2 + ((i * 0.29) % 1.75);
+      orbPos[i * 3 + 2] = Math.sin(ang) * rad;
+    }
+    const orbGeo = new THREE.BufferGeometry();
+    orbGeo.setAttribute('position', new THREE.BufferAttribute(orbPos, 3));
+    const orbMat = new THREE.PointsMaterial({
+      color: 0xfef08a,
+      map: this.textures.vfxGlow,
+      size: 0.18,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const auraOrbs = new THREE.Points(orbGeo, orbMat);
+    auraOrbs.visible = false;
+
+    this.lobbyAuraRing = auraRing;
+    this.lobbyAuraMat = auraMat;
+    this.lobbyAuraOrbs = auraOrbs;
+    this.lobbyAuraOrbsMat = orbMat;
+
     const sunsetRimLight = new THREE.PointLight(0xfbbf24, 0.95, 11, 1.6);
     sunsetRimLight.position.set(1.6, 2.3, 2.4);
     const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.12, 12, 1.5);
     frontKeyLight.position.set(-1.55, 2.42, -2.95);
     const sideFillLight = new THREE.PointLight(0xcbe4ff, 0.62, 11, 1.5);
     sideFillLight.position.set(2.05, 1.85, -2.45);
-    pedGroup.add(roadPad, roadInner, goldEdge, sunsetRimLight, frontKeyLight, sideFillLight);
+    pedGroup.add(roadPad, roadInner, goldEdge, auraRing, auraOrbs, sunsetRimLight, frontKeyLight, sideFillLight);
 
     // Scenic Himachal Mountain Base Camp around showcase overlook (angled flanks & backdrop, clear of camera)
     const campTentMat = new THREE.MeshStandardMaterial({ color: 0x3f4e32, roughness: 0.9, metalness: 0.04 });
@@ -1341,7 +1403,7 @@ export class GameEngine {
     composer.addPass(new OutputPass());
     this.composer = composer;
     this.bloomPass = bloomPass;
-    this.composerEnabled = this.settings.quality !== 'lite';
+    this.composerEnabled = this.settings.quality === 'hd';
   }
 
   private initSnowSystem(isLite: boolean): void {
@@ -1456,24 +1518,14 @@ export class GameEngine {
       .set(Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev))
       .normalize();
 
-    // Target Fog Color & Density
+    // Target Fog Color & Density (zero allocations per frame)
     const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
-    const dayFog = isStorm
-      ? new THREE.Color(0x556474)
-      : isRain
-      ? new THREE.Color(0x6d7f91)
-      : isFog
-      ? new THREE.Color(0xb6c4d0)
-      : isCloudy
-      ? new THREE.Color(0x97a8b8)
-      : new THREE.Color(0xb8cad8);
-    const nightFog = isRain
-      ? new THREE.Color(0x08101d)
-      : isFog
-      ? new THREE.Color(0x132033)
-      : new THREE.Color(0x0b1526);
-    const targetFogColor = dayFog.lerp(nightFog, this.nightMixCur);
-    this.fogColorCur.lerp(targetFogColor, Math.min(1, dt * 2.2));
+    _dayFog.setHex(
+      isStorm ? 0x556474 : isRain ? 0x6d7f91 : isFog ? 0xb6c4d0 : isCloudy ? 0x97a8b8 : 0xb8cad8
+    );
+    _nightFog.setHex(isRain ? 0x08101d : isFog ? 0x132033 : 0x0b1526);
+    _dayFog.lerp(_nightFog, this.nightMixCur);
+    this.fogColorCur.lerp(_dayFog, Math.min(1, dt * 2.2));
 
     const targetDensity = isFog
       ? isLite
@@ -1505,22 +1557,20 @@ export class GameEngine {
     }
 
     // Light colors & intensities (keeping Night clearly visible for competitive gameplay)
-    const daySunCol = targetTwilight > 0.2 ? new THREE.Color(0xffd09b) : new THREE.Color(0xfff0d6);
-    const nightMoonCol = new THREE.Color(0x9ec0ff);
-    const targetLightCol = daySunCol.lerp(nightMoonCol, this.nightMixCur);
-    this.sunLight.color.lerp(targetLightCol, Math.min(1, dt * 2.5));
+    _daySunCol.setHex(targetTwilight > 0.2 ? 0xffd09b : 0xfff0d6).lerp(_nightMoonCol, this.nightMixCur);
+    this.sunLight.color.lerp(_daySunCol, Math.min(1, dt * 2.5));
 
     const daySunInt = isStorm ? 0.56 : isRain ? 0.68 : isCloudy ? 0.98 : isFog ? 0.82 : 1.56;
     const nightMoonInt = isRain ? 0.36 : 0.50;
     const targetSunInt = THREE.MathUtils.lerp(daySunInt, nightMoonInt, this.nightMixCur) + this.lightningFlash * 1.4;
     this.sunLight.intensity = THREE.MathUtils.damp(this.sunLight.intensity, targetSunInt, 4.0, dt);
 
-    const dayHemiSky = isRain ? new THREE.Color(0x738599) : isCloudy ? new THREE.Color(0x9fb2c7) : new THREE.Color(0xb2d4f4);
-    const nightHemiSky = new THREE.Color(0x2d4878);
-    this.hemiLight.color.lerp(dayHemiSky.lerp(nightHemiSky, this.nightMixCur), Math.min(1, dt * 2.5));
-    const dayHemiGround = new THREE.Color(0x3f3829);
-    const nightHemiGround = new THREE.Color(0x141a24);
-    this.hemiLight.groundColor.lerp(dayHemiGround.lerp(nightHemiGround, this.nightMixCur), Math.min(1, dt * 2.5));
+    _dayHemiSky
+      .setHex(isRain ? 0x738599 : isCloudy ? 0x9fb2c7 : 0xb2d4f4)
+      .lerp(_nightHemiSky, this.nightMixCur);
+    this.hemiLight.color.lerp(_dayHemiSky, Math.min(1, dt * 2.5));
+    _dayHemiGround.setHex(0x3f3829).lerp(_nightHemiGround, this.nightMixCur);
+    this.hemiLight.groundColor.lerp(_dayHemiGround, Math.min(1, dt * 2.5));
     const targetHemiInt = THREE.MathUtils.lerp(isRain ? 0.74 : 0.68, 0.48, this.nightMixCur) + this.lightningFlash * 0.45;
     this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemiInt, 4.0, dt);
 
@@ -1561,7 +1611,7 @@ export class GameEngine {
   }
 
   private buildTerrain(isLite: boolean): void {
-    const segs = isLite ? 128 : 192;
+    const segs = isLite ? 96 : 156;
     const size = this.terrainSize;
     this.terrainSegs = segs;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -1700,8 +1750,8 @@ export class GameEngine {
     const baseDpr = isLite
       ? 1
       : this.settings.quality === 'balanced'
-      ? Math.min(window.devicePixelRatio, 1.35)
-      : Math.min(window.devicePixelRatio, 2);
+      ? Math.min(window.devicePixelRatio, 1.25)
+      : Math.min(window.devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(Math.max(0.75, baseDpr * renderMult));
     const shadowsOn = !isLite && this.settings.shadowsEnabled;
     this.renderer.shadowMap.enabled = shadowsOn;
@@ -1713,7 +1763,7 @@ export class GameEngine {
       this.sunLight.castShadow = shadowsOn;
     }
     this.glbController?.setCastShadow(shadowsOn);
-    this.composerEnabled = !isLite && this.composer !== null;
+    this.composerEnabled = this.settings.quality === 'hd' && !this.isSoftwareGl && this.composer !== null;
     if (this.composer && this.container) {
       const cw = Math.max(1, this.container.clientWidth);
       const ch = Math.max(1, this.container.clientHeight);
@@ -1804,6 +1854,9 @@ export class GameEngine {
     if (this.lobbyPetRig) {
       this.lobbyPetRig.root.visible = showShowcase && !showingGarage;
     }
+    for (const slot of this.lobbyPartySlots) {
+      slot.rig.root.visible = showShowcase && !showingGarage;
+    }
     if (showShowcase && prevStage !== 'lobby') {
       this.lobbyFocus = 'hero';
       gsap.killTweensOf(this.lobbyCamState);
@@ -1877,6 +1930,9 @@ export class GameEngine {
       if (this.mode === 'title' && this.lobbyStage === 'lobby') {
         if (this.localRig) this.localRig.root.visible = true;
         if (this.lobbyPetRig) this.lobbyPetRig.root.visible = true;
+        for (const slot of this.lobbyPartySlots) {
+          slot.rig.root.visible = true;
+        }
         this.setLobbyCameraFocus('hero');
       }
       return;
@@ -1904,6 +1960,9 @@ export class GameEngine {
 
     if (this.localRig && this.mode === 'title') this.localRig.root.visible = false;
     if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+    for (const slot of this.lobbyPartySlots) {
+      slot.rig.root.visible = false;
+    }
 
     gsap.to(this.lobbyCamState, {
       dist: 5.6,
@@ -2109,10 +2168,14 @@ export class GameEngine {
         : 0;
     const lobbyBag = this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0;
 
+    const xSuitId = this.localEquippedSkins.xsuit ?? 'xsuit_none';
+    const xSuitLv = this.xSuitLevels[xSuitId] ?? 1;
+
     this.glbController.setLoadout({
       creatureId: this.localCreature,
       skinId: this.localSkin,
       equippedSkins: this.localEquippedSkins,
+      xSuitLevel: xSuitLv,
       weaponId: effectiveWeapon,
       unarmed: isMatchActive && armed === null,
       attachments: this.attachments,
@@ -2120,6 +2183,31 @@ export class GameEngine {
       helmetLevel: isMatchActive ? this.helmetLevel : lobbyHelm,
       bagLevel: isMatchActive ? this.bagLevel : lobbyBag,
     });
+  }
+
+  private updateLobbyAuraVisuals(): void {
+    const eq = this.localEquippedSkins;
+    const xSpec =
+      eq.xsuit && eq.xsuit !== 'xsuit_none'
+        ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
+        : undefined;
+    const outfitSpec = ALL_SKIN_CATALOG.find((s) => s.id === eq.outfit);
+    const showAura = Boolean(xSpec) || outfitSpec?.rarity === 'Mythic' || outfitSpec?.rarity === 'Conqueror';
+    const auraColor = xSpec?.auraHex ?? outfitSpec?.accentHex ?? 0xfbbf24;
+
+    if (this.lobbyAuraRing && this.lobbyAuraMat) {
+      this.lobbyAuraRing.visible = showAura;
+      this.lobbyAuraMat.color.setHex(auraColor);
+    }
+    if (this.lobbyAuraOrbs && this.lobbyAuraOrbsMat) {
+      this.lobbyAuraOrbs.visible = Boolean(xSpec);
+      this.lobbyAuraOrbsMat.color.setHex(auraColor);
+    }
+    if (this.lobbyGoldEdgeMat && showAura) {
+      this.lobbyGoldEdgeMat.emissive.setHex(auraColor);
+    } else if (this.lobbyGoldEdgeMat) {
+      this.lobbyGoldEdgeMat.emissive.setHex(0xb45309);
+    }
   }
 
   public async loadSampleSoldierGlb(): Promise<boolean> {
@@ -2155,7 +2243,8 @@ export class GameEngine {
     petVariant?: PetVariantId,
     preferredWeapon?: WeaponId,
     attachments?: EquippedAttachments,
-    vehicleSkins?: Record<string, string>
+    vehicleSkins?: Record<string, string>,
+    xSuitLevels?: Record<string, number>
   ): void {
     const prevSkin = this.localSkin;
     const prevCreature = this.localCreature;
@@ -2182,6 +2271,10 @@ export class GameEngine {
     this.localCreature = creatureId;
     if (equippedSkins) {
       this.localEquippedSkins = normalizeEquippedSkins(equippedSkins);
+      this.setCargoPlaneSkin?.(this.localEquippedSkins.plane);
+    }
+    if (xSuitLevels) {
+      this.xSuitLevels = { ...xSuitLevels };
     }
     if (attachments) {
       this.attachments = { ...attachments };
@@ -2219,6 +2312,7 @@ export class GameEngine {
     if (this.mode === 'title' && this.lobbyStage === 'lobby') {
       this.localRig?.setLobbyPose(true);
       this.applyLobbyGearLevels();
+      this.updateLobbyAuraVisuals();
       if (this.lobbyPetRig && !this.lobbyGarageRig?.root.visible) {
         this.lobbyPetRig.root.visible = true;
         if (characterLookChanged) {
@@ -2229,6 +2323,8 @@ export class GameEngine {
       if (changed) {
         this.triggerEquipFlourish();
       }
+    } else {
+      this.updateLobbyAuraVisuals();
     }
     this.syncGlbLoadout();
   }
@@ -2296,12 +2392,19 @@ export class GameEngine {
     initialDoors?: DoorSyncState[];
     attachments?: EquippedAttachments;
     vehicleSkins?: Record<string, string>;
+    xSuitLevels?: Record<string, number>;
+    leaderId?: string;
+    followingLeader?: boolean;
   }): void {
     this.isOffline = params.offline;
     this.modeVariant = params.modeVariant ?? 'classic';
     this.matchMode = params.matchMode;
     this.localPlayerId = params.playerId;
     this.localTeamId = params.teamId ?? 'team_player';
+    this.jumpLeaderId = params.leaderId ?? params.playerId;
+    this.followingJumpLeader = Boolean(
+      params.followingLeader && this.jumpLeaderId && this.jumpLeaderId !== params.playerId
+    );
     this.localName = params.playerName;
     this.localLevel = Math.max(1, Math.min(100, Math.round(params.playerLevel ?? 1)));
     this.matchTierName = getMatchTierForLevel(this.localLevel).name;
@@ -2314,7 +2417,8 @@ export class GameEngine {
       params.petVariant,
       undefined,
       params.attachments,
-      params.vehicleSkins
+      params.vehicleSkins,
+      params.xSuitLevels
     );
 
     if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
@@ -2325,6 +2429,9 @@ export class GameEngine {
     }
     if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
     if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+    for (const slot of this.lobbyPartySlots) {
+      slot.rig.root.visible = false;
+    }
     this.victoryActive = false;
     if (this.victoryPodiumGroup) this.victoryPodiumGroup.visible = false;
 
@@ -3659,6 +3766,12 @@ export class GameEngine {
     this.planeZ = snapshot.planeZ;
     this.planeYaw = snapshot.planeYaw;
     this.playersInPlane = snapshot.playersInPlane;
+    if (snapshot.jumpLeaderIds && snapshot.jumpLeaderIds[this.localTeamId]) {
+      this.jumpLeaderId = snapshot.jumpLeaderIds[this.localTeamId];
+      if (this.jumpLeaderId === this.localPlayerId) {
+        this.followingJumpLeader = false;
+      }
+    }
 
     this.zoneStage = snapshot.zoneStage;
     this.zoneX = snapshot.zoneX;
@@ -4459,6 +4572,137 @@ export class GameEngine {
     this.emitHudNow();
   }
 
+  public setFollowJumpLeader(following: boolean): void {
+    const isLeader = !this.jumpLeaderId || this.jumpLeaderId === this.localPlayerId;
+    this.followingJumpLeader = !isLeader && following;
+    if (!this.isOffline) {
+      this.callbacks.sendWsMessage?.({
+        type: 'team:set_follow',
+        following: this.followingJumpLeader,
+      });
+    }
+    this.emitHudNow();
+  }
+
+  public syncLeaderJump(x: number, y: number, z: number): void {
+    if (this.mode !== 'playing' || this.matchPhase !== 'plane') return;
+    if (this.inPlane) {
+      this.jumpFromPlane(true);
+    }
+    this.px = THREE.MathUtils.clamp(x, -255, 255);
+    this.py = Math.max(20, y);
+    this.visualPy = this.py;
+    this.pz = THREE.MathUtils.clamp(z, -255, 255);
+    this.emitHudNow();
+  }
+
+  public setLobbySquadMembers(members: LobbyPartyMember[], localId: string): void {
+    this.lobbyPartyMembersCache = members;
+    this.lobbyLocalMemberId = localId;
+    this.refreshLobbySquadRigs();
+  }
+
+  public triggerLobbyMemberEmote(userId: string, emoteId: EmoteId): void {
+    const slot = this.lobbyPartySlots.find((s) => s.memberId === userId);
+    if (!slot) return;
+    const spec = EMOTE_CATALOG.find((e) => e.id === emoteId) ?? EMOTE_CATALOG[0];
+    slot.activeEmote = spec.id;
+    slot.emoteRemainSec = spec.durationSec;
+    slot.emoteElapsedSec = 0;
+    slot.rig.setEmote?.(spec.id, 0);
+  }
+
+  private refreshLobbySquadRigs(): void {
+    if (!this.scene) return;
+    const teammates = this.lobbyPartyMembersCache
+      .filter((m) => m.id !== this.lobbyLocalMemberId)
+      .slice(0, 3);
+    const keepIds = new Set(teammates.map((m) => m.id));
+
+    for (let i = this.lobbyPartySlots.length - 1; i >= 0; i--) {
+      const slot = this.lobbyPartySlots[i];
+      if (!keepIds.has(slot.memberId)) {
+        this.scene.remove(slot.rig.root);
+        slot.glbBot?.dispose();
+        this.lobbyPartySlots.splice(i, 1);
+      }
+    }
+
+    const showMates =
+      this.mode === 'title' &&
+      this.lobbyStage === 'lobby' &&
+      !this.lobbyGarageRig?.root.visible;
+
+    for (const mate of teammates) {
+      const mateSkin = mate.equippedSkins?.outfit ?? mate.skinId ?? 'default';
+      const mateWeapon = mate.preferredWeapon ?? 'm416lite';
+      let slot = this.lobbyPartySlots.find((s) => s.memberId === mate.id);
+      const needsRebuild =
+        !slot ||
+        slot.creatureId !== mate.creatureId ||
+        slot.outfitSkin !== mateSkin;
+      if (needsRebuild) {
+        if (slot) {
+          this.scene.remove(slot.rig.root);
+          slot.glbBot?.dispose();
+        }
+        const rig = createOperatorRig(mateSkin, mate.creatureId, this.textures, false);
+        rig.setLobbyPose(true);
+        rig.setWeaponVisual(mateWeapon);
+        let glbBot: GlbBotAnimator | null = null;
+        if (hasCachedSampleGltfTemplate()) {
+          glbBot = new GlbBotAnimator(
+            false,
+            mate.creatureId,
+            mate.equippedSkins
+          );
+          glbBot.setAppearance(
+            mate.creatureId,
+            mate.equippedSkins,
+            mateWeapon,
+            0,
+            0,
+            0
+          );
+          glbBot.root.visible = true;
+          rig.root.add(glbBot.root);
+          rig.setProceduralBodyVisible?.(false);
+        }
+        rig.root.visible = showMates;
+        this.scene.add(rig.root);
+        const nextSlot = {
+          memberId: mate.id,
+          creatureId: mate.creatureId,
+          outfitSkin: mateSkin,
+          weaponId: mateWeapon,
+          rig,
+          glbBot,
+          activeEmote: null,
+          emoteRemainSec: 0,
+          emoteElapsedSec: 0,
+        };
+        const idx = slot ? this.lobbyPartySlots.indexOf(slot) : -1;
+        if (idx >= 0) this.lobbyPartySlots[idx] = nextSlot;
+        else this.lobbyPartySlots.push(nextSlot);
+        slot = nextSlot;
+      } else if (slot) {
+        slot.rig.root.visible = showMates;
+        if (slot.weaponId !== mateWeapon) {
+          slot.weaponId = mateWeapon;
+          slot.rig.setWeaponVisual(mateWeapon);
+          slot.glbBot?.setAppearance(
+            mate.creatureId,
+            mate.equippedSkins,
+            mateWeapon,
+            0,
+            0,
+            0
+          );
+        }
+      }
+    }
+  }
+
   public openParachute(): void {
     if (this.mode !== 'playing' || !this.freefalling || this.parachuting) return;
     if (performance.now() - this.lastPlaneJumpMs < 380) return;
@@ -4730,6 +4974,11 @@ export class GameEngine {
       this.localRig.root.visible = false;
       if (this.liveWeather.isNight) {
         nearby.headlightsOn = true;
+      }
+      const equippedSkin = this.equippedVehicleSkins[nearby.kind];
+      if (equippedSkin && equippedSkin !== DEFAULT_VEHICLE_SKIN) {
+        nearby.skinId = equippedSkin;
+        this.vehicleMeshes.get(nearby.id)?.rig.setSkin(equippedSkin);
       }
       gameAudio.playPickup();
     }
@@ -6168,8 +6417,14 @@ export class GameEngine {
       }
     }
 
+    if (this.mode === 'title') return;
+    this.animalAccum += dt;
+    if (this.animalAccum < 0.066) return;
+    const stepDt = this.animalAccum;
+    this.animalAccum = 0;
+
     for (const a of this.animals) {
-      a.angle += (a.kind === 'eagle' ? 0.35 : 0.22) * dt;
+      a.angle += (a.kind === 'eagle' ? 0.35 : 0.22) * stepDt;
       const rad = a.kind === 'eagle' ? 28 : 14;
       const nx = a.homeX + Math.cos(a.angle) * rad;
       const nz = a.homeZ + Math.sin(a.angle) * rad;
@@ -6341,11 +6596,15 @@ export class GameEngine {
         const pedY = this.lobbyShowcaseGroup.position.y + 0.095;
         const pedZ = this.lobbyShowcaseGroup.position.z;
         const cs = this.lobbyCamState;
-        this.localRig.root.visible = true;
+        const inGaragePreview = Boolean(this.lobbyGarageRig?.root.visible);
+        if (inGaragePreview && this.lobbyGarageRig) {
+          this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.35;
+        }
+        this.localRig.root.visible = !inGaragePreview;
         this.localRig.root.position.set(pedX, pedY, pedZ);
         this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
         this.localRig.root.scale.setScalar(cs.heroScale);
-        this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
+        this.localRig.setProceduralBodyVisible?.(!inGaragePreview && !this.glbController?.hasActiveModel());
         if (this.activeEmote) {
           this.emoteElapsedSec += dt;
           this.emoteRemainSec -= dt;
@@ -6393,7 +6652,7 @@ export class GameEngine {
         this.sunLight.target.position.set(pedX, pedY, pedZ);
         this.sunLight.target.updateMatrixWorld();
         if (this.lobbyPetRig) {
-          this.lobbyPetRig.root.visible = true;
+          this.lobbyPetRig.root.visible = !inGaragePreview;
           const petOffX = 0.85;
           const petOffZ = 0.18;
           const sinL = Math.sin(this.lobbyYaw);
@@ -6411,6 +6670,59 @@ export class GameEngine {
             petReacting ? this.lobbyPetAction : 'idle',
             petReacting ? 1 : 0
           );
+        }
+        const mateOffsets: Array<[number, number, number]> = [
+          [-1.32, 0.45, 0.14],
+          [1.48, 0.55, -0.14],
+          [-2.25, 1.05, 0.26],
+        ];
+        const sinM = Math.sin(this.lobbyYaw);
+        const cosM = Math.cos(this.lobbyYaw);
+        for (let mIdx = 0; mIdx < this.lobbyPartySlots.length; mIdx++) {
+          const slot = this.lobbyPartySlots[mIdx];
+          slot.rig.root.visible = !inGaragePreview;
+          if (!slot.rig.root.visible) continue;
+          const [ox, oz, yawAdj] = mateOffsets[mIdx % mateOffsets.length];
+          slot.rig.root.position.set(
+            pedX + ox * cosM - oz * sinM,
+            pedY,
+            pedZ + ox * sinM + oz * cosM
+          );
+          slot.rig.root.rotation.y = Math.PI + this.lobbyYaw + yawAdj;
+          if (slot.activeEmote) {
+            slot.emoteElapsedSec += dt;
+            slot.emoteRemainSec -= dt;
+            if (slot.emoteRemainSec <= 0) {
+              slot.activeEmote = null;
+              slot.emoteRemainSec = 0;
+              slot.rig.setEmote?.(null);
+            } else {
+              slot.rig.setEmote?.(slot.activeEmote, slot.emoteElapsedSec);
+            }
+          }
+          slot.rig.animateStride(0, this.elapsedSec + mIdx * 0.7);
+          slot.glbBot?.update(dt, {
+            speedNorm: 0,
+            isShooting: false,
+            posture: 'stand',
+            knocked: false,
+            parachuting: false,
+            freefalling: false,
+            peekLean: 0,
+            lobbyStance: true,
+            timeSec: this.elapsedSec + mIdx * 0.7,
+            activeEmote: slot.activeEmote,
+            emotePhaseSec: slot.emoteElapsedSec,
+          });
+        }
+        if (this.lobbyAuraRing && this.lobbyAuraRing.visible && this.lobbyAuraMat) {
+          const pulse = 1 + Math.sin(this.elapsedSec * 2.8) * 0.04;
+          this.lobbyAuraRing.scale.setScalar(pulse);
+          this.lobbyAuraMat.opacity = 0.52 + Math.sin(this.elapsedSec * 3.4) * 0.22;
+        }
+        if (this.lobbyAuraOrbs && this.lobbyAuraOrbs.visible) {
+          this.lobbyAuraOrbs.rotation.y = this.elapsedSec * 0.65;
+          this.lobbyAuraOrbs.position.y = Math.sin(this.elapsedSec * 1.8) * 0.08;
         }
         if (this.lobbyRimLight) {
           this.lobbyRimLight.intensity = cs.rimIntensity;
@@ -6436,6 +6748,9 @@ export class GameEngine {
       }
       if (this.localRig) this.localRig.root.visible = false;
       if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
+      for (const slot of this.lobbyPartySlots) {
+        slot.rig.root.visible = false;
+      }
       if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
       const t = this.elapsedSec * 0.14;
       const camX = 115 + Math.cos(t) * 95;
@@ -6908,6 +7223,25 @@ export class GameEngine {
         if (this.freefalling || this.parachuting) {
           this.px = THREE.MathUtils.clamp(this.px + moveX, -258, 258);
           this.pz = THREE.MathUtils.clamp(this.pz + moveZ, -258, 258);
+          if (
+            this.followingJumpLeader &&
+            !this.isOffline &&
+            this.jumpLeaderId &&
+            this.jumpLeaderId !== this.localPlayerId
+          ) {
+            const leaderActor = this.remoteActors.find(
+              (a) => a.id === this.jumpLeaderId && a.alive && !a.inPlane
+            );
+            if (leaderActor) {
+              const targetX = THREE.MathUtils.clamp(leaderActor.x + 2.5, -256, 256);
+              const targetZ = THREE.MathUtils.clamp(leaderActor.z + 2.0, -256, 256);
+              this.px = THREE.MathUtils.damp(this.px, targetX, 3.2, dt);
+              this.pz = THREE.MathUtils.damp(this.pz, targetZ, 3.2, dt);
+              if (leaderActor.parachuting && !this.parachuting) {
+                this.openParachute();
+              }
+            }
+          }
         } else {
           const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
           this.px = resolved.x;
@@ -8434,6 +8768,12 @@ export class GameEngine {
       pointerLocked: this.pointerLocked,
       squadmates,
       actorsForMinimap,
+      isJumpLeader: !this.jumpLeaderId || this.jumpLeaderId === this.localPlayerId,
+      followingJumpLeader: this.followingJumpLeader,
+      jumpLeaderName:
+        this.jumpLeaderId && this.jumpLeaderId !== this.localPlayerId
+          ? this.remoteActors.find((a) => a.id === this.jumpLeaderId)?.name ?? 'Leader'
+          : this.localName,
       weather: this.liveWeather,
     });
   }
@@ -8799,6 +9139,11 @@ export class GameEngine {
     }
     this.unsubGlbReady?.();
     this.unsubGlbReady = null;
+    for (const slot of this.lobbyPartySlots) {
+      this.scene?.remove(slot.rig.root);
+      slot.glbBot?.dispose();
+    }
+    this.lobbyPartySlots = [];
     for (const slot of this.rigPool) {
       slot.glbBot?.dispose();
     }

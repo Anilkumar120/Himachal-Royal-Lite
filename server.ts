@@ -31,6 +31,7 @@ import {
   getUserById,
   listSquadInvitesForUser,
   loginUser,
+  manageCrew,
   openCrate,
   recordMatchResult,
   registerUser,
@@ -41,6 +42,7 @@ import {
   signSessionToken,
   spinLuckyWheel,
   updateUserCustomization,
+  upgradeWorkshopItem,
   verifySessionToken,
 } from './server/store.ts';
 
@@ -569,6 +571,8 @@ async function startServer() {
     res.json({ invites: listSquadInvitesForUser(user.id) });
   });
 
+  let pushLobbyInviteRef: ((invite: import('./src/shared/types.ts').SquadInviteItem) => boolean) | null = null;
+
   app.post('/api/squad/invite', (req: Request, res: Response) => {
     const user = getBearerUser(req);
     if (!user) {
@@ -584,12 +588,22 @@ async function startServer() {
     const roomCode = typeof req.body?.roomCode === 'string' ? req.body.roomCode : 'HIMACHAL-1';
     const rawMode = typeof req.body?.matchMode === 'string' ? req.body.matchMode : 'squad';
     const matchMode = (MATCH_MODES.some((m) => m.id === rawMode) ? rawMode : 'squad') as MatchModeId;
-    const result = createSquadInvite({ fromUser: user, toUserId, roomCode, matchMode });
+    const rawVariant = typeof req.body?.modeVariant === 'string' ? req.body.modeVariant : undefined;
+    const partyId = typeof req.body?.partyId === 'string' ? req.body.partyId : undefined;
+    const result = createSquadInvite({
+      fromUser: user,
+      toUserId,
+      roomCode,
+      matchMode,
+      modeVariant: rawVariant as import('./src/shared/types.ts').GameModeVariant | undefined,
+      partyId,
+    });
     if ('error' in result) {
       res.status(400).json({ error: result.error });
       return;
     }
-    res.json(result);
+    const deliveredLive = pushLobbyInviteRef?.(result.invite) ?? false;
+    res.json({ ...result, deliveredLive });
   });
 
   app.post('/api/squad/respond', (req: Request, res: Response) => {
@@ -679,12 +693,49 @@ async function startServer() {
         req.body?.equippedSkins && typeof req.body.equippedSkins === 'object'
           ? (req.body.equippedSkins as Record<string, unknown>)
           : undefined,
+      equippedVehicleSkins:
+        req.body?.equippedVehicleSkins && typeof req.body.equippedVehicleSkins === 'object'
+          ? (req.body.equippedVehicleSkins as Record<string, string>)
+          : undefined,
+      equippedEmotes: Array.isArray(req.body?.equippedEmotes) ? req.body.equippedEmotes : undefined,
     });
     res.json({ user: updated });
   });
 
+  app.post('/api/workshop/upgrade', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const kind = req.body?.kind === 'xsuit' ? 'xsuit' : 'gun';
+    const itemId = typeof req.body?.itemId === 'string' ? req.body.itemId : '';
+    const result = upgradeWorkshopItem(user.id, kind, itemId);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/crew/action', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const action = req.body?.action === 'create' || req.body?.action === 'leave' ? req.body.action : 'join';
+    const result = manageCrew(user.id, action, req.body?.payload);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
   const httpServer = http.createServer(app);
   const mpServer = attachMultiplayerServer(httpServer);
+  pushLobbyInviteRef = mpServer.pushLobbyInvite;
 
   app.get('/api/rooms', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');

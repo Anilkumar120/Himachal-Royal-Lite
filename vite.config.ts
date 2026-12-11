@@ -26,9 +26,26 @@ export default defineConfig(() => {
             client_mode: 'focus-existing',
           },
           prefer_related_applications: false,
-          orientation: 'landscape',
+          orientation: 'any',
+          categories: ['games', 'action'],
           start_url: '/',
           scope: '/',
+          screenshots: [
+            {
+              src: '/screenshot-wide.svg',
+              sizes: '1280x720',
+              type: 'image/svg+xml',
+              form_factor: 'wide',
+              label: 'Himachal Royale Lite 3D Lobby & Mountain Arena',
+            },
+            {
+              src: '/screenshot-mobile.svg',
+              sizes: '720x1280',
+              type: 'image/svg+xml',
+              form_factor: 'narrow',
+              label: 'Mobile Touch Controls & Squad Drop',
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

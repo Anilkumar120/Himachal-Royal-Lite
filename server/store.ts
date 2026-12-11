@@ -8,18 +8,24 @@ import {
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
   DEFAULT_EQUIPPED_SKINS,
+  EMOTE_CATALOG,
   HIMACHAL_DROP_ZONES,
   MAX_LEVEL,
   PET_CATALOG,
   PREMIUM_CRATE_COST,
   ROYAL_PASS_COST,
   SPIN_UNIT_COST,
+  VEHICLE_SKIN_CATALOG,
+  VEHICLE_SPEC_MAP,
   computeLevelProgress,
   getLevelMilestoneReward,
   normalizeEquippedSkins,
   type AuthProvider,
   type CreatureId,
+  type CrewInfo,
+  type EmoteId,
   type EquippedSkins,
+  type GameModeVariant,
   type HimachalDistrict,
   type LeaderboardEntry,
   type MatchModeId,
@@ -30,6 +36,7 @@ import {
   type SkinCategory,
   type SkinItem,
   type SquadInviteItem,
+  type VehicleKind,
   type WeaponId,
 } from '../src/shared/types.ts';
 
@@ -78,8 +85,11 @@ const SESSION_SECRET = loadOrCreateSessionSecret();
 
 let storeCache: StoreData | null = null;
 
+const VALID_PETS = new Set<PetId>(['none', ...PET_CATALOG.map((p) => p.id)]);
+const VALID_EMOTES = new Set<EmoteId>(EMOTE_CATALOG.map((e) => e.id));
+
 function sanitizePet(raw: unknown): PetId {
-  if (raw === 'none' || raw === 'snow_leopard' || raw === 'parrot') return raw;
+  if (typeof raw === 'string' && VALID_PETS.has(raw as PetId)) return raw as PetId;
   return 'snow_leopard';
 }
 
@@ -108,6 +118,14 @@ function toPublicProfile(u: StoredUser): PlayerProfile {
     royalPassUnlocked: Boolean(rest.royalPassUnlocked),
     unlockedSkins: Array.from(new Set([...STARTER_SKIN_IDS, ...(rest.unlockedSkins ?? [])])),
     equippedSkins: normalizeEquippedSkins(rest.equippedSkins),
+    equippedVehicleSkins: rest.equippedVehicleSkins ?? {},
+    equippedEmotes:
+      Array.isArray(rest.equippedEmotes) && rest.equippedEmotes.length > 0
+        ? rest.equippedEmotes
+        : EMOTE_CATALOG.map((e) => e.id),
+    xSuitLevels: rest.xSuitLevels ?? {},
+    weaponLabLevels: rest.weaponLabLevels ?? {},
+    crew: rest.crew ?? null,
     equippedPet: pet,
     equippedPetVariant: sanitizePetVariant(pet, rest.equippedPetVariant),
     rankPoints: Math.max(0, Math.floor(rest.rankPoints ?? 1200)),
@@ -126,6 +144,14 @@ function hydrateStoredUser(raw: StoredUser): StoredUser {
   raw.royalPassUnlocked = Boolean(raw.royalPassUnlocked);
   raw.unlockedSkins = Array.from(new Set([...STARTER_SKIN_IDS, ...(raw.unlockedSkins ?? [])]));
   raw.equippedSkins = normalizeEquippedSkins(raw.equippedSkins);
+  raw.equippedVehicleSkins = raw.equippedVehicleSkins ?? {};
+  raw.equippedEmotes =
+    Array.isArray(raw.equippedEmotes) && raw.equippedEmotes.length > 0
+      ? raw.equippedEmotes
+      : EMOTE_CATALOG.map((e) => e.id);
+  raw.xSuitLevels = raw.xSuitLevels ?? {};
+  raw.weaponLabLevels = raw.weaponLabLevels ?? {};
+  raw.crew = raw.crew ?? null;
   raw.ownedSkins = [...ALL_FREE_SKINS];
   if (!raw.creatureId) raw.creatureId = 'commando';
   if (!raw.preferredWeapon) raw.preferredWeapon = 'm416lite';
@@ -385,6 +411,8 @@ export function updateUserCustomization(
     creatureId?: string;
     preferredWeapon?: string;
     equippedSkins?: Partial<EquippedSkins>;
+    equippedVehicleSkins?: Record<string, string>;
+    equippedEmotes?: EmoteId[];
     equippedPet?: string;
     equippedPetVariant?: string;
   }
@@ -420,19 +448,182 @@ export function updateUserCustomization(
     user.equippedPetVariant = sanitizePetVariant(user.equippedPet, updates.equippedPetVariant);
   }
   if (updates.equippedSkins && typeof updates.equippedSkins === 'object') {
-    const categories: SkinCategory[] = ['bag', 'gun', 'cap', 'helmet', 'outfit', 'pants', 'parachute'];
+    const categories: SkinCategory[] = [
+      'xsuit',
+      'outfit',
+      'gun',
+      'bag',
+      'helmet',
+      'cap',
+      'pants',
+      'parachute',
+      'plane',
+    ];
     for (const cat of categories) {
       const candidateId = updates.equippedSkins[cat];
-      if (typeof candidateId === 'string' && user.unlockedSkins.includes(candidateId)) {
+      if (typeof candidateId === 'string') {
         const item = ALL_SKIN_CATALOG.find((s) => s.id === candidateId && s.category === cat);
-        if (item) {
+        if (item && (user.unlockedSkins.includes(candidateId) || item.unlockSource === 'starter')) {
           user.equippedSkins[cat] = item.id;
         }
       }
     }
+    if (typeof updates.equippedSkins.vehicle === 'string') {
+      const vehSkin = VEHICLE_SKIN_CATALOG.find((v) => v.id === updates.equippedSkins?.vehicle);
+      if (vehSkin) {
+        user.equippedSkins.vehicle = vehSkin.id;
+      }
+    }
+  }
+  if (updates.equippedVehicleSkins && typeof updates.equippedVehicleSkins === 'object') {
+    const nextMap: Record<string, string> = { ...(user.equippedVehicleSkins ?? {}) };
+    for (const [k, v] of Object.entries(updates.equippedVehicleSkins)) {
+      if (VEHICLE_SPEC_MAP[k as VehicleKind] && VEHICLE_SKIN_CATALOG.some((s) => s.id === v)) {
+        nextMap[k] = v;
+      }
+    }
+    user.equippedVehicleSkins = nextMap;
+  }
+  if (Array.isArray(updates.equippedEmotes)) {
+    const cleanEmotes = updates.equippedEmotes.filter((e): e is EmoteId => VALID_EMOTES.has(e)).slice(0, 6);
+    if (cleanEmotes.length > 0) {
+      user.equippedEmotes = cleanEmotes;
+    }
   }
   saveStore();
   return toPublicProfile(user);
+}
+
+export function upgradeWorkshopItem(
+  userId: string,
+  kind: 'xsuit' | 'gun',
+  itemId: string
+): { ok: true; user: PlayerProfile; newLevel: number; cost: number } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const map = kind === 'xsuit' ? (user.xSuitLevels ?? {}) : (user.weaponLabLevels ?? {});
+  const curLv = Math.max(1, Math.min(5, Math.floor(map[itemId] ?? 1)));
+  if (curLv >= 5) {
+    return { ok: false, error: 'Already upgraded to Max Level 5!' };
+  }
+  const cost = curLv * 180;
+  if (user.coins < cost) {
+    return { ok: false, error: `Need ${cost} Coins for Lv.${curLv + 1} upgrade.` };
+  }
+  user.coins -= cost;
+  if (!user.unlockedSkins.includes(itemId)) {
+    user.unlockedSkins.push(itemId);
+  }
+  const nextLv = curLv + 1;
+  if (kind === 'xsuit') {
+    user.xSuitLevels = { ...(user.xSuitLevels ?? {}), [itemId]: nextLv };
+  } else {
+    user.weaponLabLevels = { ...(user.weaponLabLevels ?? {}), [itemId]: nextLv };
+  }
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), newLevel: nextLv, cost };
+}
+
+export function manageCrew(
+  userId: string,
+  action: 'create' | 'join' | 'leave',
+  payload?: { name?: string; tag?: string; district?: HimachalDistrict; emblemColor?: string; motto?: string; crewId?: string }
+): { ok: true; user: PlayerProfile } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  if (action === 'leave') {
+    user.crew = null;
+    saveStore();
+    return { ok: true, user: toPublicProfile(user) };
+  }
+
+  if (action === 'create') {
+    const cleanName = String(payload?.name ?? 'Himachal Squad').trim().slice(0, 22) || 'Himachal Squad';
+    const cleanTag = String(payload?.tag ?? 'HP').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'HP01';
+    const crew: CrewInfo = {
+      id: `crew_${crypto.randomUUID().slice(0, 8)}`,
+      name: cleanName,
+      tag: cleanTag,
+      district: sanitizeDistrict(payload?.district ?? user.district),
+      emblemColor: typeof payload?.emblemColor === 'string' ? payload.emblemColor : '#f59e0b',
+      motto: String(payload?.motto ?? 'Victory Over the Peaks!').trim().slice(0, 48) || 'Victory Over the Peaks!',
+      level: 1,
+      points: 100 + user.kills * 10 + user.wins * 50,
+      members: [
+        {
+          id: user.id,
+          name: user.name,
+          role: 'Leader',
+          district: user.district,
+          level: user.level,
+          kills: user.kills,
+        },
+      ],
+    };
+    user.crew = crew;
+    saveStore();
+    return { ok: true, user: toPublicProfile(user) };
+  }
+
+  const presetMap: Record<string, Omit<CrewInfo, 'members'>> = {
+    crew_shimla_phantoms: {
+      id: 'crew_shimla_phantoms',
+      name: 'Shimla Phantoms',
+      tag: 'SHM',
+      district: 'Shimla',
+      emblemColor: '#38bdf8',
+      motto: 'Silent Ridge Snipers · Mall Road',
+      level: 8,
+      points: 4820,
+    },
+    crew_manali_wolves: {
+      id: 'crew_manali_wolves',
+      name: 'Manali Snow Wolves',
+      tag: 'MNL',
+      district: 'Manali',
+      emblemColor: '#f59e0b',
+      motto: 'Solang Valley Conquerors',
+      level: 9,
+      points: 5340,
+    },
+    crew_kangra_knights: {
+      id: 'crew_kangra_knights',
+      name: 'Kangra Fort Knights',
+      tag: 'KNG',
+      district: 'Kangra',
+      emblemColor: '#ef4444',
+      motto: 'Hold the Fort · Push Together',
+      level: 7,
+      points: 4190,
+    },
+    crew_spiti_lords: {
+      id: 'crew_spiti_lords',
+      name: 'Spiti Frost Lords',
+      tag: 'SPT',
+      district: 'LahaulSpiti',
+      emblemColor: '#a855f7',
+      motto: 'Masters of 3,800m Altitude',
+      level: 10,
+      points: 6150,
+    },
+  };
+  const base = presetMap[payload?.crewId ?? ''] ?? presetMap.crew_shimla_phantoms;
+  user.crew = {
+    ...base,
+    members: [
+      { id: 'npc_ldr', name: `${base.tag}_Commander`, role: 'Leader', district: base.district, level: 48, kills: 312 },
+      { id: 'npc_co', name: `${base.tag}_Sniper`, role: 'Co-Leader', district: base.district, level: 39, kills: 215 },
+      { id: user.id, name: user.name, role: 'Warrior', district: user.district, level: user.level, kills: user.kills },
+    ],
+  };
+  saveStore();
+  return { ok: true, user: toPublicProfile(user) };
 }
 
 export function buyRoyalPass(
@@ -774,6 +965,8 @@ export function createSquadInvite(params: {
   toUserId: string;
   roomCode: string;
   matchMode: MatchModeId;
+  modeVariant?: GameModeVariant;
+  partyId?: string;
 }): { ok: true; invite: SquadInviteItem } | { ok: false; error: string } {
   const data = ensureStore();
   const target = data.users[params.toUserId];
@@ -784,27 +977,30 @@ export function createSquadInvite(params: {
     return { ok: false, error: 'Cannot invite yourself.' };
   }
   if (!data.squadInvites) data.squadInvites = [];
-  // Keep latest invites fresh (< 24h)
-  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const now = Date.now();
   data.squadInvites = data.squadInvites.filter((inv) => {
+    if (typeof inv.expiresAtMs === 'number') return inv.expiresAtMs > now;
     const ts = Date.parse(inv.createdAt);
-    return Number.isFinite(ts) && ts > cutoff;
+    return Number.isFinite(ts) && now - ts < 10_000;
   });
   const roomClean = params.roomCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 16) || 'HIMACHAL-1';
-  const existing = data.squadInvites.find(
-    (inv) => inv.fromId === params.fromUser.id && inv.toId === target.id && inv.roomCode === roomClean
+  // Replace any prior invite from same sender to target so countdown resets cleanly to 10s
+  data.squadInvites = data.squadInvites.filter(
+    (inv) => !(inv.fromId === params.fromUser.id && inv.toId === target.id)
   );
-  if (existing) {
-    return { ok: true, invite: existing };
-  }
   const invite: SquadInviteItem = {
     id: `inv_${crypto.randomUUID().slice(0, 10)}`,
     fromId: params.fromUser.id,
     fromName: params.fromUser.name,
+    fromLevel: params.fromUser.level,
+    fromDistrict: params.fromUser.district,
     toId: target.id,
     roomCode: roomClean,
     matchMode: params.matchMode,
-    createdAt: new Date().toISOString(),
+    modeVariant: params.modeVariant ?? 'classic',
+    partyId: params.partyId,
+    expiresAtMs: now + 10_000,
+    createdAt: new Date(now).toISOString(),
   };
   data.squadInvites.unshift(invite);
   if (data.squadInvites.length > 200) {
@@ -816,7 +1012,15 @@ export function createSquadInvite(params: {
 
 export function listSquadInvitesForUser(userId: string): SquadInviteItem[] {
   const data = ensureStore();
-  return (data.squadInvites ?? []).filter((inv) => inv.toId === userId).slice(0, 15);
+  const now = Date.now();
+  return (data.squadInvites ?? [])
+    .filter((inv) => {
+      if (inv.toId !== userId) return false;
+      if (typeof inv.expiresAtMs === 'number') return inv.expiresAtMs > now;
+      const ts = Date.parse(inv.createdAt);
+      return Number.isFinite(ts) && now - ts < 10_000;
+    })
+    .slice(0, 15);
 }
 
 export function removeSquadInvite(userId: string, inviteId: string): SquadInviteItem | null {

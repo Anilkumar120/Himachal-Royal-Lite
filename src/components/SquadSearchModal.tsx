@@ -37,6 +37,9 @@ interface SquadSearchModalProps {
   isOnline: boolean;
   roomCode: string;
   matchMode: MatchModeId;
+  liveInvites?: SquadInviteItem[];
+  onSendLiveInvite?: (target: PlayerSearchEntry) => Promise<boolean> | boolean;
+  onRespondLiveInvite?: (invite: SquadInviteItem, accept: boolean) => void;
   onChangeRoomCode?: (roomCode: string) => void;
   onJoinRoom?: (
     roomCode: string,
@@ -54,6 +57,9 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
   isOnline,
   roomCode,
   matchMode,
+  liveInvites,
+  onSendLiveInvite,
+  onRespondLiveInvite,
   onChangeRoomCode,
   onJoinRoom,
   onAcceptInvite,
@@ -67,7 +73,8 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
   const [searching, setSearching] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [copiedRoom, setCopiedRoom] = useState(false);
-  const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
+  const [invitedExpiresAt, setInvitedExpiresAt] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -117,7 +124,22 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
     }
   }, [open, isOnline, loadPlayersAndInvites, query]);
 
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [open]);
+
   if (!open) return null;
+
+  const mergedInvites: SquadInviteItem[] = [];
+  const seenInv = new Set<string>();
+  for (const inv of [...(liveInvites ?? []), ...invites]) {
+    if (inv.expiresAtMs && inv.expiresAtMs <= nowMs) continue;
+    if (seenInv.has(inv.id)) continue;
+    seenInv.add(inv.id);
+    mergedInvites.push(inv);
+  }
 
   const copyMyId = () => {
     if (!user?.id) return;
@@ -146,12 +168,26 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
   };
 
   const handleInvite = async (target: PlayerSearchEntry) => {
-    if (!authToken) {
+    if (!authToken && !onSendLiveInvite) {
       setNotice('Sign in or continue as Guest first to send live squad invites.');
       return;
     }
     const cleanRoom = (roomCode || 'HIMACHAL-1').trim().toUpperCase();
     try {
+      if (onSendLiveInvite) {
+        const okLive = await onSendLiveInvite(target);
+        if (okLive) {
+          setInvitedExpiresAt((prev) => ({ ...prev, [target.id]: Date.now() + 10_000 }));
+          setNotice(
+            `Live 10s invite sent to ${target.name} (Room ${cleanRoom}). Their lobby popup is active!`
+          );
+          return;
+        }
+      }
+      if (!authToken) {
+        setNotice('Sign in or continue as Guest first to send live squad invites.');
+        return;
+      }
       const res = await fetch('/api/squad/invite', {
         method: 'POST',
         headers: {
@@ -165,8 +201,8 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
         }),
       });
       if (res.ok) {
-        setInvitedIds((prev) => ({ ...prev, [target.id]: true }));
-        setNotice(`Squad invite sent to ${target.name} (Room ${cleanRoom}).`);
+        setInvitedExpiresAt((prev) => ({ ...prev, [target.id]: Date.now() + 10_000 }));
+        setNotice(`Squad invite sent to ${target.name} (Room ${cleanRoom}) for 10s.`);
       } else {
         const err = (await res.json()) as { error?: string };
         setNotice(err.error ?? 'Failed to send invite.');
@@ -177,6 +213,14 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
   };
 
   const handleRespond = async (invite: SquadInviteItem, accept: boolean) => {
+    if (onRespondLiveInvite) {
+      onRespondLiveInvite(invite, accept);
+      setInvites((prev) => prev.filter((i) => i.id !== invite.id));
+      if (accept) {
+        setNotice(`Joined ${invite.fromName}'s squad lobby!`);
+      }
+      return;
+    }
     if (!authToken) return;
     try {
       const res = await fetch('/api/squad/respond', {
@@ -286,40 +330,52 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
           )}
 
           {/* Incoming Squad Invites */}
-          {invites.length > 0 && (
+          {mergedInvites.length > 0 && (
             <div className="space-y-2">
               <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">
-                Incoming Squad Invitations ({invites.length})
+                Incoming Squad Invitations ({mergedInvites.length})
               </div>
-              {invites.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/50 bg-emerald-950/35 p-2.5"
-                >
-                  <div>
-                    <div className="text-xs font-black text-white">{inv.fromName}</div>
-                    <div className="text-[10px] font-bold uppercase text-emerald-300">
-                      Room: {inv.roomCode} · Mode: {inv.matchMode}
+              {mergedInvites.map((inv) => {
+                const remSec = inv.expiresAtMs
+                  ? Math.max(1, Math.ceil((inv.expiresAtMs - nowMs) / 1000))
+                  : null;
+                return (
+                  <div
+                    key={inv.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/50 bg-emerald-950/35 p-2.5"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-black text-white">
+                        <span>{inv.fromName}</span>
+                        {remSec !== null && (
+                          <span className="rounded bg-amber-500/25 px-1.5 py-0.2 font-mono text-[9px] text-amber-300">
+                            {remSec}s
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-bold uppercase text-emerald-300">
+                        Room: {inv.roomCode} · Mode: {inv.matchMode}
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleRespond(inv, true)}
+                        className="rounded bg-emerald-500 px-3 py-1 text-[10px] font-black uppercase text-slate-950 hover:bg-emerald-400"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRespond(inv, false)}
+                        className="rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-300"
+                      >
+                        Decline
+                      </button>
                     </div>
                   </div>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleRespond(inv, true)}
-                      className="rounded bg-emerald-500 px-3 py-1 text-[10px] font-black uppercase text-slate-950 hover:bg-emerald-400"
-                    >
-                      Join
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRespond(inv, false)}
-                      className="rounded border border-slate-600 bg-slate-800 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-300"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -403,7 +459,9 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
               </div>
             ) : (
               results.map((p) => {
-                const sent = !!invitedIds[p.id];
+                const exp = invitedExpiresAt[p.id] ?? 0;
+                const remSec = Math.max(0, Math.ceil((exp - nowMs) / 1000));
+                const sent = remSec > 0;
                 return (
                   <div
                     key={p.id}
@@ -433,7 +491,7 @@ export const SquadSearchModal: React.FC<SquadSearchModalProps> = ({
                       }`}
                     >
                       {sent ? <Check className="h-3 w-3" /> : <UserPlus className="h-3 w-3" />}
-                      {sent ? 'Invited' : 'Invite'}
+                      {sent ? `Invited (${remSec}s)` : 'Invite'}
                     </button>
                   </div>
                 );

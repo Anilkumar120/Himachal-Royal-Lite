@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Backpack,
   Camera,
+  Car,
   Check,
   Crosshair,
+  Crown,
   Gamepad2,
   Globe,
   Lock,
@@ -21,6 +23,7 @@ import {
   Shield,
   Sliders,
   Smartphone,
+  Smile,
   Sparkles,
   Trophy,
   Upload,
@@ -36,15 +39,21 @@ import {
   ALL_WEAPON_IDS,
   COSMETIC_CATALOG,
   CREATURE_CATALOG,
+  DEFAULT_VEHICLE_SKIN,
+  EMOTE_CATALOG,
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
   MOBILE_PRESET_LAYOUTS,
   PET_CATALOG,
   SKIN_CATEGORY_LABELS,
+  VEHICLE_SKIN_CATALOG,
+  VEHICLE_SPEC_MAP,
   WEAPON_SPECS,
+  XSUIT_CATALOG,
   computeRankTier,
   type ControlLayoutItem,
   type CreatureId,
+  type EmoteId,
   type EquippedSkins,
   type FingerPreset,
   type GameSettings,
@@ -57,9 +66,10 @@ import {
   type PlayerProfile,
   type QualityTier,
   type SkinCategory,
+  type VehicleKind,
   type WeaponId,
 } from '../shared/types.ts';
-import { CreaturePortraitIcon, PetPortraitIcon, SkinItemIcon } from './GameItemIcons.tsx';
+import { CreaturePortraitIcon, EmoteIcon, PetPortraitIcon, SkinItemIcon } from './GameItemIcons.tsx';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 
 interface AuthProvidersStatus {
@@ -506,12 +516,25 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   );
 };
 
+export type ArmoryTabId =
+  | 'skins'
+  | 'xsuits'
+  | 'garage'
+  | 'weapons'
+  | 'operators'
+  | 'pets'
+  | 'emotes'
+  | 'face';
+
 interface ArmoryModalProps {
   open: boolean;
+  initialTab?: ArmoryTabId;
   user: PlayerProfile | null;
   selectedCreature: CreatureId;
   selectedSkin: string;
   equippedSkins: EquippedSkins;
+  equippedVehicleSkins?: Record<string, string>;
+  xSuitLevels?: Record<string, number>;
   selectedWeapon: WeaponId;
   selectedPet: PetId;
   selectedPetVariant: PetVariantId;
@@ -519,6 +542,10 @@ interface ArmoryModalProps {
   faceDataUrl?: string;
   isRotatedPortrait?: boolean;
   onRotateHero?: (deltaX: number) => void;
+  onPreviewVehicle?: (kind: VehicleKind | null, skinId?: string) => void;
+  onEquipVehicleSkin?: (kind: VehicleKind, skinId: string) => void;
+  onPlayEmote?: (emoteId: EmoteId) => void;
+  onEquipEmoteWheel?: (emotes: EmoteId[]) => void;
   onClose: () => void;
   onSelectCreature: (c: CreatureId) => void;
   onSelectSkin: (s: string) => void;
@@ -530,7 +557,23 @@ interface ArmoryModalProps {
   onRenamePlayer?: (newName: string) => Promise<void>;
 }
 
+const GARAGE_VEHICLE_KINDS: VehicleKind[] = [
+  'thar',
+  'uaz_closed',
+  'coupe_rb',
+  'dacia',
+  'mirado',
+  'monster_truck',
+  'motorcycle',
+  'moto_sidecar',
+];
+
 const RARITY_STYLES: Record<string, { border: string; accent: string; text: string }> = {
+  Conqueror: {
+    border: 'border-amber-300/90',
+    accent: 'bg-gradient-to-r from-amber-300 via-yellow-500 to-rose-500',
+    text: 'text-amber-200',
+  },
   Mythic: {
     border: 'border-rose-500/80',
     accent: 'bg-gradient-to-r from-rose-500 to-amber-400',
@@ -560,10 +603,13 @@ const RARITY_STYLES: Record<string, { border: string; accent: string; text: stri
 
 export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   open,
+  initialTab,
   user,
   selectedCreature,
   selectedSkin,
   equippedSkins,
+  equippedVehicleSkins = {},
+  xSuitLevels = {},
   selectedWeapon,
   selectedPet,
   selectedPetVariant,
@@ -571,6 +617,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   faceDataUrl,
   isRotatedPortrait = false,
   onRotateHero,
+  onPreviewVehicle,
+  onEquipVehicleSkin,
+  onPlayEmote,
+  onEquipEmoteWheel,
   onClose,
   onSelectCreature,
   onSelectSkin,
@@ -581,8 +631,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   onUpdateFace,
   onRenamePlayer,
 }) => {
-  const [tab, setTab] = useState<'weapons' | 'skins' | 'operators' | 'pets' | 'face'>('skins');
+  const [tab, setTab] = useState<ArmoryTabId>(initialTab ?? 'skins');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
+  const [garageVehicle, setGarageVehicle] = useState<VehicleKind>('thar');
   const [charFilter, setCharFilter] = useState<'all' | 'woman' | 'man' | 'girl' | 'boy'>('all');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
   const [renameBusy, setRenameBusy] = useState(false);
@@ -596,6 +647,24 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   useEffect(() => {
     if (user?.name) setRenameDraft(user.name);
   }, [user?.name]);
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open) {
+      onPreviewVehicle?.(null);
+      return;
+    }
+    if (tab === 'garage') {
+      onPreviewVehicle?.(garageVehicle, equippedVehicleSkins[garageVehicle] ?? DEFAULT_VEHICLE_SKIN);
+    } else {
+      onPreviewVehicle?.(null);
+    }
+  }, [open, tab, garageVehicle, equippedVehicleSkins, onPreviewVehicle]);
 
   if (!open) return null;
 
@@ -618,6 +687,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   const handleClose = () => {
     stopCamera();
+    onPreviewVehicle?.(null);
     onClose();
   };
 
@@ -695,6 +765,15 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     active: boolean;
     onClick: () => void;
   }> = [
+    {
+      key: 'xsuit',
+      label: 'X-Suit',
+      value: findSkinName('xsuit', equippedSkins.xsuit ?? 'xsuit_none')?.name ?? 'None',
+      category: 'xsuit',
+      skinId: equippedSkins.xsuit ?? 'xsuit_none',
+      active: tab === 'xsuits',
+      onClick: () => setTab('xsuits'),
+    },
     {
       key: 'helmet',
       label: 'Helmet',
@@ -777,6 +856,18 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       onClick: () => {
         setTab('skins');
         setSkinCategory('parachute');
+      },
+    },
+    {
+      key: 'plane',
+      label: 'Drop Plane',
+      value: findSkinName('plane', equippedSkins.plane ?? 'plane_hercules')?.name ?? 'Hercules',
+      category: 'plane',
+      skinId: equippedSkins.plane ?? 'plane_hercules',
+      active: tab === 'skins' && skinCategory === 'plane',
+      onClick: () => {
+        setTab('skins');
+        setSkinCategory('plane');
       },
     },
     {
@@ -927,13 +1018,16 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         {/* RIGHT: BGMI 4.4 Compact Icon-Tabbed Armory & Skin Grid */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/85 bg-slate-950/88 backdrop-blur-md md:w-[410px] md:flex-none lg:w-[460px]">
           {/* Right Top Compact Icon Tabs */}
-          <div className="grid shrink-0 grid-cols-5 gap-1 border-b border-slate-800 bg-slate-900/90 p-1.5">
+          <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/90 p-1.5 sm:grid-cols-8">
             {(
               [
-                { id: 'skins', label: 'Gear Skins', icon: Shield },
-                { id: 'weapons', label: 'Weapons', icon: Crosshair },
-                { id: 'operators', label: 'Operators', icon: Users },
+                { id: 'skins', label: 'Skins', icon: Shield },
+                { id: 'xsuits', label: 'X-Suits', icon: Crown },
+                { id: 'garage', label: 'Cars', icon: Car },
+                { id: 'weapons', label: 'Guns', icon: Crosshair },
+                { id: 'operators', label: 'Heroes', icon: Users },
                 { id: 'pets', label: 'Pets', icon: PawPrint },
+                { id: 'emotes', label: 'Emotes', icon: Smile },
                 { id: 'face', label: 'Face', icon: Camera },
               ] as const
             ).map((t) => {
@@ -944,7 +1038,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded py-1.5 text-[9px] font-extrabold uppercase transition ${
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded py-1.5 text-[8.5px] font-extrabold uppercase transition ${
                     active
                       ? 'bg-amber-400 text-slate-950 shadow'
                       : 'bg-slate-950/80 text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -966,10 +1060,12 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     const CatIcon =
                       cat === 'bag'
                         ? Backpack
-                        : cat === 'parachute'
+                        : cat === 'parachute' || cat === 'plane'
                         ? Plane
                         : cat === 'gun'
                         ? Crosshair
+                        : cat === 'xsuit'
+                        ? Crown
                         : Shield;
                     return (
                       <button
@@ -1029,6 +1125,130 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         <div className={`text-[8.5px] font-black uppercase ${rar.text}`}>
                           {skin.rarity}
                           {!unlocked && skin.unlockSource === 'level' ? ` · Lv.${skin.unlockLevel}` : ''}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tab === 'xsuits' && (
+              <div className="space-y-2.5">
+                <div className="rounded-lg border border-amber-400/40 bg-slate-900/90 p-2.5 text-[11px] text-slate-300">
+                  <div className="font-black uppercase text-amber-300">Mythic X-Suit Collection</div>
+                  <div className="text-[10px] text-slate-400">
+                    Equips radiant 3D Wings, Halo Crown, Chest Reactor &amp; Lobby Aura. Upgrade Star Level 1–5 inside Workshop!
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {XSUIT_CATALOG.map((xs) => {
+                    const unlocked = xs.id === 'xsuit_none' || unlockedSet.has(xs.id);
+                    const equipped = equippedSkins.xsuit === xs.id;
+                    const lv = xSuitLevels[xs.id] ?? 1;
+                    return (
+                      <button
+                        key={xs.id}
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => onEquipSlotSkin('xsuit', xs.id)}
+                        className={`flex flex-col justify-between rounded-lg border p-2.5 text-left transition ${
+                          equipped
+                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_14px_rgba(245,158,11,0.28)]'
+                            : unlocked
+                            ? 'border-rose-500/60 bg-slate-900/90 hover:border-amber-300'
+                            : 'cursor-not-allowed border-slate-800 bg-slate-950/60 opacity-60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <SkinItemIcon skinId={xs.id} category="xsuit" className="h-12 w-12 shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="truncate text-xs font-black text-white">{xs.name}</span>
+                              {equipped ? (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                              ) : !unlocked ? (
+                                <Lock className="h-3 w-3 shrink-0 text-slate-400" />
+                              ) : null}
+                            </div>
+                            <div className="text-[9.5px] font-bold text-amber-300">
+                              {xs.id === 'xsuit_none' ? 'Standard Outfit' : `Star Lv.${lv}/5 · ${xs.wingStyle.toUpperCase()} WINGS`}
+                            </div>
+                            <div className="truncate text-[9px] text-slate-400">{xs.title}</div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {tab === 'garage' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between rounded-lg border border-sky-500/35 bg-slate-900/90 p-2 text-[10px]">
+                  <div>
+                    <div className="font-black uppercase text-sky-300">3D Vehicle Garage Studio</div>
+                    <div className="text-slate-400">Preview real clearcoat metallic skins on your 3D vehicle</div>
+                  </div>
+                  <span className="rounded bg-slate-800 px-2 py-1 font-mono text-[9px] font-bold text-amber-300">
+                    {VEHICLE_SPEC_MAP[garageVehicle]?.name}
+                  </span>
+                </div>
+
+                <div className="hr-scroll-thin flex gap-1 overflow-x-auto pb-1">
+                  {GARAGE_VEHICLE_KINDS.map((vk) => {
+                    const spec = VEHICLE_SPEC_MAP[vk];
+                    const active = garageVehicle === vk;
+                    return (
+                      <button
+                        key={vk}
+                        type="button"
+                        onClick={() => setGarageVehicle(vk)}
+                        className={`shrink-0 rounded border px-2.5 py-1 text-[10px] font-extrabold uppercase ${
+                          active
+                            ? 'border-amber-400 bg-amber-500 text-slate-950'
+                            : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {spec?.name ?? vk}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {VEHICLE_SKIN_CATALOG.map((vs) => {
+                    const currentSkin = equippedVehicleSkins[garageVehicle] ?? DEFAULT_VEHICLE_SKIN;
+                    const active = currentSkin === vs.id;
+                    const rar = RARITY_STYLES[vs.rarity] ?? RARITY_STYLES.Common;
+                    return (
+                      <button
+                        key={vs.id}
+                        type="button"
+                        onClick={() => {
+                          onEquipVehicleSkin?.(garageVehicle, vs.id);
+                          onPreviewVehicle?.(garageVehicle, vs.id);
+                        }}
+                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2.5 text-left transition ${
+                          active
+                            ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
+                            : `${rar.border} bg-slate-900/90 hover:border-amber-300`
+                        }`}
+                      >
+                        <span className={`absolute inset-x-0 top-0 h-1 ${rar.accent}`} />
+                        <div className="mt-1 flex items-center gap-2">
+                          <span
+                            className="h-7 w-7 shrink-0 rounded-md border border-white/25 shadow-inner"
+                            style={{ backgroundColor: vs.cssColor }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[10.5px] font-extrabold text-white">{vs.name}</div>
+                            <div className={`text-[8.5px] font-black uppercase ${rar.text}`}>
+                              {vs.rarity} · Clearcoat {Math.round((vs.clearcoat ?? 0.45) * 100)}%
+                            </div>
+                          </div>
+                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
                         </div>
                       </button>
                     );
@@ -1314,6 +1534,64 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {tab === 'emotes' && (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-amber-400/35 bg-slate-900/90 p-2.5 text-[10px]">
+                  <div className="font-black uppercase text-amber-300">Tactical Emote Wheel (Tap to Test in 3D)</div>
+                  <div className="text-slate-400">
+                    All 6 rigged emotes animate your 3D GLB character &amp; pet cleanly from the front.
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {EMOTE_CATALOG.map((em) => {
+                    const wheel = user?.equippedEmotes ?? EMOTE_CATALOG.map((e) => e.id);
+                    const pinned = wheel.includes(em.id);
+                    return (
+                      <div
+                        key={em.id}
+                        className="flex flex-col justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/90 p-2.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <EmoteIcon emoteId={em.id} className="h-9 w-9 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-black text-white">{em.name}</div>
+                            <div className="text-[9px] text-amber-300">{em.durationSec.toFixed(1)}s · Hero &amp; Pet FX</div>
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onPlayEmote?.(em.id)}
+                            className="flex-1 rounded bg-amber-500 px-2 py-1 text-[9.5px] font-black uppercase text-slate-950 hover:bg-amber-400"
+                          >
+                            Play 3D
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextWheel = pinned
+                                ? wheel.filter((id) => id !== em.id)
+                                : [...wheel, em.id];
+                              if (nextWheel.length > 0) {
+                                onEquipEmoteWheel?.(nextWheel);
+                              }
+                            }}
+                            className={`rounded border px-2 py-1 text-[9.5px] font-bold uppercase ${
+                              pinned
+                                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                                : 'border-slate-700 bg-slate-950 text-slate-300'
+                            }`}
+                          >
+                            {pinned ? 'In Wheel' : '+ Wheel'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
