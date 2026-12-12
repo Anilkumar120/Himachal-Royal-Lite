@@ -73,26 +73,23 @@ export const MatchLoadingScreen: React.FC<MatchLoadingScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-[80] flex flex-col justify-between bg-[radial-gradient(circle_at_top,_rgba(245,158,11,0.22),_rgba(15,23,42,0.98)_55%,_rgba(2,6,23,1))] p-4 text-slate-100 sm:p-8">
-      {/* Top Game Brand + Match Info */}
+      {/* Top Match Info */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <HimachalCrest size="lg" />
-          <div>
-            <div className="font-display text-lg font-black uppercase tracking-[0.2em] text-amber-300 sm:text-2xl">
-              Himachal Royale Lite
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-300">
-              <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
-                {variantSpec.id === 'classic'
-                  ? `CLASSIC BR · ${modeSpec.shortLabel}`
-                  : variantSpec.shortLabel}
-              </span>
-              <span className="flex items-center gap-1 text-sky-300">
-                <MapPin className="h-3.5 w-3.5" />
-                {dropZone === 'LahaulSpiti' ? 'Lahaul-Spiti' : dropZone}
-              </span>
-              <span className="font-mono text-emerald-300">Room: {roomCode}</span>
-            </div>
+        <div>
+          <div className="font-display text-base font-black uppercase tracking-[0.2em] text-amber-300 sm:text-xl">
+            Himachal Royale Lite
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-300">
+            <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+              {variantSpec.id === 'classic'
+                ? `CLASSIC BR · ${modeSpec.shortLabel}`
+                : variantSpec.shortLabel}
+            </span>
+            <span className="flex items-center gap-1 text-sky-300">
+              <MapPin className="h-3.5 w-3.5" />
+              {dropZone === 'LahaulSpiti' ? 'Lahaul-Spiti' : dropZone}
+            </span>
+            <span className="font-mono text-emerald-300">Room: {roomCode}</span>
           </div>
         </div>
 

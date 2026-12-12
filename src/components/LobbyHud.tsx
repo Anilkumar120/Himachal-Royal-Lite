@@ -89,6 +89,8 @@ interface LobbyHudProps {
   onLobbyTap: (clientX: number, clientY: number) => void;
   onLobbyHover?: (clientX: number, clientY: number) => 'none' | 'hero' | 'pet';
   onLobbyParallax?: (normX: number, normY: number) => void;
+  matchingCountdownSec?: number | null;
+  onCancelMatching?: () => void;
   onDeploy: () => void;
   onOpenAuth: () => void;
   onOpenModeSelect: () => void;
@@ -143,6 +145,8 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onLobbyTap,
   onLobbyHover,
   onLobbyParallax,
+  matchingCountdownSec,
+  onCancelMatching,
   onDeploy,
   onOpenAuth,
   onOpenModeSelect,
@@ -422,7 +426,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenShop}
-            className="flex items-center gap-1 rounded-md border border-amber-400/60 bg-amber-500/20 px-2 py-1 text-[11px] font-black uppercase text-amber-300 shadow hover:bg-amber-500/30"
+            className="flex items-center gap-1 rounded-md border border-amber-400/80 bg-slate-950/95 px-2 py-1 text-[11px] font-black uppercase text-amber-300 shadow-lg hover:border-amber-300 hover:bg-slate-900"
             title="Royal Pass"
           >
             <Crown className="h-3.5 w-3.5 text-amber-400" />
@@ -775,6 +779,14 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             >
               {localPartyMember?.ready ? 'READY · WAIT LEADER' : 'TAP TO READY'}
             </button>
+          ) : matchingCountdownSec !== null && matchingCountdownSec !== undefined ? (
+            <button
+              type="button"
+              onClick={onCancelMatching ?? onDeploy}
+              className="font-display w-full rounded-md border-2 border-emerald-300 bg-slate-950 py-1.5 text-sm font-extrabold uppercase tracking-[0.12em] text-emerald-300 shadow-[0_8px_28px_rgba(16,185,129,0.35)] transition hover:border-rose-400 hover:text-rose-300 active:scale-95 sm:py-2 sm:text-base"
+            >
+              MATCHING 0:0{matchingCountdownSec} · CANCEL
+            </button>
           ) : (
             <button
               type="button"
@@ -868,7 +880,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               {activeEmote && (() => {
                 const activeSpec = EMOTE_CATALOG.find((e) => e.id === activeEmote) ?? EMOTE_CATALOG[0];
                 return (
-                  <div className="mb-1.5 flex items-center gap-1.5 rounded-full border border-amber-400/80 bg-slate-950/92 px-2.5 py-1 shadow-xl backdrop-blur-sm">
+                  <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-amber-400/85 bg-slate-950 px-2.5 py-1 shadow-2xl">
                     <EmoteIcon emoteId={activeEmote} className="h-5 w-5 animate-bounce" />
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
                       {activeSpec.shortLabel}

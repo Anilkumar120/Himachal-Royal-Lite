@@ -30,6 +30,9 @@ export interface ProceduralTextureSet {
   vfxGlow: THREE.CanvasTexture;
   vfxSmoke: THREE.CanvasTexture;
   appleCanopy: THREE.CanvasTexture;
+  gunMetalTex: THREE.CanvasTexture;
+  carbonWeaveTex: THREE.CanvasTexture;
+  weaponNormalMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -647,6 +650,57 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const appleCanopy = configureTexture(apCanvas, 2, 2, aniso);
 
+  // 22. Brushed Anodized Gunmetal Albedo + Micro-Wear
+  const gmCanvas = document.createElement('canvas');
+  gmCanvas.width = 256;
+  gmCanvas.height = 256;
+  const gmCtx = gmCanvas.getContext('2d')!;
+  const gmGrad = gmCtx.createLinearGradient(0, 0, 256, 256);
+  gmGrad.addColorStop(0, '#c2cad3');
+  gmGrad.addColorStop(0.5, '#dce2e9');
+  gmGrad.addColorStop(1, '#b6bec8');
+  gmCtx.fillStyle = gmGrad;
+  gmCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 420; i++) {
+    const y = (i * 19) % 256;
+    gmCtx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.08)';
+    gmCtx.fillRect(0, y, 256, 1 + (i % 2));
+  }
+  for (let p = 0; p < 16; p++) {
+    const rx = 20 + ((p * 47) % 216);
+    const ry = 20 + ((p * 83) % 216);
+    gmCtx.fillStyle = 'rgba(15,23,42,0.28)';
+    gmCtx.beginPath();
+    gmCtx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+    gmCtx.fill();
+  }
+  const gunMetalTex = configureTexture(gmCanvas, 1, 1, aniso);
+
+  // 23. Tactical Carbon-Fiber Weave
+  const cfCanvas = document.createElement('canvas');
+  cfCanvas.width = 64;
+  cfCanvas.height = 64;
+  const cfCtx = cfCanvas.getContext('2d')!;
+  cfCtx.fillStyle = '#111827';
+  cfCtx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    for (let x = 0; x < 64; x += 8) {
+      const alt = ((x + y) / 8) % 2 === 0;
+      cfCtx.fillStyle = alt ? '#273244' : '#18212f';
+      cfCtx.fillRect(x, y, 7, 3);
+      cfCtx.fillStyle = alt ? '#1f2937' : '#334155';
+      cfCtx.fillRect(x, y + 4, 3, 7);
+    }
+  }
+  const carbonWeaveTex = configureTexture(cfCanvas, 4, 4, aniso);
+
+  // 24. Weapon Machined Picatinny Grooves & Knurling Normal Map
+  const weaponNormalMap = createNormalMapFromHeight(128, 3, 2, aniso, 2.4, (u, v) => {
+    const railSlot = Math.sin(u * Math.PI * 16) > 0.25 ? 0.35 : 0;
+    const knurl = Math.sin((u + v) * Math.PI * 24) * Math.cos((u - v) * Math.PI * 24) * 0.22;
+    return railSlot + knurl;
+  });
+
   return {
     terrainDetail,
     terrainNormal,
@@ -677,6 +731,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     vfxGlow,
     vfxSmoke,
     appleCanopy,
+    gunMetalTex,
+    carbonWeaveTex,
+    weaponNormalMap,
     dispose: () => {
       terrainDetail.dispose();
       terrainNormal.dispose();
@@ -707,6 +764,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       vfxGlow.dispose();
       vfxSmoke.dispose();
       appleCanopy.dispose();
+      gunMetalTex.dispose();
+      carbonWeaveTex.dispose();
+      weaponNormalMap.dispose();
     },
   };
 }

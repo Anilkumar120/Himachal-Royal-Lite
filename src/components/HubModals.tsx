@@ -881,9 +881,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-gradient-to-r from-slate-950/92 via-slate-950/10 to-slate-950/94 p-2 text-slate-100 select-none sm:p-3">
+    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-gradient-to-r from-slate-950/95 via-slate-950/15 to-slate-950/95 p-2 text-slate-100 select-none sm:p-3">
       {/* BGMI 4.4 Slim Top Bar */}
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-slate-950/88 px-3 py-2 backdrop-blur-md">
+      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/50 border-t-amber-300/70 bg-slate-950/95 px-3 py-2 shadow-xl">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
@@ -929,7 +929,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       {/* Main 3-Column BGMI 4.4 Workspace (Left 8-Slot Rack | Open 3D Hero Stage | Right Item Grid) */}
       <div className="relative z-10 mt-2 flex min-h-0 flex-1 items-stretch justify-between gap-2">
         {/* LEFT: 8-Slot Icon Gear Column */}
-        <div className="hr-scroll-thin flex w-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/80 bg-slate-950/82 p-1.5 backdrop-blur-md sm:w-48">
+        <div className="hr-scroll-thin flex w-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/90 border-t-amber-400/35 bg-slate-950/95 p-1.5 shadow-2xl sm:w-48">
           <div className="px-1 text-[9px] font-black uppercase tracking-wider text-amber-300">
             Loadout
           </div>
@@ -1010,13 +1010,13 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           className="relative hidden min-w-[120px] flex-1 cursor-grab touch-none flex-col items-center justify-end pb-2 active:cursor-grabbing md:flex"
           aria-label="Drag center to rotate 3D operator"
         >
-          <div className="pointer-events-none rounded border border-slate-700/70 bg-slate-950/75 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-300 backdrop-blur-sm">
+          <div className="pointer-events-none rounded border border-amber-400/35 bg-slate-950/95 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200 shadow-lg">
             Drag to Rotate 3D Hero · {activeWeaponSpec.name}
           </div>
         </div>
 
         {/* RIGHT: BGMI 4.4 Compact Icon-Tabbed Armory & Skin Grid */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/85 bg-slate-950/88 backdrop-blur-md md:w-[410px] md:flex-none lg:w-[460px]">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/90 border-t-amber-400/45 bg-slate-950/96 shadow-2xl md:w-[410px] md:flex-none lg:w-[460px]">
           {/* Right Top Compact Icon Tabs */}
           <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/90 p-1.5 sm:grid-cols-8">
             {(

@@ -37,7 +37,7 @@ export const LobbyInvitePopup: React.FC<LobbyInvitePopupProps> = ({ invite, onRe
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-14 z-[65] flex justify-center px-3 sm:top-16">
-      <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-xl border-2 border-amber-400/85 bg-slate-950/96 text-slate-100 shadow-[0_18px_48px_rgba(0,0,0,0.75)] backdrop-blur-md">
+      <div className="pointer-events-auto w-full max-w-md overflow-hidden rounded-xl border-2 border-amber-400/90 bg-slate-950 text-slate-100 shadow-[0_18px_48px_rgba(0,0,0,0.85)]">
         <div className="flex items-center justify-between border-b border-slate-800 bg-gradient-to-r from-amber-500/20 via-slate-900 to-slate-950 px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <HimachalCrest size="sm" />

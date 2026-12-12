@@ -25,6 +25,7 @@ import {
   type TacticalGearBundle,
   type WeaponVisualBundle,
 } from './characters.ts';
+import { loadFaceCanvasTexture, type ProceduralTextureSet } from './textures.ts';
 
 export type GlbCharacterArchetype = 'soldier' | 'michelle' | 'xbot';
 export type GlbPetArchetype = 'fox' | 'parrot' | 'flamingo' | 'stork' | 'robot' | 'horse';
@@ -68,6 +69,10 @@ export interface GlbUpdateState {
   peekLean: number;
   lobbyStance: boolean;
   timeSec: number;
+  dead?: boolean;
+  deathProgress?: number;
+  airborne?: boolean;
+  landingImpact?: number;
   activeEmote?: EmoteId | null;
   emotePhaseSec?: number;
   recoilZ?: number;
@@ -81,6 +86,7 @@ export interface GlbLoadoutConfig {
   skinId: string;
   equippedSkins?: Partial<EquippedSkins>;
   xSuitLevel?: number;
+  faceDataUrl?: string;
   weaponId: WeaponId;
   unarmed?: boolean;
   attachments?: Partial<EquippedAttachments>;
@@ -97,6 +103,7 @@ const _tmpVec2 = new THREE.Vector3();
 const _tmpDirA = new THREE.Vector3();
 const _tmpDirB = new THREE.Vector3();
 const _tmpAxisZ = new THREE.Vector3(0, 0, 1);
+const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 const _tmpQuat = new THREE.Quaternion();
 const _tmpQuat2 = new THREE.Quaternion();
 const _tmpQuat3 = new THREE.Quaternion();
@@ -471,7 +478,11 @@ interface SkeletonBoneRefs {
   rightForeArm: THREE.Object3D | null;
   rightHand: THREE.Object3D | null;
   leftUpLeg: THREE.Object3D | null;
+  leftLeg: THREE.Object3D | null;
+  leftFoot: THREE.Object3D | null;
   rightUpLeg: THREE.Object3D | null;
+  rightLeg: THREE.Object3D | null;
+  rightFoot: THREE.Object3D | null;
 }
 
 function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
@@ -489,7 +500,11 @@ function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
     rightForeArm: null,
     rightHand: null,
     leftUpLeg: null,
+    leftLeg: null,
+    leftFoot: null,
     rightUpLeg: null,
+    rightLeg: null,
+    rightFoot: null,
   };
 
   model.traverse((obj) => {
@@ -509,7 +524,11 @@ function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
     else if (!refs.rightForeArm && (n === 'rightforearm' || n === 'lowerarm.r')) refs.rightForeArm = obj;
     else if (!refs.rightHand && (n === 'righthand' || n === 'hand.r')) refs.rightHand = obj;
     else if (!refs.leftUpLeg && (n === 'leftupleg' || n === 'upperleg.l')) refs.leftUpLeg = obj;
+    else if (!refs.leftLeg && (n === 'leftleg' || n === 'lowerleg.l' || n === 'shin.l')) refs.leftLeg = obj;
+    else if (!refs.leftFoot && (n === 'leftfoot' || n === 'foot.l')) refs.leftFoot = obj;
     else if (!refs.rightUpLeg && (n === 'rightupleg' || n === 'upperleg.r')) refs.rightUpLeg = obj;
+    else if (!refs.rightLeg && (n === 'rightleg' || n === 'lowerleg.r' || n === 'shin.r')) refs.rightLeg = obj;
+    else if (!refs.rightFoot && (n === 'rightfoot' || n === 'foot.r')) refs.rightFoot = obj;
   });
 
   if (!refs.spine && refs.spine2) refs.spine = refs.spine2;
@@ -597,28 +616,31 @@ function cloneAndStyleMaterials(
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
-          std.color.setHex(accentHex);
+          std.color.setHex(0x0f172a);
           std.emissive.setHex(accentHex);
-          std.emissiveIntensity = 0.35;
-          std.roughness = 0.18;
-          std.metalness = 0.85;
+          std.emissiveIntensity = 0.16;
+          std.transparent = true;
+          std.opacity = 0.22;
+          std.depthWrite = false;
+          std.roughness = 0.1;
+          std.metalness = 0.55;
         } else {
-          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.14);
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.16);
           std.color.copy(_cTmp);
           std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.15 : 0.06;
+          std.emissiveIntensity = xSuitSpec ? 0.14 : 0.05;
           std.roughness = xSuitSpec ? 0.28 : 0.48;
-          std.metalness = xSuitSpec ? 0.75 : 0.36;
+          std.metalness = xSuitSpec ? 0.72 : 0.34;
         }
       } else if (archetype === 'michelle') {
         if (!meshName.includes('skin') && !meshName.includes('face')) {
-          // Strong vibrant character palette tint + subtle emissive luminance so baked muted leather never washes out Woman/Girl outfits!
-          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.22);
+          // Soft tint so baked facial skin & features on Woman/Girl outfits stay crisp and clearly visible
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.62);
           std.color.copy(_cTmp);
           std.emissive.setHex(primaryHex);
-          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.14;
-          std.roughness = xSuitSpec ? 0.26 : 0.45;
-          std.metalness = xSuitSpec ? 0.68 : 0.24;
+          std.emissiveIntensity = xSuitSpec ? 0.1 : 0.03;
+          std.roughness = xSuitSpec ? 0.28 : 0.52;
+          std.metalness = xSuitSpec ? 0.55 : 0.14;
         } else {
           std.color.setHex(spec.skinToneHex);
           std.emissive.setHex(0x000000);
@@ -635,7 +657,13 @@ function cloneAndStyleMaterials(
 interface GlbCosmeticRig {
   headMount: THREE.Group;
   spineMount: THREE.Group;
-  updateLook: (creatureId: CreatureId, equippedSkins?: Partial<EquippedSkins>, xSuitLevel?: number) => void;
+  updateLook: (
+    creatureId: CreatureId,
+    equippedSkins?: Partial<EquippedSkins>,
+    xSuitLevel?: number,
+    faceDataUrl?: string,
+    archetype?: GlbCharacterArchetype | null
+  ) => void;
   animate: (timeSec: number) => void;
   dispose: () => void;
 }
@@ -767,7 +795,50 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   halfMask.rotation.x = -Math.PI * 0.42;
   halfMask.position.set(0, -0.025, 0.088);
 
-  headMount.add(hairGroup, haloCrownGrp, pahadiCrownGrp, boonieGrp, headbandMesh, shadesGrp, halfMask);
+  // 3B. Sculpted Visible 3D Face Plate (Skin, Eyes, Brows, Nose, Lips + Optional Player Face Photo)
+  const faceSkinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.62, metalness: 0.04 });
+  const faceScleraMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  const faceIrisMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.2, metalness: 0.08 });
+  const facePupilMat = new THREE.MeshBasicMaterial({ color: 0x05070a });
+  const faceHairMat = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.72 });
+  const faceLipMat = new THREE.MeshStandardMaterial({ color: 0xb96863, roughness: 0.55 });
+  const facePhotoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
+
+  const faceGroup = new THREE.Group();
+  const faceBacking = new THREE.Mesh(new THREE.SphereGeometry(0.086, 14, 12), faceSkinMat);
+  faceBacking.scale.set(0.92, 1.08, 0.78);
+  faceBacking.position.set(0, 0.02, 0.042);
+
+  const faceFeaturesGrp = new THREE.Group();
+  for (const side of [-1, 1] as const) {
+    const ex = side * 0.03;
+    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 10, 8), faceScleraMat);
+    sclera.scale.set(1.08, 0.68, 0.45);
+    sclera.position.set(ex, 0.042, 0.101);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 8, 8), faceIrisMat);
+    iris.scale.set(1, 1, 0.45);
+    iris.position.set(ex, 0.042, 0.106);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0034, 6, 6), facePupilMat);
+    pupil.scale.set(1, 1, 0.45);
+    pupil.position.set(ex, 0.042, 0.109);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.0055, 0.008), faceHairMat);
+    brow.position.set(ex, 0.056, 0.105);
+    brow.rotation.z = side * -0.08;
+    faceFeaturesGrp.add(sclera, iris, pupil, brow);
+  }
+  const faceNose = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.024, 6), faceSkinMat);
+  faceNose.rotation.x = Math.PI * 0.38;
+  faceNose.position.set(0, 0.018, 0.112);
+  const faceMouth = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.007, 0.007), faceLipMat);
+  faceMouth.position.set(0, -0.01, 0.106);
+  faceFeaturesGrp.add(faceNose, faceMouth);
+
+  const facePhotoDisc = new THREE.Mesh(new THREE.CircleGeometry(0.068, 20), facePhotoMat);
+  facePhotoDisc.position.set(0, 0.022, 0.11);
+  facePhotoDisc.visible = false;
+
+  faceGroup.add(faceBacking, faceFeaturesGrp, facePhotoDisc);
+  headMount.add(hairGroup, haloCrownGrp, pahadiCrownGrp, boonieGrp, headbandMesh, shadesGrp, halfMask, faceGroup);
 
   // 4. Torso Accessories & Mythic X-Suit Wings / Armor (Mounted on bones.spine)
   const furCollar = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.044, 8, 16), collarMat);
@@ -837,10 +908,13 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
     });
   }
 
+  let activeFaceTex: THREE.Texture | null = null;
+  let lastFaceDataUrl: string | undefined;
+
   return {
     headMount,
     spineMount,
-    updateLook: (creatureId, equippedSkins, xSuitLevel = 1) => {
+    updateLook: (creatureId, equippedSkins, xSuitLevel = 1, faceDataUrl, archetype) => {
       const spec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
       const eq = normalizeEquippedSkins(equippedSkins);
       const xSpec =
@@ -855,6 +929,43 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       topiBandMat.color.setHex(spec.headbandHex ?? spec.primaryHex);
       clothMat.color.setHex(spec.primaryHex);
       collarMat.color.setHex(spec.primaryHex === 0x18181b ? 0xf8fafc : spec.accentHex);
+      faceSkinMat.color.setHex(spec.skinToneHex);
+      faceHairMat.color.setHex(spec.hairHex);
+
+      // Show sculpted visible 3D face behind Soldier visor / on Xbot, or custom uploaded photo on any character
+      const hasPhoto = Boolean(faceDataUrl);
+      const showFaceMesh = archetype !== 'michelle' || hasPhoto;
+      faceGroup.visible = showFaceMesh;
+      faceBacking.visible = showFaceMesh && archetype !== 'michelle';
+      faceFeaturesGrp.visible = showFaceMesh && !hasPhoto && archetype !== 'michelle';
+
+      if (faceDataUrl !== lastFaceDataUrl) {
+        lastFaceDataUrl = faceDataUrl;
+        if (!faceDataUrl) {
+          facePhotoDisc.visible = false;
+          facePhotoMat.map = null;
+          facePhotoMat.needsUpdate = true;
+          if (activeFaceTex) {
+            activeFaceTex.dispose();
+            activeFaceTex = null;
+          }
+        } else {
+          loadFaceCanvasTexture(faceDataUrl)
+            .then((tex) => {
+              if (lastFaceDataUrl !== faceDataUrl) {
+                tex.dispose();
+                return;
+              }
+              activeFaceTex?.dispose();
+              activeFaceTex = tex;
+              facePhotoMat.map = tex;
+              facePhotoMat.needsUpdate = true;
+              facePhotoDisc.visible = true;
+              faceFeaturesGrp.visible = false;
+            })
+            .catch(() => {});
+        }
+      }
 
       // Hairstyle selection
       const hs = spec.hairStyle ?? 'short_quiff';
@@ -873,8 +984,8 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       headbandMesh.visible = !xSpec && Boolean(spec.headbandHex);
 
       // Face gear
-      shadesGrp.visible = Boolean(spec.hasShades);
-      halfMask.visible = Boolean(spec.hasHalfMask);
+      shadesGrp.visible = !hasPhoto && Boolean(spec.hasShades);
+      halfMask.visible = !hasPhoto && Boolean(spec.hasHalfMask);
 
       // Torso accessories
       furCollar.visible = !xSpec && Boolean(spec.hasFurCollar);
@@ -910,7 +1021,27 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       }
     },
     dispose: () => {
-      for (const m of [hairMat, hairTipMat, crownGoldMat, topiBandMat, shadesMat, maskMat, armorMat, wingGlowMat, collarMat, clothMat]) {
+      activeFaceTex?.dispose();
+      activeFaceTex = null;
+      for (const m of [
+        hairMat,
+        hairTipMat,
+        crownGoldMat,
+        topiBandMat,
+        shadesMat,
+        maskMat,
+        armorMat,
+        wingGlowMat,
+        collarMat,
+        clothMat,
+        faceSkinMat,
+        faceScleraMat,
+        faceIrisMat,
+        facePupilMat,
+        faceHairMat,
+        faceLipMat,
+        facePhotoMat,
+      ]) {
         m.dispose();
       }
       for (const grp of [headMount, spineMount]) {
@@ -1025,7 +1156,9 @@ function aimBoneSegmentInRootSpace(
   } else {
     bone.quaternion.slerp(targetLocal, blend);
   }
-  bone.updateMatrixWorld(true);
+  bone.updateMatrix();
+  bone.updateWorldMatrix(false, false);
+  childBone.updateMatrixWorld(false);
 }
 
 /**
@@ -1044,14 +1177,16 @@ function tiltSpineInRootSpace(
   bone.parent.getWorldQuaternion(_parentWorldQuat);
   bone.getWorldQuaternion(_tmpQuat2);
 
-  _tmpQuat.setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  _tmpEuler.set(rx, ry, rz, 'XYZ');
+  _tmpQuat.setFromEuler(_tmpEuler);
   _tmpQuat3
     .copy(_rootWorldQuat)
     .multiply(_tmpQuat)
     .multiply(_tmpQuat4.copy(_rootWorldQuat).invert())
     .multiply(_tmpQuat2);
   bone.quaternion.copy(_parentWorldQuat.invert().multiply(_tmpQuat3));
-  bone.updateMatrixWorld(true);
+  bone.updateMatrix();
+  bone.updateWorldMatrix(false, false);
 }
 
 function applyBoneEmoteAndWeaponPose(
@@ -1065,14 +1200,28 @@ function applyBoneEmoteAndWeaponPose(
     unarmed: boolean;
     parachuting: boolean;
     freefalling: boolean;
+    airborne?: boolean;
+    landingImpact?: number;
     knocked: boolean;
+    dead?: boolean;
+    deathProgress?: number;
     posture: PlayerPosture;
     shootBlend: number;
     timeSec: number;
     hasDanceClip: boolean;
   }
 ): void {
-  root.updateMatrixWorld(true);
+  root.updateWorldMatrix(false, true);
+
+  if (opts.dead) {
+    const dp = THREE.MathUtils.clamp(opts.deathProgress ?? 1, 0, 1);
+    tiltSpineInRootSpace(root, bones.spine, -0.06 * dp, 0.08 * dp, 0.05 * dp);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.78, -0.42, 0.44, dp);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.68, -0.52, 0.48, dp);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.78, -0.45, 0.42, dp);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.65, -0.55, 0.50, dp);
+    return;
+  }
 
   if (opts.activeEmote) {
     const et = opts.emotePhaseSec ?? 0;
@@ -1127,7 +1276,32 @@ function applyBoneEmoteAndWeaponPose(
     return;
   }
 
-  if (opts.knocked || opts.freefalling || opts.parachuting || opts.unarmed) {
+  if (opts.knocked || opts.freefalling || opts.parachuting) {
+    return;
+  }
+
+  // Mid-air Jump Tuck & Touchdown Knee-Compression Landing poses (stops running legs mid-air!)
+  if (opts.airborne) {
+    tiltSpineInRootSpace(root, bones.spine, 0.12, 0, 0);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.68, 0.72, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.78, -0.62, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.08, -0.82, 0.56, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.82, -0.56, 0.92);
+    if (opts.unarmed) {
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.34, 0.18, 0.62, 0.85);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.34, 0.22, 0.62, 0.85);
+      return;
+    }
+  } else if ((opts.landingImpact ?? 0) > 0.01) {
+    const imp = Math.sin(THREE.MathUtils.clamp(opts.landingImpact ?? 0, 0, 1) * Math.PI);
+    tiltSpineInRootSpace(root, bones.spine, 0.22 * imp, 0, 0);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.06, -0.74, 0.66, 0.85 * imp);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.76, -0.64, 0.85 * imp);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.06, -0.74, 0.66, 0.85 * imp);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.76, -0.64, 0.85 * imp);
+  }
+
+  if (opts.unarmed) {
     return;
   }
 
@@ -1164,9 +1338,8 @@ function updateWeaponGripTransform(
     peekLean?: number;
   }
 ): void {
-  root.updateMatrixWorld(true);
-
   if (bones.rightHand) {
+    bones.rightHand.updateWorldMatrix(true, false);
     bones.rightHand.getWorldPosition(_handRightRoot);
     root.worldToLocal(_handRightRoot);
     weaponGroup.position.copy(_handRightRoot);
@@ -1224,6 +1397,14 @@ export class GlbPetAnimator {
   private readonly petId: Exclude<PetId, 'none'>;
   private readonly archetype: GlbPetArchetype;
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly eyeRigGroup = new THREE.Group();
+  private readonly eyeRigBase = new THREE.Vector3();
+  private headBone: THREE.Object3D | null = null;
+  private readonly headRestPos = new THREE.Vector3();
+  private readonly headCurPos = new THREE.Vector3();
+  private readonly headRestQuatInv = new THREE.Quaternion();
+  private readonly headOrientQuat = new THREE.Quaternion();
+  private readonly headOrientQuatInv = new THREE.Quaternion();
 
   constructor(
     petId: Exclude<PetId, 'none'>,
@@ -1266,6 +1447,8 @@ export class GlbPetAnimator {
     this.model.updateMatrixWorld(true);
 
     const scaledBox = new THREE.Box3().setFromObject(this.model);
+    const scaledSize = new THREE.Vector3();
+    scaledBox.getSize(scaledSize);
     const center = new THREE.Vector3();
     scaledBox.getCenter(center);
     this.model.position.x -= center.x;
@@ -1274,6 +1457,9 @@ export class GlbPetAnimator {
 
     this.model.traverse((obj) => {
       obj.frustumCulled = false;
+      if ((obj as THREE.Object3D & { isBone?: boolean }).isBone && /head/i.test(obj.name) && !this.headBone) {
+        this.headBone = obj;
+      }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = castShadow;
@@ -1285,7 +1471,11 @@ export class GlbPetAnimator {
             if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const std = m as THREE.MeshStandardMaterial;
               std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.0);
-              this.bodyMaterials.push(std);
+              const lum = 0.299 * std.color.r + 0.587 * std.color.g + 0.114 * std.color.b;
+              const isFeatureMat = /eye|pupil|iris|beak|bill|mouth|nose|visor|hoof|black|dark|claw/i.test(std.name);
+              if (!isFeatureMat && lum >= 0.14) {
+                this.bodyMaterials.push(std);
+              }
             }
           }
           mesh.material = Array.isArray(orig) ? cloned : cloned[0];
@@ -1294,6 +1484,126 @@ export class GlbPetAnimator {
     });
 
     this.orientPivot.add(this.model);
+    this.orientPivot.updateMatrixWorld(true);
+
+    // Expressive 3D sculpted pet eyes flush on each species head socket
+    const centeredMaxZ = scaledBox.max.z - center.z;
+    const isRobot = this.archetype === 'robot';
+    const eyeR =
+      this.archetype === 'fox'
+        ? 0.015
+        : this.archetype === 'parrot'
+        ? 0.014
+        : this.archetype === 'flamingo' || this.archetype === 'stork'
+        ? 0.013
+        : this.archetype === 'horse'
+        ? 0.018
+        : 0.021;
+    const eyeSpread =
+      this.archetype === 'fox'
+        ? 0.042
+        : this.archetype === 'flamingo'
+        ? 0.022
+        : this.archetype === 'stork'
+        ? 0.03
+        : this.archetype === 'parrot'
+        ? 0.036
+        : this.archetype === 'horse'
+        ? 0.052
+        : 0.052;
+    if (this.headBone) {
+      this.headBone.getWorldPosition(this.headRestPos);
+      this.orientPivot.worldToLocal(this.headRestPos);
+      this.orientPivot.getWorldQuaternion(this.headOrientQuat);
+      this.headOrientQuatInv.copy(this.headOrientQuat).invert();
+      this.headBone.getWorldQuaternion(_tmpQuat);
+      this.headRestQuatInv.copy(_tmpQuat).invert();
+      if (this.archetype === 'fox') {
+        this.eyeRigBase.set(0, this.headRestPos.y - 0.012, this.headRestPos.z + 0.056);
+      } else if (this.archetype === 'horse') {
+        this.eyeRigBase.set(0, this.headRestPos.y + 0.022, this.headRestPos.z + 0.068);
+      } else if (isRobot) {
+        this.eyeRigBase.set(0, this.headRestPos.y + 0.062, this.headRestPos.z + 0.082);
+      } else {
+        this.eyeRigBase.set(0, this.headRestPos.y + 0.018, this.headRestPos.z + 0.042);
+      }
+    } else if (this.archetype === 'parrot') {
+      this.eyeRigBase.set(0, scaledSize.y * 0.55, centeredMaxZ * 0.4);
+    } else if (this.archetype === 'flamingo') {
+      this.eyeRigBase.set(0, scaledSize.y * 0.85, centeredMaxZ * 0.62);
+    } else if (this.archetype === 'stork') {
+      this.eyeRigBase.set(0, scaledSize.y * 0.68, centeredMaxZ * 0.42);
+    } else if (this.archetype === 'horse') {
+      this.eyeRigBase.set(0, scaledSize.y * 0.8, centeredMaxZ * 0.68);
+    } else {
+      this.eyeRigBase.set(0, scaledSize.y * 0.64, centeredMaxZ * 0.56);
+    }
+    this.eyeRigGroup.position.copy(this.eyeRigBase);
+
+    const scleraMat = new THREE.MeshStandardMaterial({
+      color: isRobot ? 0x0f172a : 0xfefefe,
+      roughness: 0.14,
+      metalness: 0.06,
+    });
+    const irisMat = new THREE.MeshStandardMaterial({
+      color: isRobot ? 0x38bdf8 : this.archetype === 'fox' ? 0xf59e0b : 0xfbbf24,
+      emissive: isRobot ? 0x0ea5e9 : 0x78350f,
+      emissiveIntensity: isRobot ? 1.5 : 0.24,
+      roughness: 0.15,
+      metalness: 0.12,
+    });
+    const pupilMat = new THREE.MeshStandardMaterial({
+      color: isRobot ? 0xe0f2fe : 0x05070a,
+      emissive: isRobot ? 0xbae6fd : 0x000000,
+      emissiveIntensity: isRobot ? 0.9 : 0,
+      roughness: 0.08,
+      metalness: 0.25,
+    });
+    const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const scleraGeo = new THREE.SphereGeometry(eyeR, 12, 10);
+    const irisGeo = new THREE.SphereGeometry(eyeR * 0.72, 10, 8);
+    const pupilGeo = new THREE.SphereGeometry(eyeR * 0.46, 8, 8);
+    const sparkleGeo = new THREE.SphereGeometry(eyeR * 0.2, 6, 6);
+
+    const socketYaw =
+      this.archetype === 'parrot'
+        ? 0.55
+        : this.archetype === 'flamingo' || this.archetype === 'stork'
+        ? 0.48
+        : this.archetype === 'fox' || this.archetype === 'horse'
+        ? 0.44
+        : 0.14;
+    for (const side of [-1, 1]) {
+      const eyeSocket = new THREE.Group();
+      eyeSocket.position.set(side * eyeSpread, 0, 0);
+      eyeSocket.rotation.y = side * socketYaw;
+      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
+      sclera.scale.set(0.85, 1.0, 0.46);
+      const iris = new THREE.Mesh(irisGeo, irisMat);
+      iris.scale.set(0.95, 1.0, 0.42);
+      iris.position.z = eyeR * 0.28;
+      const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+      pupil.scale.set(0.88, 1.12, 0.4);
+      pupil.position.z = eyeR * 0.44;
+      const sparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
+      sparkle.position.set(eyeR * 0.2, eyeR * 0.22, eyeR * 0.56);
+      eyeSocket.add(sclera, iris, pupil, sparkle);
+      this.eyeRigGroup.add(eyeSocket);
+    }
+    if (this.archetype === 'fox' || this.archetype === 'horse') {
+      const noseMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(this.archetype === 'fox' ? 0.012 : 0.016, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.2 })
+      );
+      noseMesh.position.set(
+        0,
+        this.archetype === 'fox' ? -0.048 : -0.058,
+        this.archetype === 'fox' ? 0.112 : 0.125
+      );
+      this.eyeRigGroup.add(noseMesh);
+    }
+    this.orientPivot.add(this.eyeRigGroup);
+
     this.setVariant(variantId);
 
     const anims = tpl.animations ?? [];
@@ -1351,6 +1661,25 @@ export class GlbPetAnimator {
     }
     this.mixer.update(Math.max(0.001, dt));
 
+    if (this.headBone) {
+      this.headBone.updateWorldMatrix(true, false);
+      this.headBone.getWorldPosition(this.headCurPos);
+      this.orientPivot.worldToLocal(this.headCurPos);
+      this.eyeRigGroup.position.set(
+        this.eyeRigBase.x + (this.headCurPos.x - this.headRestPos.x),
+        this.eyeRigBase.y + (this.headCurPos.y - this.headRestPos.y),
+        this.eyeRigBase.z + (this.headCurPos.z - this.headRestPos.z)
+      );
+      this.headBone.getWorldQuaternion(_tmpQuat);
+      this.orientPivot.getWorldQuaternion(this.headOrientQuat);
+      this.headOrientQuatInv.copy(this.headOrientQuat).invert();
+      this.eyeRigGroup.quaternion
+        .copy(this.headOrientQuatInv)
+        .multiply(_tmpQuat)
+        .multiply(this.headRestQuatInv)
+        .multiply(this.headOrientQuat);
+    }
+
     const isBird = this.archetype === 'parrot' || this.archetype === 'flamingo' || this.archetype === 'stork';
     if (anim === 'jump') {
       this.orientPivot.position.y = (isBird ? 0.22 : 0) + Math.abs(Math.sin(timeSec * 8)) * 0.28;
@@ -1373,6 +1702,7 @@ export class GlbPetAnimator {
     this.mixer.uncacheRoot(this.model);
     this.orientPivot.remove(this.model);
     disposeObjectSubtree(this.model);
+    disposeObjectSubtree(this.eyeRigGroup);
   }
 }
 
@@ -1401,7 +1731,8 @@ export class GlbBotAnimator {
   constructor(
     castShadow: boolean,
     creatureId: CreatureId = 'commando',
-    equippedSkins?: Partial<EquippedSkins>
+    equippedSkins?: Partial<EquippedSkins>,
+    textures?: ProceduralTextureSet
   ) {
     this.root.name = 'GlbBotRoot';
     this.root.visible = false;
@@ -1411,7 +1742,7 @@ export class GlbBotAnimator {
     this.archetype = getCreatureGlbArchetype(creatureId);
     const template = cachedTemplates[this.archetype] ?? cachedTemplates.soldier;
 
-    this.weaponBundle = createWeaponVisualBundle(castShadow);
+    this.weaponBundle = createWeaponVisualBundle(castShadow, textures);
     this.gearBundle = createTacticalGearBundle(castShadow);
     this.cosmeticRig = createGlbCosmeticRig(castShadow);
 
@@ -1469,7 +1800,7 @@ export class GlbBotAnimator {
       this.cosmeticRig.spineMount.scale.setScalar(1 / this.normScale);
       this.bones.spine.add(this.cosmeticRig.spineMount);
     }
-    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1);
+    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1, undefined, this.archetype);
 
     const clips = buildClipsForArchetype(
       cachedTemplates[this.archetype] ? this.archetype : 'soldier',
@@ -1522,7 +1853,7 @@ export class GlbBotAnimator {
       spetsnaz: creatureId === 'survivor_classic' || helmetLevel >= 3,
     });
     cloneAndStyleMaterials(this.model, this.archetype, creatureId, equippedSkins);
-    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1);
+    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1, undefined, this.archetype);
     void vestLevel;
   }
 
@@ -1531,6 +1862,8 @@ export class GlbBotAnimator {
     opts: {
       speedNorm: number;
       knocked: boolean;
+      dead?: boolean;
+      deathProgress?: number;
       posture: PlayerPosture;
       parachuting: boolean;
       freefalling?: boolean;
@@ -1547,8 +1880,11 @@ export class GlbBotAnimator {
     this.shootBlend = THREE.MathUtils.damp(this.shootBlend, this.shootHoldSec > 0 ? 1 : 0, 14, dt);
 
     const spd = Math.min(1, Math.max(0, opts.speedNorm));
+    const isDead = Boolean(opts.dead);
     const role: ClipRole =
-      opts.activeEmote === 'victory_dance' && this.actions.dance
+      isDead && this.actions.sad
+        ? 'sad'
+        : opts.activeEmote === 'victory_dance' && this.actions.dance
         ? 'dance'
         : this.shootHoldSec > 0 && this.actions.shoot
         ? 'shoot'
@@ -1560,13 +1896,13 @@ export class GlbBotAnimator {
           : 'run'
         : 'idle';
 
-    const next = this.actions[role];
+    const next = this.actions[role] ?? this.actions.idle;
     if (next) {
-      next.setEffectiveTimeScale(role === 'run' ? 0.78 + spd * 0.45 : opts.lobbyStance ? 0.92 : 1);
+      next.setEffectiveTimeScale(isDead ? 0.55 : role === 'run' ? 0.78 + spd * 0.45 : opts.lobbyStance ? 0.92 : 1);
       if (next !== this.currentAction || this.currentRole !== role) {
         next.reset().play();
         if (this.currentAction && this.currentAction !== next) {
-          this.currentAction.crossFadeTo(next, 0.18, true);
+          this.currentAction.crossFadeTo(next, 0.16, true);
         }
         this.currentAction = next;
         this.currentRole = role;
@@ -1574,8 +1910,19 @@ export class GlbBotAnimator {
     }
     this.mixer.update(dt);
 
+    const dp = THREE.MathUtils.clamp(opts.deathProgress ?? 1, 0, 1);
+    const deathEase = 1 - Math.pow(1 - dp, 3);
+
     // Outer leanPivot rotates in consistent root (+Z front) space regardless of model flip180!
-    if (opts.knocked || opts.posture === 'prone') {
+    if (isDead) {
+      this.leanPivot.rotation.set(-deathEase * Math.PI * 0.48, 0, deathEase * 0.16);
+      this.leanPivot.position.set(
+        0,
+        THREE.MathUtils.lerp(opts.knocked ? 0.26 : 0.04, 0.16, deathEase),
+        deathEase * 0.34
+      );
+      this.leanPivot.scale.set(1, 1, 1);
+    } else if (opts.knocked || opts.posture === 'prone') {
       this.leanPivot.rotation.set(Math.PI * 0.46, 0, opts.peekLean * 0.08);
       this.leanPivot.position.set(0, 0.26, -0.35);
       this.leanPivot.scale.set(1, 1, 1);
@@ -1597,14 +1944,16 @@ export class GlbBotAnimator {
     const timeSec = opts.timeSec ?? 0;
     const emotePhase = opts.emotePhaseSec ?? timeSec;
     applyBoneEmoteAndWeaponPose(this.root, this.bones, {
-      activeEmote: opts.activeEmote,
+      activeEmote: isDead ? null : opts.activeEmote,
       emotePhaseSec: emotePhase,
       lobbyStance: Boolean(opts.lobbyStance),
-      isShooting: this.shootHoldSec > 0,
+      isShooting: !isDead && this.shootHoldSec > 0,
       unarmed,
       parachuting: opts.parachuting,
       freefalling: Boolean(opts.freefalling),
       knocked: opts.knocked,
+      dead: isDead,
+      deathProgress: deathEase,
       posture: opts.posture,
       shootBlend: this.shootBlend,
       timeSec,
@@ -1613,7 +1962,7 @@ export class GlbBotAnimator {
 
     this.cosmeticRig.animate(timeSec);
 
-    const showGun = !unarmed && !opts.parachuting && !opts.knocked && !opts.activeEmote;
+    const showGun = !isDead && !unarmed && !opts.parachuting && !opts.knocked && !opts.activeEmote;
     this.weaponBundle.setVisible(showGun);
     if (showGun) {
       updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
@@ -1663,7 +2012,11 @@ export class GlbCharacterController {
     rightForeArm: null,
     rightHand: null,
     leftUpLeg: null,
+    leftLeg: null,
+    leftFoot: null,
     rightUpLeg: null,
+    rightLeg: null,
+    rightFoot: null,
   };
   private normScale = 1;
 
@@ -1695,7 +2048,11 @@ export class GlbCharacterController {
     flip180: true,
   };
 
-  constructor(castShadow: boolean, onStateChange?: (state: GlbAvatarState) => void) {
+  constructor(
+    castShadow: boolean,
+    onStateChange?: (state: GlbAvatarState) => void,
+    textures?: ProceduralTextureSet
+  ) {
     this.castShadow = castShadow;
     this.onStateChange = onStateChange;
     this.root.name = 'GlbCharacterRoot';
@@ -1703,7 +2060,7 @@ export class GlbCharacterController {
     this.leanPivot.name = 'GlbLeanPivot';
     this.orientPivot.name = 'GlbOrientPivot';
     this.muzzleAnchor.position.set(-0.14, 1.36, 0.72);
-    this.weaponBundle = createWeaponVisualBundle(castShadow);
+    this.weaponBundle = createWeaponVisualBundle(castShadow, textures);
     this.gearBundle = createTacticalGearBundle(castShadow);
     this.cosmeticRig = createGlbCosmeticRig(castShadow);
     this.leanPivot.add(this.orientPivot);
@@ -1770,7 +2127,13 @@ export class GlbCharacterController {
       spetsnaz: this.loadout.creatureId === 'survivor_classic' || (this.loadout.helmetLevel ?? 0) >= 3,
     });
 
-    this.cosmeticRig.updateLook(this.loadout.creatureId, this.loadout.equippedSkins, this.loadout.xSuitLevel ?? 1);
+    this.cosmeticRig.updateLook(
+      this.loadout.creatureId,
+      this.loadout.equippedSkins,
+      this.loadout.xSuitLevel ?? 1,
+      this.loadout.faceDataUrl,
+      this.activeArchetype
+    );
 
     if (this.state.sourceType !== 'custom') {
       const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
@@ -2051,7 +2414,13 @@ export class GlbCharacterController {
       this.cosmeticRig.spineMount.scale.setScalar(1 / this.normScale);
       this.bones.spine.add(this.cosmeticRig.spineMount);
     }
-    this.cosmeticRig.updateLook(this.loadout.creatureId, this.loadout.equippedSkins, this.loadout.xSuitLevel ?? 1);
+    this.cosmeticRig.updateLook(
+      this.loadout.creatureId,
+      this.loadout.equippedSkins,
+      this.loadout.xSuitLevel ?? 1,
+      this.loadout.faceDataUrl,
+      this.activeArchetype
+    );
 
     const clips =
       sourceType === 'custom'
@@ -2136,13 +2505,21 @@ export class GlbCharacterController {
       dt
     );
 
+    const isDead = Boolean(u.dead);
     const speed = Math.min(1, Math.max(0, u.speedNorm));
     let desiredRole: ClipRole = 'idle';
     let targetScale = 1;
 
-    if (u.activeEmote === 'victory_dance' && this.actions.dance) {
+    if (isDead && this.actions.sad) {
+      desiredRole = 'sad';
+      targetScale = 0.55;
+    } else if (u.activeEmote === 'victory_dance' && this.actions.dance) {
       desiredRole = 'dance';
       targetScale = 1.08;
+    } else if (u.airborne || u.freefalling || u.parachuting) {
+      // Never run mid-air! Hold quiet idle stance while jump-tuck / skydiving bones control legs
+      desiredRole = this.actions.idle ? 'idle' : 'walk';
+      targetScale = 0.22;
     } else if (shootingActive && this.actions.shoot) {
       desiredRole = 'shoot';
       targetScale = 1.05;
@@ -2171,7 +2548,19 @@ export class GlbCharacterController {
     this.orientPivot.rotation.set(0, this.state.flip180 ? Math.PI : 0, 0);
     this.orientPivot.position.set(0, 0, 0);
 
-    if (u.knocked || u.posture === 'prone') {
+    const dp = THREE.MathUtils.clamp(u.deathProgress ?? 1, 0, 1);
+    const deathEase = 1 - Math.pow(1 - dp, 3);
+    const landingCompression = Math.sin(THREE.MathUtils.clamp(u.landingImpact ?? 0, 0, 1) * Math.PI);
+
+    if (isDead) {
+      this.leanPivot.rotation.set(-deathEase * Math.PI * 0.48, 0, deathEase * 0.16);
+      this.leanPivot.position.set(
+        0,
+        THREE.MathUtils.lerp(u.knocked ? 0.26 : 0.04, 0.16, deathEase),
+        deathEase * 0.34
+      );
+      this.leanPivot.scale.set(1, 1, 1);
+    } else if (u.knocked || u.posture === 'prone') {
       this.leanPivot.rotation.set(Math.PI * 0.46, 0, u.peekLean * 0.08);
       this.leanPivot.position.set(0, 0.26, -0.35);
       this.leanPivot.scale.set(1, 1, 1);
@@ -2183,9 +2572,13 @@ export class GlbCharacterController {
       this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.12);
       this.leanPivot.position.set(0, 0.06, 0);
       this.leanPivot.scale.set(1, 1, 1);
+    } else if (u.airborne) {
+      this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.14);
+      this.leanPivot.position.set(-u.peekLean * 0.06, 0.08, 0);
+      this.leanPivot.scale.set(1, 1, 1);
     } else if (u.posture === 'crouch') {
-      this.leanPivot.rotation.set(0.12, 0, u.peekLean * 0.22);
-      this.leanPivot.position.set(-u.peekLean * 0.06, -0.14, 0);
+      this.leanPivot.rotation.set(0.12 + landingCompression * 0.12, 0, u.peekLean * 0.22);
+      this.leanPivot.position.set(-u.peekLean * 0.06, -0.14 - landingCompression * 0.06, 0);
       this.leanPivot.scale.set(1, 0.78, 1);
     } else if (u.activeEmote) {
       const et = u.emotePhaseSec ?? 0;
@@ -2208,29 +2601,34 @@ export class GlbCharacterController {
       this.leanPivot.scale.set(1, 1, 1);
     } else {
       // Peek-L (-1): rotation.z = -0.25 leans torso toward +rootX (SCREEN-LEFT); Peek-R (+1): toward -rootX (SCREEN-RIGHT)
-      this.leanPivot.rotation.set(0, 0, u.peekLean * 0.25);
-      this.leanPivot.position.set(-u.peekLean * 0.08, 0, 0);
-      this.leanPivot.scale.set(1, 1, 1);
+      this.leanPivot.rotation.set(landingCompression * 0.14, 0, u.peekLean * 0.25);
+      this.leanPivot.position.set(-u.peekLean * 0.08, -landingCompression * 0.14, 0);
+      this.leanPivot.scale.set(1, 1 - landingCompression * 0.09, 1);
     }
 
     const unarmed = Boolean(this.loadout.unarmed) || !this.loadout.weaponId;
     applyBoneEmoteAndWeaponPose(this.root, this.bones, {
-      activeEmote: u.activeEmote,
+      activeEmote: isDead ? null : u.activeEmote,
       emotePhaseSec: u.emotePhaseSec,
       lobbyStance: u.lobbyStance,
-      isShooting: shootingActive,
+      isShooting: !isDead && shootingActive,
       unarmed,
       parachuting: u.parachuting,
       freefalling: u.freefalling,
+      airborne: Boolean(u.airborne),
+      landingImpact: u.landingImpact ?? 0,
       knocked: u.knocked,
+      dead: isDead,
+      deathProgress: deathEase,
       posture: u.posture,
       shootBlend: this.shootBlend,
       timeSec: u.timeSec,
       hasDanceClip: Boolean(this.actions.dance),
     });
 
-    // Keep real 3D Weapon visible and cleanly gripped in front of torso unless unarmed / airborne / knocked / emoting
+    // Keep real 3D Weapon visible and cleanly gripped in front of torso unless dead / unarmed / airborne / knocked / emoting
     const showGun =
+      !isDead &&
       !unarmed &&
       !u.knocked &&
       !u.parachuting &&

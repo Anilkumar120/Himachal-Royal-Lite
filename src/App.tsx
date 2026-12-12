@@ -236,6 +236,7 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const lobbyWsRef = useRef<WebSocket | null>(null);
   const matchLoadTimerRef = useRef<number | null>(null);
+  const matchingIntervalRef = useRef<number | null>(null);
   const wsJoinedActorIdRef = useRef<string>('');
   const oauthPopupPollRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -401,6 +402,7 @@ export default function App() {
     dropZone: HimachalDistrict;
     roomCode: string;
   } | null>(null);
+  const [matchingCountdownSec, setMatchingCountdownSec] = useState<number | null>(null);
 
   const [providers, setProviders] = useState<{
     googleConfigured: boolean;
@@ -1617,7 +1619,15 @@ export default function App() {
     ]
   );
 
-  const deployMatch = useCallback(
+  const cancelMatchingCountdown = useCallback(() => {
+    if (matchingIntervalRef.current !== null) {
+      window.clearInterval(matchingIntervalRef.current);
+      matchingIntervalRef.current = null;
+    }
+    setMatchingCountdownSec(null);
+  }, []);
+
+  const launchMatchDeploymentNow = useCallback(
     (overrideVariant?: GameModeVariant) => {
       const activeVariant = overrideVariant ?? selectedModeVariant;
       if (
@@ -1663,6 +1673,62 @@ export default function App() {
       selectedZone,
       user?.id,
     ]
+  );
+
+  const launchMatchDeploymentNowRef = useRef(launchMatchDeploymentNow);
+  launchMatchDeploymentNowRef.current = launchMatchDeploymentNow;
+
+  const deployMatch = useCallback(
+    (overrideVariant?: GameModeVariant) => {
+      if (!user) {
+        setMapModalOpen(false);
+        setAuthError(null);
+        setAuthPromptReason(
+          'Register your warrior name first so your Level (1–100), Coins & Skins save permanently!'
+        );
+        setAuthModalOpen(true);
+        return;
+      }
+      if (
+        !overrideVariant &&
+        lobbyParty &&
+        lobbyParty.members.length > 1 &&
+        lobbyParty.leaderId !== user.id
+      ) {
+        setRankNotice('Only the Squad Leader can start the match.');
+        window.setTimeout(() => setRankNotice(null), 2600);
+        return;
+      }
+      if (matchingIntervalRef.current !== null && !overrideVariant) {
+        cancelMatchingCountdown();
+        return;
+      }
+      if (overrideVariant) {
+        cancelMatchingCountdown();
+        launchMatchDeploymentNowRef.current(overrideVariant);
+        return;
+      }
+
+      setMatchingCountdownSec(3);
+      let rem = 3;
+      if (matchingIntervalRef.current !== null) {
+        window.clearInterval(matchingIntervalRef.current);
+      }
+      matchingIntervalRef.current = window.setInterval(() => {
+        rem -= 1;
+        if (rem <= 0) {
+          if (matchingIntervalRef.current !== null) {
+            window.clearInterval(matchingIntervalRef.current);
+            matchingIntervalRef.current = null;
+          }
+          setMatchingCountdownSec(null);
+          launchMatchDeploymentNowRef.current();
+        } else {
+          setMatchingCountdownSec(rem);
+        }
+      }, 1000);
+    },
+    [cancelMatchingCountdown, lobbyParty, user]
   );
 
   const beginMatchDeploymentRef = useRef(beginMatchDeployment);
@@ -1728,6 +1794,12 @@ export default function App() {
               inv,
               ...prev.filter((i) => i.id !== inv.id),
             ]);
+          } else if (msg.type === 'lobby:invite_sent') {
+            setRankNotice('Squad invite sent! Waiting for player to accept (10s).');
+            window.setTimeout(() => setRankNotice(null), 2600);
+          } else if (msg.type === 'lobby:error') {
+            setRankNotice(String(msg.message ?? 'Could not complete squad action.'));
+            window.setTimeout(() => setRankNotice(null), 3000);
           } else if (msg.type === 'lobby:invite_declined') {
             setRankNotice(`${String(msg.fromName ?? 'Player')} declined your squad invite.`);
             window.setTimeout(() => setRankNotice(null), 3000);
@@ -1835,9 +1907,47 @@ export default function App() {
   }, [incomingInvites.length]);
 
   useEffect(() => {
+    if (screenMode !== 'title' || entryStage !== 'lobby' || !user || !authToken || !isOnline || offlineMode) {
+      return;
+    }
+    let active = true;
+    const pollInvites = async () => {
+      try {
+        const res = await fetch('/api/squad/invites', {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as { invites?: SquadInviteItem[] };
+        if (Array.isArray(data.invites) && data.invites.length > 0) {
+          const now = Date.now();
+          const fresh = data.invites.filter((i) => !i.expiresAtMs || i.expiresAtMs > now);
+          if (fresh.length > 0) {
+            setIncomingInvites((prev) => {
+              const map = new Map(prev.map((i) => [i.id, i]));
+              for (const inv of fresh) map.set(inv.id, inv);
+              return Array.from(map.values());
+            });
+          }
+        }
+      } catch {
+        // ignore network hiccup
+      }
+    };
+    void pollInvites();
+    const pollTimer = window.setInterval(() => void pollInvites(), 2500);
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+    };
+  }, [authToken, entryStage, isOnline, offlineMode, screenMode, user]);
+
+  useEffect(() => {
     return () => {
       if (matchLoadTimerRef.current !== null) {
         window.clearTimeout(matchLoadTimerRef.current);
+      }
+      if (matchingIntervalRef.current !== null) {
+        window.clearInterval(matchingIntervalRef.current);
       }
     };
   }, []);
@@ -2091,6 +2201,7 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     stopMicCapture();
+    cancelMatchingCountdown();
     if (matchLoadTimerRef.current !== null) {
       window.clearTimeout(matchLoadTimerRef.current);
       matchLoadTimerRef.current = null;
@@ -2102,7 +2213,7 @@ export default function App() {
     setExitConfirmOpen(false);
     engineRef.current?.setMode('title');
     setScreenMode('title');
-  }, [stopMicCapture]);
+  }, [cancelMatchingCountdown, stopMicCapture]);
 
   const handleConfirmEarlyExit = useCallback(async () => {
     const isClassicRanked =
@@ -2375,6 +2486,8 @@ export default function App() {
             engineRef.current?.handleLobbyPointerMove(x, y) ?? 'none'
           }
           onLobbyParallax={(nx, ny) => engineRef.current?.setLobbyParallax(nx, ny)}
+          matchingCountdownSec={matchingCountdownSec}
+          onCancelMatching={cancelMatchingCountdown}
           onDeploy={() => deployMatch()}
           onOpenAuth={() => {
             setAuthPromptReason(null);
@@ -2621,7 +2734,7 @@ export default function App() {
         const inPlaneOrLater = hud.matchPhase !== 'warmup';
         const willLoseRank = isClassicRanked && inPlaneOrLater;
         return (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 p-4">
             <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5 text-center shadow-2xl">
               <div
                 className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full border ${
@@ -2685,7 +2798,7 @@ export default function App() {
             <>
               {/* Top Victory Banner + Winner Medals + MVP Callout (Center stays open for 3D Golden Statue & Squad Podium) */}
               <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-2 text-center">
-                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-400/55 bg-slate-950/85 px-4 py-2 shadow-[0_0_28px_rgba(245,158,11,0.35)] backdrop-blur-md">
+                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-400/65 bg-slate-950/95 px-4 py-2 shadow-[0_0_28px_rgba(245,158,11,0.35)]">
                   <Crown className="h-5 w-5 text-amber-300" />
                   <h2 className="font-display text-lg font-black uppercase tracking-[0.18em] text-amber-300 sm:text-2xl">
                     {matchResult.isTdm
@@ -2700,7 +2813,7 @@ export default function App() {
                 {(matchResult.mvpName || (matchResult.medals && matchResult.medals.length > 0)) && (
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     {matchResult.mvpName && (
-                      <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/20 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-200 backdrop-blur">
+                      <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/75 bg-slate-950/95 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-200">
                         <Award className="h-3.5 w-3.5 text-amber-300" />
                         <span>
                           MVP: {matchResult.mvpName} · {matchResult.mvpKills ?? 0} Kills ·{' '}
@@ -2722,7 +2835,7 @@ export default function App() {
               </div>
 
               {/* Bottom Squad Podium Roster, Stats & 30s Auto-Return Bar */}
-              <div className="mx-auto w-full max-w-4xl rounded-xl border border-amber-500/45 bg-slate-950/88 p-3 shadow-2xl backdrop-blur-md sm:p-4">
+              <div className="mx-auto w-full max-w-4xl rounded-xl border border-amber-500/55 bg-slate-950/95 p-3 shadow-2xl sm:p-4">
                 {matchResult.winningTeam && matchResult.winningTeam.length > 0 && (
                   <div className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {matchResult.winningTeam.slice(0, 4).map((member, idx) => (

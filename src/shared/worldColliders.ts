@@ -455,18 +455,18 @@ export function buildWorldCollisionData(): WorldCollisionData {
       floorY: sy + 0.91,
     });
     for (let i = -1; i <= 1; i += 2) {
-      pushCollider(colliders, sx + i * 16, sz + 6, 9.8, 7.3, sy + 7.5, 'building');
+      pushCollider(colliders, sx + i * 16, sz + 6, 10.1, 7.6, sy + 7.5, 'building', undefined, sy - 10);
     }
-    pushCollider(colliders, sx, sz - 3, 10.6, 18.6, sy + 11, 'building');
-    pushCollider(colliders, sx, sz + 7.2, 6.2, 6.2, sy + 18, 'building');
-    pushCollider(colliders, sx - 16, sz - 10, 8.4, 7.4, sy + 5.2, 'building');
+    pushCollider(colliders, sx, sz - 3, 10.8, 18.8, sy + 11, 'building', undefined, sy - 10);
+    pushCollider(colliders, sx, sz + 7.2, 6.4, 6.4, sy + 18, 'building', undefined, sy - 10);
+    pushCollider(colliders, sx - 16, sz - 10, 8.6, 7.6, sy + 5.2, 'building', undefined, sy - 10);
     // Shimla Alpine Hangar (open-through steel bays at +15.5, -10.5)
     for (const px of [sx + 10.6, sx + 20.4]) {
       for (const pz of [sz - 15.2, sz - 5.8]) {
-        pushCollider(colliders, px, pz, 0.75, 0.75, sy + 7.2, 'wall');
+        pushCollider(colliders, px, pz, 0.85, 0.85, sy + 7.2, 'wall', undefined, sy - 10);
       }
     }
-    pushCollider(colliders, sx + 15.5, sz - 10.5, 3.3, 1.35, sy + 2.35, 'wall');
+    pushCollider(colliders, sx + 15.5, sz - 10.5, 3.4, 1.45, sy + 2.35, 'wall', undefined, sy - 10);
   }
 
   // 2. Manali Temple & Pylon (-172, -168)
@@ -474,8 +474,8 @@ export function buildWorldCollisionData(): WorldCollisionData {
     const mx = -172;
     const mz = -168;
     const my = groundHeightAt(mx, mz);
-    pushCollider(colliders, mx, mz, 13.4, 13.4, my + 8.5, 'building');
-    pushCollider(colliders, mx - 20, mz - 12, 2.8, 2.8, my + 18, 'building');
+    pushCollider(colliders, mx, mz, 13.6, 13.6, my + 8.5, 'building', undefined, my - 10);
+    pushCollider(colliders, mx - 20, mz - 12, 3.0, 3.0, my + 18, 'building', undefined, my - 10);
   }
 
   // 3. Kangra Ancient Stone Fort & TDM Courtyard Crates (-176, +36)
@@ -484,21 +484,21 @@ export function buildWorldCollisionData(): WorldCollisionData {
     const kz = 36;
     const ky = groundHeightAt(kx, kz);
     const wallSpecs = [
-      { x: 0, z: -15, w: 30, d: 3.2, h: 7.5 },
-      { x: -10, z: 15, w: 10, d: 3.2, h: 7.5 },
-      { x: 10, z: 15, w: 10, d: 3.2, h: 7.5 },
-      { x: -15, z: 0, w: 3.2, d: 30, h: 7.5 },
-      { x: 15, z: 0, w: 3.2, d: 30, h: 7.5 },
+      { x: 0, z: -15, w: 30, d: 3.4, h: 7.5 },
+      { x: -10, z: 15, w: 10, d: 3.4, h: 7.5 },
+      { x: 10, z: 15, w: 10, d: 3.4, h: 7.5 },
+      { x: -15, z: 0, w: 3.4, d: 30, h: 7.5 },
+      { x: 15, z: 0, w: 3.4, d: 30, h: 7.5 },
     ];
     for (const ws of wallSpecs) {
-      pushCollider(colliders, kx + ws.x, kz + ws.z, ws.w + 0.4, ws.d + 0.4, ky + ws.h, 'wall');
+      pushCollider(colliders, kx + ws.x, kz + ws.z, ws.w + 0.5, ws.d + 0.5, ky + ws.h, 'wall', undefined, ky - 10);
     }
     for (const cx of [-15, 15]) {
       for (const cz of [-15, 15]) {
-        pushCollider(colliders, kx + cx, kz + cz, 6.8, 6.8, ky + 11.5, 'building');
+        pushCollider(colliders, kx + cx, kz + cz, 7.0, 7.0, ky + 11.5, 'building', undefined, ky - 10);
       }
     }
-    pushCollider(colliders, kx, kz - 2, 8.4, 8.4, ky + 9.5, 'building');
+    pushCollider(colliders, kx, kz - 2, 8.6, 8.6, ky + 9.5, 'building', undefined, ky - 10);
     const crateOffsets = [
       { x: -8.5, z: 6.5, h: 2.1 },
       { x: 8.5, z: 6.5, h: 2.1 },
@@ -506,7 +506,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
       { x: 8.5, z: -9.5, h: 2.1 },
     ];
     for (const co of crateOffsets) {
-      pushCollider(colliders, kx + co.x, kz + co.z, 3.3, 2.3, ky + co.h + 0.1, 'wall');
+      pushCollider(colliders, kx + co.x, kz + co.z, 3.4, 2.4, ky + co.h + 0.1, 'wall');
     }
   }
 
@@ -515,7 +515,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
     const tx = 0;
     const tz = -68;
     const ty = groundHeightAt(tx, tz);
-    pushCollider(colliders, tx, tz, 24.4, 12.4, ty + 6.5, 'building');
+    pushCollider(colliders, tx, tz, 24.6, 12.6, ty + 6.5, 'building', undefined, ty - 10);
 
     const cy = groundHeightAt(0, -12);
     for (let i = 0; i < 6; i++) {
@@ -523,7 +523,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
       const bx = Math.cos(a) * 16;
       const bz = -12 + Math.sin(a) * 16;
       const rot = a + Math.PI / 2;
-      pushRotatedWallCollider(colliders, bx, bz, rot, 0, 0, 4.45, 1.45, cy + 2.3, 'wall');
+      pushRotatedWallCollider(colliders, bx, bz, rot, 0, 0, 4.55, 1.55, cy + 2.3, 'wall');
     }
   }
 
@@ -533,9 +533,9 @@ export function buildWorldCollisionData(): WorldCollisionData {
     const hz = 48;
     const hy = groundHeightAt(hx, hz);
     for (const off of [{ x: -11, z: -7 }, { x: 11, z: 7 }]) {
-      pushCollider(colliders, hx + off.x, hz + off.z, 11.4, 7.9, hy + 5.8, 'building');
+      pushCollider(colliders, hx + off.x, hz + off.z, 11.6, 8.1, hy + 5.8, 'building', undefined, hy - 10);
     }
-    pushCollider(colliders, hx, hz - 10, 5.8, 5.8, hy + 15, 'building');
+    pushCollider(colliders, hx, hz - 10, 6.0, 6.0, hy + 15, 'building', undefined, hy - 10);
   }
 
   // 6. Una Steel Bridge + 2 Deodar Wooden Bridges Rails & Supply Containers
@@ -680,7 +680,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
   // 7. Multi-Story Double-Room Enterable Pahadi Houses with Stairs, Windows & Doors (all 13 districts)
   let doorSeq = 0;
   const wallT = 0.48;
-  const colWallT = wallT + 0.24;
+  const colWallT = wallT + 0.36;
   const doorW = 2.1;
   const floorH = 3.8;
 
@@ -788,9 +788,9 @@ export function buildWorldCollisionData(): WorldCollisionData {
           hx,
           hz,
           rotY,
-          -W / 2 + leftFrontW / 2,
+          -W / 2 + leftFrontW / 2 - 0.08,
           D / 2 - wallT / 2,
-          leftFrontW,
+          leftFrontW + 0.22,
           colWallT,
           y1 + floorH,
           'wall'
@@ -858,7 +858,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
         true
       );
 
-      // 1F Left & Right side walls with centered windows
+      // 1F Left & Right side walls with centered windows (slight +0.24 corner overlap so corners stay sealed)
       pushWindowedWallZ(
         colliders,
         hx,
@@ -866,7 +866,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
         rotY,
         -W / 2 + wallT / 2,
         0,
-        D,
+        D + 0.24,
         colWallT,
         2.3,
         y1,
@@ -880,7 +880,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
         rotY,
         W / 2 - wallT / 2,
         0,
-        D,
+        D + 0.24,
         colWallT,
         2.3,
         y1,
@@ -1633,38 +1633,58 @@ export function resolveEntityCollisions(
         const relZ = rz - b.cz;
         const lx = relX * b.cos - relZ * b.sin;
         const lz = relX * b.sin + relZ * b.cos;
-        const limX = b.halfW + radius;
-        const limZ = b.halfD + radius;
-        if (Math.abs(lx) < limX && Math.abs(lz) < limZ) {
-          const penX = limX - Math.abs(lx);
-          const penZ = limZ - Math.abs(lz);
+        // Exact rounded closest-point circle-vs-OBB pushout (prevents corner clipping!)
+        const clampedX = Math.max(-b.halfW, Math.min(b.halfW, lx));
+        const clampedZ = Math.max(-b.halfD, Math.min(b.halfD, lz));
+        const dx = lx - clampedX;
+        const dz = lz - clampedZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
           let pushLx = 0;
           let pushLz = 0;
-          if (penX < penZ) {
-            pushLx = (lx >= 0 ? 1 : -1) * penX;
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            const pen = radius - dist;
+            pushLx = (dx / dist) * pen;
+            pushLz = (dz / dist) * pen;
           } else {
-            pushLz = (lz >= 0 ? 1 : -1) * penZ;
+            const penX = b.halfW + radius - Math.abs(lx);
+            const penZ = b.halfD + radius - Math.abs(lz);
+            if (penX < penZ) {
+              pushLx = (lx >= 0 ? 1 : -1) * penX;
+            } else {
+              pushLz = (lz >= 0 ? 1 : -1) * penZ;
+            }
           }
           rx += pushLx * b.cos + pushLz * b.sin;
           rz += -pushLx * b.sin + pushLz * b.cos;
           adjusted = true;
         }
-      } else if (
-        rx + radius > b.minX &&
-        rx - radius < b.maxX &&
-        rz + radius > b.minZ &&
-        rz - radius < b.maxZ
-      ) {
-        const dLeft = Math.abs(rx + radius - b.minX);
-        const dRight = Math.abs(b.maxX - (rx - radius));
-        const dTop = Math.abs(rz + radius - b.minZ);
-        const dBot = Math.abs(b.maxZ - (rz - radius));
-        const m = Math.min(dLeft, dRight, dTop, dBot);
-        if (m === dLeft) rx = b.minX - radius;
-        else if (m === dRight) rx = b.maxX + radius;
-        else if (m === dTop) rz = b.minZ - radius;
-        else rz = b.maxZ + radius;
-        adjusted = true;
+      } else {
+        const clampedX = Math.max(b.minX, Math.min(b.maxX, rx));
+        const clampedZ = Math.max(b.minZ, Math.min(b.maxZ, rz));
+        const dx = rx - clampedX;
+        const dz = rz - clampedZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            const pen = radius - dist;
+            rx += (dx / dist) * pen;
+            rz += (dz / dist) * pen;
+          } else {
+            const dLeft = Math.abs(rx - b.minX);
+            const dRight = Math.abs(b.maxX - rx);
+            const dTop = Math.abs(rz - b.minZ);
+            const dBot = Math.abs(b.maxZ - rz);
+            const m = Math.min(dLeft, dRight, dTop, dBot);
+            if (m === dLeft) rx = b.minX - radius;
+            else if (m === dRight) rx = b.maxX + radius;
+            else if (m === dTop) rz = b.minZ - radius;
+            else rz = b.maxZ + radius;
+          }
+          adjusted = true;
+        }
       }
     }
     if (!adjusted) break;

@@ -646,6 +646,154 @@ class TacticalAudio {
     gain.connect(ctx.destination);
     noise.start(now);
   }
+
+  public playLandingThud(heavy = false): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 115 : 95, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + (heavy ? 0.22 : 0.14));
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime((heavy ? 0.34 : 0.22) * v, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.24 : 0.16));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+
+    const dur = heavy ? 0.2 : 0.12;
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-(i / bufSize) * 4.5);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = heavy ? 780 : 620;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime((heavy ? 0.24 : 0.16) * v, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(filter);
+    filter.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  public playPlaneTakeoffAndEngine(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const dur = 4.4;
+
+    // Twin harmonic C-130J turboprop rumble spooling up in pitch and thrust
+    for (const [startFreq, endFreq, amp] of [
+      [56, 118, 0.14],
+      [112, 232, 0.08],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur * 0.75);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(340, now);
+      lp.frequency.linearRampToValueAtTime(860, now + dur * 0.8);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(amp * v, now + 0.8);
+      gain.gain.setValueAtTime(amp * v, now + dur - 0.9);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    }
+
+    // Filtered prop-wash rush
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (0.65 + 0.35 * Math.sin((i / ctx.sampleRate) * 28));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(220, now);
+    bp.frequency.linearRampToValueAtTime(520, now + dur * 0.8);
+    bp.Q.value = 0.7;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.16 * v, now + 0.7);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  public playPilotAnnouncement(
+    stage: 'boarding' | 'takeoff' | 'jump_zone',
+    districtName?: string
+  ): void {
+    const v = this.sfxVol;
+    if (v <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (ctx) {
+      const now = ctx.currentTime;
+      // Aviation cockpit PA chime (two clean cabin tones)
+      for (const [idx, freq] of [660, 880].entries()) {
+        const t = now + idx * 0.14;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.13 * v, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.24);
+      }
+    }
+
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const text =
+        stage === 'boarding'
+          ? 'Attention squads. C 130 Hercules stair-lift boarding is now open on Sujanpur runway. Step aboard for takeoff in ten seconds.'
+          : stage === 'takeoff'
+          ? 'Cabin ramp secured. All four turboprops at full power. Preparing for takeoff across Himachal airspace.'
+          : `Approaching ${districtName ?? 'Himachal'} jump zone. Green jump light is active. Good luck, survivors.`;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 0.98;
+      utter.pitch = 0.92;
+      utter.volume = Math.min(1, Math.max(0.2, v));
+      const voices = synth.getVoices();
+      const preferred = voices.find((vo) => /en/i.test(vo.lang));
+      if (preferred) utter.voice = preferred;
+      window.setTimeout(() => {
+        try {
+          synth.speak(utter);
+        } catch {
+          // ignore autoplay block
+        }
+      }, 260);
+    } catch {
+      // ignore unavailable speech synthesis
+    }
+  }
 }
 
 export const gameAudio = new TacticalAudio();

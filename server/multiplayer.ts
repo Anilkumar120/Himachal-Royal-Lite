@@ -59,6 +59,7 @@ import {
 import {
   createSquadInvite,
   getUserById,
+  listSquadInvitesForUser,
   recordMatchResult,
   removeSquadInvite,
   sanitizeCreature,
@@ -153,6 +154,7 @@ interface GameRoom {
 const TARGET_ROOM_POPULATION = 100;
 const MATCH_DURATION_SEC = 840; // 14 minutes (4 zones)
 const WARMUP_DURATION_SEC = 45;
+const BOARDING_DURATION_SEC = 10;
 const PLANE_DURATION_SEC = 44;
 
 const BOT_CALLSIGNS = [
@@ -1117,6 +1119,21 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           lobbyClients.set(member.id, { ws, member: party.members[0], partyId: party.partyId });
           sendToLobbyUser(member.id, { type: 'lobby:party_state', party });
         }
+        // Flush any live or persisted unexpired squad invites waiting for this user
+        const nowMs = Date.now();
+        const deliveredIds = new Set<string>();
+        for (const inv of pendingInvites.values()) {
+          if (inv.toId === member.id && (!inv.expiresAtMs || inv.expiresAtMs > nowMs)) {
+            deliveredIds.add(inv.id);
+            sendToLobbyUser(member.id, { type: 'lobby:invite_received', invite: inv });
+          }
+        }
+        for (const inv of listSquadInvitesForUser(member.id)) {
+          if (!deliveredIds.has(inv.id)) {
+            pendingInvites.set(inv.id, inv);
+            sendToLobbyUser(member.id, { type: 'lobby:invite_received', invite: inv });
+          }
+        }
         return;
       }
 
@@ -1215,7 +1232,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       if (msg.type === 'lobby:invite_respond' && lobbyUserId) {
         const inviteId = typeof msg.inviteId === 'string' ? msg.inviteId : '';
         const accept = msg.accept === true;
-        const invite = pendingInvites.get(inviteId);
+        const invite =
+          pendingInvites.get(inviteId) ??
+          listSquadInvitesForUser(lobbyUserId).find((i) => i.id === inviteId);
         pendingInvites.delete(inviteId);
         removeSquadInvite(lobbyUserId, inviteId);
 
@@ -2042,9 +2061,59 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
             }
           }
           if (room.phaseTimerSec <= 0) {
+            room.matchPhase = 'boarding';
+            room.phaseTimerSec = BOARDING_DURATION_SEC;
+            room.planeProgress = 0;
+            room.planeX = 0;
+            room.planeY = walkHeightAt(0, -52);
+            room.planeZ = -52;
+            for (const actor of aliveActors) {
+              actor.inPlane = false;
+              actor.parachuting = false;
+            }
+          }
+        } else if (room.matchPhase === 'boarding') {
+          room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+          const boardElapsed = BOARDING_DURATION_SEC - room.phaseTimerSec;
+          const isDoorOpen = roomDoorChecker(room);
+          for (const actor of aliveActors) {
+            if (!actor.isBot) continue;
+            if (boardElapsed >= 5.5) {
+              actor.inPlane = true;
+              actor.x = 0;
+              actor.y = room.planeY + 1.2;
+              actor.z = -52;
+            } else {
+              const targetX = 0;
+              const targetZ = -60.5;
+              const dx = targetX - actor.x;
+              const dz = targetZ - actor.z;
+              const len = Math.hypot(dx, dz) || 1;
+              if (len > 1.4) {
+                const moved = moveWithCollisions(
+                  worldData.colliders,
+                  isDoorOpen,
+                  actor.x,
+                  actor.z,
+                  (dx / len) * 6.2 * dt,
+                  (dz / len) * 6.2 * dt,
+                  actor.y,
+                  0.55
+                );
+                actor.x = moved.x;
+                actor.z = moved.z;
+                actor.y = walkHeightAt(actor.x, actor.z);
+                actor.yaw = Math.atan2(dx, dz);
+              } else {
+                actor.inPlane = true;
+              }
+            }
+          }
+          if (room.phaseTimerSec <= 0) {
             room.matchPhase = 'plane';
             room.phaseTimerSec = PLANE_DURATION_SEC;
             room.planeProgress = 0;
+            room.planeY = 112;
             room.planeX = room.planeStartX;
             room.planeZ = room.planeStartZ;
             for (const actor of aliveActors) {
@@ -2110,14 +2179,37 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
             room.zoneRadius = zone.radius;
             room.nextZoneRadius = zone.nextRadius;
 
-            // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1..4)
+            // Spawn 1 Unique Air Drop on dry collision-free terrain inside Safe Zone for every Zone Stage (1..4)
             if (!room.spawnedDropStages.has(zone.stage)) {
               room.spawnedDropStages.add(zone.stage);
-              const ang = Math.random() * Math.PI * 2;
-              const rad = Math.random() * Math.max(15, room.nextZoneRadius * 0.55);
-              const dx = Math.max(-230, Math.min(230, room.nextZoneX + Math.cos(ang) * rad));
-              const dz = Math.max(-230, Math.min(230, room.nextZoneZ + Math.sin(ang) * rad));
-              const targetY = surfaceHeightAt(dx, dz);
+              let dx = Math.max(-230, Math.min(230, room.nextZoneX));
+              let dz = Math.max(-230, Math.min(230, room.nextZoneZ));
+              let targetY = surfaceHeightAt(dx, dz);
+              for (let attempt = 0; attempt < 16; attempt++) {
+                const ang = Math.random() * Math.PI * 2;
+                const rad = Math.random() * Math.max(18, room.nextZoneRadius * 0.58);
+                const cx = Math.max(-230, Math.min(230, room.nextZoneX + Math.cos(ang) * rad));
+                const cz = Math.max(-230, Math.min(230, room.nextZoneZ + Math.sin(ang) * rad));
+                const cy = surfaceHeightAt(cx, cz);
+                const safePos = resolveEntityCollisions(
+                  worldData.colliders,
+                  roomDoorChecker(room),
+                  cx,
+                  cz,
+                  cy,
+                  1.4
+                );
+                const sy = surfaceHeightAt(safePos.x, safePos.z);
+                const farFromExisting = Array.from(room.airdrops.values()).every(
+                  (d) => Math.hypot(d.x - safePos.x, d.z - safePos.z) >= 65
+                );
+                dx = safePos.x;
+                dz = safePos.z;
+                targetY = sy;
+                if (sy >= 0.45 && farFromExisting && Math.hypot(safePos.x - cx, safePos.z - cz) < 0.5) {
+                  break;
+                }
+              }
               const dropId = `drop_z${zone.stage}_${Date.now()}`;
               room.airdrops.set(dropId, {
                 id: dropId,
@@ -2476,7 +2568,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
                 actor.fireCooldownMs -= dt * 1000;
                 if (actor.fireCooldownMs <= 0) {
                   actor.fireCooldownMs = nearestEnemy.isBot
-                    ? Math.max(700, tier.botReactionMs * 1.25 + Math.random() * 680)
+                    ? Math.max(950, tier.botReactionMs * (room.elapsedSec < 180 ? 2.1 : 1.35) + Math.random() * 720)
                     : tier.botReactionMs + Math.random() * (endgameAggro ? 480 : 680);
                   const aimLen = Math.hypot(
                     nearestEnemy.x - actor.x,
@@ -2495,7 +2587,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
                     weapon: actor.weapon,
                   });
                   const hitProb = nearestEnemy.isBot
-                    ? Math.min(0.4, tier.botAccuracy * (endgameAggro ? 1.35 : 0.9))
+                    ? Math.min(0.36, tier.botAccuracy * (endgameAggro ? 1.25 : room.elapsedSec < 180 ? 0.5 : 0.78))
                     : tier.botAccuracy;
                   if (Math.random() < hitProb) {
                     const botSpec = WEAPON_SPECS[actor.weapon];

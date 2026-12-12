@@ -46,26 +46,59 @@ function addWheelWithRim(
   width: number,
   tireMat: THREE.Material,
   rimMat: THREE.Material,
-  withTread = false
+  withTread = false,
+  rotorMat?: THREE.Material,
+  caliperMat?: THREE.Material
 ): THREE.Group {
   const pivot = new THREE.Group();
   pivot.position.set(x, y, z);
+  const sideSign = x >= 0 ? 1 : -1;
 
   const spinGroup = new THREE.Group();
-  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 18), tireMat);
+  const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 20), tireMat);
   tire.rotation.z = Math.PI / 2;
   tire.castShadow = true;
   spinGroup.add(tire);
 
-  const rim = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.54, radius * 0.54, width + 0.025, 12),
+  // Outer alloy barrel lip + recessed dish
+  const rimBarrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.02, 16),
     rimMat
   );
-  rim.rotation.z = Math.PI / 2;
-  spinGroup.add(rim);
+  rimBarrel.rotation.z = Math.PI / 2;
+  spinGroup.add(rimBarrel);
+
+  // Ventilated inner brake rotor + non-spinning caliper (subtle AAA detail)
+  if (rotorMat) {
+    const rotor = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, width * 0.65, 14),
+      rotorMat
+    );
+    rotor.rotation.z = Math.PI / 2;
+    spinGroup.add(rotor);
+  }
+  if (caliperMat && radius >= 0.3) {
+    const caliper = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.48, radius * 0.28, radius * 0.22),
+      caliperMat
+    );
+    caliper.position.set(sideSign * width * 0.14, radius * 0.24, -radius * 0.22);
+    pivot.add(caliper);
+  }
+
+  // 5-Spoke CNC alloy star spokes on outer face
+  const spokeOuterX = sideSign * (width * 0.5 + 0.008);
+  const spokeGeo = new THREE.BoxGeometry(0.024, radius * 0.48, radius * 0.09);
+  for (let s = 0; s < 5; s++) {
+    const ang = (s / 5) * Math.PI * 2;
+    const spoke = new THREE.Mesh(spokeGeo, rimMat);
+    spoke.position.set(spokeOuterX, Math.cos(ang) * radius * 0.28, Math.sin(ang) * radius * 0.28);
+    spoke.rotation.x = ang;
+    spinGroup.add(spoke);
+  }
 
   const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.2, radius * 0.2, width + 0.05, 8),
+    new THREE.CylinderGeometry(radius * 0.18, radius * 0.18, width + 0.045, 10),
     tireMat
   );
   hub.rotation.z = Math.PI / 2;
@@ -75,7 +108,7 @@ function addWheelWithRim(
     for (let t = 0; t < 10; t++) {
       const a = (t / 10) * Math.PI * 2;
       const lug = new THREE.Mesh(
-        new THREE.BoxGeometry(width * 0.88, radius * 0.14, radius * 0.18),
+        new THREE.BoxGeometry(width * 0.88, radius * 0.13, radius * 0.17),
         tireMat
       );
       lug.position.set(0, Math.cos(a) * (radius - 0.01), Math.sin(a) * (radius - 0.01));
@@ -157,30 +190,43 @@ export function createDetailedVehicleRig(
 
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryHex,
-    roughness: 0.36,
-    metalness: 0.48,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.35,
+    roughness: 0.26,
+    metalness: 0.56,
+    clearcoat: 0.86,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.5,
   });
   const accentBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentHex,
-    roughness: 0.32,
-    metalness: 0.56,
-    clearcoat: 0.5,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.35,
+    roughness: 0.24,
+    metalness: 0.62,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.09,
+    envMapIntensity: 1.5,
   });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.85, metalness: 0.14 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.92, metalness: 0.05 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.24, metalness: 0.86 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.92 });
-  const glassMat = new THREE.MeshStandardMaterial({
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.78, metalness: 0.24 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.9, metalness: 0.06 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.18, metalness: 0.9 });
+  const rotorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.34, metalness: 0.84 });
+  const caliperMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32, metalness: 0.42 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.14, metalness: 0.94 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x93c5fd,
-    roughness: 0.08,
-    metalness: 0.3,
+    roughness: 0.05,
+    metalness: 0.22,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.46,
+    envMapIntensity: 1.7,
+  });
+  const lampLensMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf8fafc,
+    roughness: 0.04,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.42,
   });
 
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
@@ -201,10 +247,19 @@ export function createDetailedVehicleRig(
   const accentPaintMats = [accentBodyMat];
 
   const addHeadlight = (x: number, y: number, z: number, r = 0.12) => {
-    const hl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.08, 12), headlightMat);
+    const housing = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.18, r * 1.18, 0.07, 14),
+      chromeMat
+    );
+    housing.rotation.x = Math.PI / 2;
+    housing.position.set(x, y, z - 0.01);
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 0.92, 0.08, 12), headlightMat);
     hl.rotation.x = Math.PI / 2;
     hl.position.set(x, y, z);
-    root.add(hl);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.14, r * 1.14, 0.025, 14), lampLensMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(x, y, z + 0.045);
+    root.add(housing, hl, lens);
 
     const beamGeo = new THREE.ConeGeometry(1.15, 7.2, 12, 1, true);
     beamGeo.translate(0, -3.6, 0);
@@ -217,9 +272,11 @@ export function createDetailedVehicleRig(
   };
 
   const addTaillight = (x: number, y: number, z: number, w = 0.22, h = 0.1) => {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, h + 0.03, 0.06), darkMat);
+    frame.position.set(x, y, z + 0.01);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.07), taillightMat);
     tl.position.set(x, y, z);
-    root.add(tl);
+    root.add(frame, tl);
   };
 
   // =========================================================================
@@ -360,7 +417,7 @@ export function createDetailedVehicleRig(
       [1.34, 0.88, -1.48, false],
     ];
     for (const [wx, wy, wz, isFront] of mCoords) {
-      const w = addWheelWithRim(root, wx, wy, wz, 0.88, 0.64, tireMat, rimMat, true);
+      const w = addWheelWithRim(root, wx, wy, wz, 0.88, 0.64, tireMat, rimMat, true, rotorMat, caliperMat);
       wheels.push(w);
       if (isFront) steeringWheels.push(w);
     }
@@ -676,6 +733,22 @@ export function createDetailedVehicleRig(
       }
     }
 
+    // Lower Rocker Side Skirts, Wing Mirrors & Chrome Dual Exhausts on cars/SUVs
+    if (!isBuggy && !isBrdm && !isTukshai) {
+      for (const sx of [-1, 1]) {
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, bodyLen * 0.56), darkMat);
+        skirt.position.set(sx * (bodyWidth * 0.5 + 0.02), chassisY - bodyHeight * 0.42, 0);
+        const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.06), darkMat);
+        mirrorArm.position.set(sx * (bodyWidth * 0.52), chassisY + bodyHeight * 0.5 + 0.16, bodyLen * 0.14);
+        const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.08), bodyMat);
+        mirrorCap.position.set(sx * (bodyWidth * 0.57), chassisY + bodyHeight * 0.5 + 0.18, bodyLen * 0.13);
+        const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 10), chromeMat);
+        exhaust.rotation.x = Math.PI / 2;
+        exhaust.position.set(sx * (bodyWidth * 0.28), chassisY - bodyHeight * 0.36, -bodyLen * 0.5 - 0.08);
+        root.add(skirt, mirrorArm, mirrorCap, exhaust);
+      }
+    }
+
     // Main Headlights & Taillights
     const hlX = isTukshai ? 0.42 : bodyWidth * 0.35;
     addHeadlight(-hlX, chassisY + 0.1, bodyLen * 0.5 + 0.04, 0.13);
@@ -685,18 +758,19 @@ export function createDetailedVehicleRig(
 
     // Wheels
     if (isTukshai) {
-      const fW = addWheelWithRim(root, 0, wRadius, 1.05, wRadius, 0.22, tireMat, rimMat);
-      const rL = addWheelWithRim(root, -0.74, wRadius, -0.95, wRadius, 0.22, tireMat, rimMat);
-      const rR = addWheelWithRim(root, 0.74, wRadius, -0.95, wRadius, 0.22, tireMat, rimMat);
+      const fW = addWheelWithRim(root, 0, wRadius, 1.05, wRadius, 0.22, tireMat, rimMat, false, rotorMat);
+      const rL = addWheelWithRim(root, -0.74, wRadius, -0.95, wRadius, 0.22, tireMat, rimMat, false, rotorMat);
+      const rR = addWheelWithRim(root, 0.74, wRadius, -0.95, wRadius, 0.22, tireMat, rimMat, false, rotorMat);
       wheels.push(fW, rL, rR);
       steeringWheels.push(fW);
     } else {
       const wx = bodyWidth * 0.51;
       const wz = bodyLen * 0.33;
-      const wFL = addWheelWithRim(root, -wx, wRadius, wz, wRadius, 0.32, tireMat, rimMat, kind === 'thar' || kind === 'zima');
-      const wFR = addWheelWithRim(root, wx, wRadius, wz, wRadius, 0.32, tireMat, rimMat, kind === 'thar' || kind === 'zima');
-      const wRL = addWheelWithRim(root, -wx, wRadius, -wz, wRadius, 0.32, tireMat, rimMat, kind === 'thar' || kind === 'zima');
-      const wRR = addWheelWithRim(root, wx, wRadius, -wz, wRadius, 0.32, tireMat, rimMat, kind === 'thar' || kind === 'zima');
+      const treaded = kind === 'thar' || kind === 'zima';
+      const wFL = addWheelWithRim(root, -wx, wRadius, wz, wRadius, 0.32, tireMat, rimMat, treaded, rotorMat, caliperMat);
+      const wFR = addWheelWithRim(root, wx, wRadius, wz, wRadius, 0.32, tireMat, rimMat, treaded, rotorMat, caliperMat);
+      const wRL = addWheelWithRim(root, -wx, wRadius, -wz, wRadius, 0.32, tireMat, rimMat, treaded, rotorMat, caliperMat);
+      const wRR = addWheelWithRim(root, wx, wRadius, -wz, wRadius, 0.32, tireMat, rimMat, treaded, rotorMat, caliperMat);
       wheels.push(wFL, wFR, wRL, wRR);
       steeringWheels.push(wFL, wFR);
     }

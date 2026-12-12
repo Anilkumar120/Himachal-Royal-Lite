@@ -9,9 +9,11 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -47,7 +49,36 @@ export interface FirestoreErrorInfo {
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function initFirestoreDb() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initFirestoreDb();
+
+function isClientOfflineError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code).toLowerCase()
+      : '';
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('failed to get document because the client is offline')
+  );
+}
 
 export function handleFirestoreError(
   error: unknown,
@@ -136,9 +167,29 @@ function clampBoundedInt(val: unknown, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
+let pendingOnlineRetryProfile: PlayerProfile | null = null;
+let onlineRetryRegistered = false;
+
+function scheduleSyncWhenOnline(profile: PlayerProfile): void {
+  pendingOnlineRetryProfile = profile;
+  if (onlineRetryRegistered || typeof window === 'undefined') return;
+  onlineRetryRegistered = true;
+  window.addEventListener('online', () => {
+    const queued = pendingOnlineRetryProfile;
+    pendingOnlineRetryProfile = null;
+    if (queued) {
+      void syncPlayerProfileToCloud(queued).catch(() => {});
+    }
+  });
+}
+
 export async function syncPlayerProfileToCloud(profile: PlayerProfile): Promise<void> {
   const fbUser = auth.currentUser;
   if (!fbUser || !fbUser.emailVerified) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    scheduleSyncWhenOnline(profile);
+    return;
+  }
   const uid = sanitizeBlueprintId(fbUser.uid, '', 128);
   if (!uid) return;
 
@@ -169,7 +220,22 @@ export async function syncPlayerProfileToCloud(profile: PlayerProfile): Promise<
     const snap = await getDoc(ref);
     existsSnap = snap.exists();
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, docPath);
+    if (isClientOfflineError(error)) {
+      try {
+        await enableNetwork(db).catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        const retrySnap = await getDoc(ref);
+        existsSnap = retrySnap.exists();
+      } catch (retryError) {
+        if (isClientOfflineError(retryError)) {
+          scheduleSyncWhenOnline(profile);
+          return;
+        }
+        handleFirestoreError(retryError, OperationType.GET, docPath);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.GET, docPath);
+    }
   }
 
   try {
@@ -183,6 +249,10 @@ export async function syncPlayerProfileToCloud(profile: PlayerProfile): Promise<
       });
     }
   } catch (error) {
+    if (isClientOfflineError(error)) {
+      scheduleSyncWhenOnline(profile);
+      return;
+    }
     handleFirestoreError(error, existsSnap ? OperationType.UPDATE : OperationType.CREATE, docPath);
   }
 }

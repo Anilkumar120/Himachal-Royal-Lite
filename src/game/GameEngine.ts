@@ -359,9 +359,33 @@ interface PooledRigSlot {
   curYaw: number;
 }
 
+interface DyingGhostSlot {
+  id: string;
+  rig: CharacterRig;
+  glbBot: GlbBotAnimator | null;
+  glbCreatureId?: CreatureId;
+  glbOutfitSkin?: string;
+  progress: number;
+  holdSec: number;
+  active: boolean;
+}
+
+interface ShellCasing {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  rz: number;
+  floorY: number;
+  life: number;
+  active: boolean;
+}
+
 const MAX_ACTIVE_RIGS = 22;
 const MATCH_DURATION_SEC = 840;
 const WARMUP_SEC = 45;
+const BOARDING_SEC = 10;
 const PLANE_SEC = PLANE_DURATION_SEC;
 const _upVec = new THREE.Vector3(0, 1, 0);
 
@@ -425,6 +449,10 @@ export class GameEngine {
   private cargoPlaneGroup!: THREE.Group;
   private cargoPropellers: THREE.Object3D[] = [];
   private setCargoPlaneSkin: ((skinId?: string) => void) | null = null;
+  private setCargoPlaneRampOpen: ((open: boolean) => void) | null = null;
+  private boardingStairRig: THREE.Group | null = null;
+  private boardingStairTreads: THREE.Mesh[] = [];
+  private lastBoardingAudioStage: 'none' | 'boarding' | 'takeoff' | 'jump_zone' = 'none';
   private skyDomeMesh: THREE.Mesh | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private terrainMesh!: THREE.Mesh;
@@ -521,6 +549,9 @@ export class GameEngine {
   private jumpLeaderId: string | null = null;
   private followingJumpLeader = false;
   private rigPool: PooledRigSlot[] = [];
+  private dyingGhosts: DyingGhostSlot[] = [];
+  private lastAliveMap = new Map<string, RemoteActorState>();
+  private _nearestSortBuf: Array<{ actor: RemoteActorState; distSq: number }> = [];
   private vehicleMeshes = new Map<
     string,
     { rig: VehicleRig; state: VehicleState; speed: number; steer: number; flyAltVel: number }
@@ -528,15 +559,19 @@ export class GameEngine {
   private airDropRigs = new Map<string, { state: AirDropState; rig: AirDropRig }>();
   private animals: AnimalRig[] = [];
   private lootMeshes = new Map<string, { group: THREE.Group; data: LootNodeState }>();
+  private deathBoxCoords = new Map<string, { x: number; y: number; z: number }>();
+  private deathBoxSmokeAccum = 0;
   private tracers: TracerBeam[] = [];
   private sparks: SparkBurst[] = [];
   private bloodSparks: BloodBurst[] = [];
+  private shellCasings: ShellCasing[] = [];
   private dustPuffs: DustPuff[] = [];
   private bloodPools: THREE.Mesh[] = [];
   private killWaves: Array<{ group: THREE.Group; core: THREE.Sprite; ring: THREE.Mesh; life: number; maxLife: number }> = [];
   private activeGrenades: ActiveGrenade[] = [];
   private activeFirePools: ActiveFirePool[] = [];
   private activeEffects: ActiveExplosionEffect[] = [];
+  private localDeathProgress = 0;
 
   private frameId = 0;
   private disposed = false;
@@ -615,6 +650,7 @@ export class GameEngine {
   private localName = 'PahadiScout';
   private localSkin = 'default';
   private localCreature: CreatureId = 'commando';
+  private localFaceDataUrl: string | undefined;
 
   // Player & Vehicle Physics State
   private px = 0;
@@ -625,6 +661,8 @@ export class GameEngine {
   private yaw = 0;
   private pitch = -0.18;
   private parachuting = false;
+  private wasAirborne = false;
+  private landingImpactSec = 0;
   private posture: PlayerPosture = 'stand';
   private isSwimming = false;
   private activeVehicleId: string | null = null;
@@ -1023,8 +1061,8 @@ export class GameEngine {
     const shadowSize = isLite ? 1024 : 1536;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 420;
-    const d = 140;
+    this.sunLight.shadow.camera.far = 360;
+    const d = 68;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -1062,9 +1100,12 @@ export class GameEngine {
     this.cargoPlaneGroup = planeRig.group;
     this.cargoPropellers = planeRig.propellers;
     this.setCargoPlaneSkin = planeRig.setPlaneSkin;
+    this.setCargoPlaneRampOpen = planeRig.setRampOpen;
     this.setCargoPlaneSkin(this.localEquippedSkins.plane);
     this.cargoPlaneGroup.visible = false;
     this.scene.add(this.cargoPlaneGroup);
+
+    this.buildBoardingStairLiftGroup();
 
     const zoneGeo = new THREE.CylinderGeometry(1, 1, 140, 48, 1, true);
     const zoneMat = new THREE.MeshBasicMaterial({
@@ -1106,10 +1147,14 @@ export class GameEngine {
     this.localRig.root.visible = false;
     this.scene.add(this.localRig.root);
 
-    this.glbController = new GlbCharacterController(!isLite && this.settings.shadowsEnabled, (state) => {
-      this.localRig?.setProceduralBodyVisible?.(!state.enabled);
-      this.callbacks.onGlbAvatarChange?.(state);
-    });
+    this.glbController = new GlbCharacterController(
+      !isLite && this.settings.shadowsEnabled,
+      (state) => {
+        this.localRig?.setProceduralBodyVisible?.(!state.enabled);
+        this.callbacks.onGlbAvatarChange?.(state);
+      },
+      this.textures
+    );
     this.localRig.root.add(this.glbController.root);
     this.syncGlbLoadout();
     void preloadAllGlbTemplates();
@@ -1121,30 +1166,50 @@ export class GameEngine {
       this.localRig?.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
     });
 
-    // 3D Lobby Showcase Mountain Overlook Road Pad (clear of Shimla Church colliders & grounded on plaza pad)
+    // 3D Lobby Showcase Machined Titanium Tactical Turntable Pad
     const pedGroup = new THREE.Group();
     const pedX = 168;
     const pedZ = -137.5;
     const pedY = this.walkSurfaceHeightAt(pedX, pedZ);
     pedGroup.position.set(pedX, pedY + 0.08, pedZ);
     const roadPad = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.85, 4.15, 0.16, 36),
-      new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88, metalness: 0.12 })
+      new THREE.CylinderGeometry(3.92, 4.24, 0.16, 48),
+      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.56, metalness: 0.42 })
     );
     roadPad.position.y = 0.0;
     roadPad.receiveShadow = true;
     const roadInner = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.45, 3.55, 0.04, 32),
-      new THREE.MeshStandardMaterial({ color: 0x2b3648, roughness: 0.84, metalness: 0.14 })
+      new THREE.CylinderGeometry(3.45, 3.55, 0.045, 48),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        map: this.textures.gunMetalTex,
+        roughness: 0.42,
+        metalness: 0.52,
+      })
     );
-    roadInner.position.y = 0.07;
+    roadInner.position.y = 0.072;
     roadInner.receiveShadow = true;
+    const innerHubPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.56, 1.62, 0.022, 36),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.68 })
+    );
+    innerHubPad.position.y = 0.095;
+    innerHubPad.receiveShadow = true;
+    const cleatMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.85 });
+    const cleatGeo = new THREE.BoxGeometry(0.16, 0.036, 0.24);
+    for (let c = 0; c < 12; c++) {
+      const ang = (c / 12) * Math.PI * 2;
+      const cleat = new THREE.Mesh(cleatGeo, cleatMat);
+      cleat.position.set(Math.cos(ang) * 3.68, 0.088, Math.sin(ang) * 3.68);
+      cleat.rotation.y = -ang;
+      pedGroup.add(cleat);
+    }
     const goldEdgeMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
-      roughness: 0.35,
-      metalness: 0.72,
-      emissive: 0xb45309,
-      emissiveIntensity: 0.25,
+      roughness: 0.24,
+      metalness: 0.86,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.38,
       side: THREE.DoubleSide,
     });
     const goldEdge = new THREE.Mesh(
@@ -1152,7 +1217,10 @@ export class GameEngine {
       goldEdgeMat
     );
     goldEdge.rotation.x = -Math.PI / 2;
-    goldEdge.position.y = 0.092;
+    goldEdge.position.y = 0.096;
+    const innerEdge = new THREE.Mesh(new THREE.RingGeometry(1.56, 1.62, 36), goldEdgeMat);
+    innerEdge.rotation.x = -Math.PI / 2;
+    innerEdge.position.y = 0.107;
 
     // Mythic X-Suit Orbital Aura Ring + Rising VFX Particles
     const auraMat = new THREE.MeshBasicMaterial({
@@ -1164,7 +1232,7 @@ export class GameEngine {
     });
     const auraRing = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.18, 40), auraMat);
     auraRing.rotation.x = -Math.PI / 2;
-    auraRing.position.y = 0.105;
+    auraRing.position.y = 0.11;
     auraRing.visible = false;
 
     const orbCount = 36;
@@ -1195,13 +1263,13 @@ export class GameEngine {
     this.lobbyAuraOrbs = auraOrbs;
     this.lobbyAuraOrbsMat = orbMat;
 
-    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 0.95, 11, 1.6);
+    const sunsetRimLight = new THREE.PointLight(0xfbbf24, 1.15, 11, 1.5);
     sunsetRimLight.position.set(1.6, 2.3, 2.4);
-    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.12, 12, 1.5);
+    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.28, 12, 1.4);
     frontKeyLight.position.set(-1.55, 2.42, -2.95);
-    const sideFillLight = new THREE.PointLight(0xcbe4ff, 0.62, 11, 1.5);
+    const sideFillLight = new THREE.PointLight(0x93c5fd, 0.78, 11, 1.5);
     sideFillLight.position.set(2.05, 1.85, -2.45);
-    pedGroup.add(roadPad, roadInner, goldEdge, auraRing, auraOrbs, sunsetRimLight, frontKeyLight, sideFillLight);
+    pedGroup.add(roadPad, roadInner, innerHubPad, goldEdge, innerEdge, auraRing, auraOrbs, sunsetRimLight, frontKeyLight, sideFillLight);
 
     // Scenic Himachal Mountain Base Camp around showcase overlook (angled flanks & backdrop, clear of camera)
     const campTentMat = new THREE.MeshStandardMaterial({ color: 0x3f4e32, roughness: 0.9, metalness: 0.04 });
@@ -1209,9 +1277,9 @@ export class GameEngine {
     const campCrateMat = new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.68, metalness: 0.18 });
     const campStoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92, metalness: 0.05 });
 
-    // 1. Tactical Olive Mountain Ridge Tent
+    // 1. Tactical Olive Mountain Ridge Tent (set back clear of right-side Missions UI)
     const tentGroup = new THREE.Group();
-    tentGroup.position.set(-4.65, -0.05, 2.75);
+    tentGroup.position.set(-6.8, -0.05, 5.8);
     tentGroup.rotation.y = 0.56;
     const tentBody = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.45, 2.8, 3), campTentMat);
     tentBody.rotation.z = Math.PI / 2;
@@ -1281,15 +1349,15 @@ export class GameEngine {
     benchLegR.position.set(-3.35, 0.16, 1.02);
 
     const flagPole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.045, 0.055, 3.8, 8),
+      new THREE.CylinderGeometry(0.045, 0.055, 2.7, 8),
       new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.72 })
     );
-    flagPole.position.set(5.15, 1.85, 3.8);
+    flagPole.position.set(7.4, 1.35, 6.2);
     const flagPennant = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.05, 0.56),
+      new THREE.PlaneGeometry(1.0, 0.52),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65, side: THREE.DoubleSide })
     );
-    flagPennant.position.set(4.62, 3.35, 3.8);
+    flagPennant.position.set(6.92, 2.38, 6.2);
     pedGroup.add(tentGroup, fireGroup, crateA, crateB, jerryCan, bench, benchLegL, benchLegR, flagPole, flagPennant);
 
     pedGroup.visible = false;
@@ -1380,6 +1448,15 @@ export class GameEngine {
       mesh.visible = false;
       this.scene.add(mesh);
       this.bloodSparks.push({ mesh, vel: new THREE.Vector3(), life: 0, active: false });
+    }
+
+    const casingGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.044, 6);
+    const casingMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.22, metalness: 0.92 });
+    for (let i = 0; i < 20; i++) {
+      const mesh = new THREE.Mesh(casingGeo, casingMat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.shellCasings.push({ mesh, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, floorY: 0, life: 0, active: false });
     }
 
     if (!this.isSoftwareGl) {
@@ -2182,7 +2259,80 @@ export class GameEngine {
       vestLevel: isMatchActive ? this.vestLevel : 0,
       helmetLevel: isMatchActive ? this.helmetLevel : lobbyHelm,
       bagLevel: isMatchActive ? this.bagLevel : lobbyBag,
+      faceDataUrl: this.localFaceDataUrl,
     });
+  }
+
+  private buildBoardingStairLiftGroup(): void {
+    const group = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.36,
+      metalness: 0.78,
+    });
+    const darkDeckMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.55,
+      metalness: 0.42,
+    });
+    const amberRailMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.55,
+      roughness: 0.32,
+      metalness: 0.45,
+    });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+    // Wheeled tow base at ground level (local Z: -5.4 -> +0.2)
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 5.2), steelMat);
+    chassis.position.set(0, 0.26, -2.5);
+    group.add(chassis);
+    for (const wx of [-1.18, 1.18]) {
+      for (const wz of [-4.6, -0.5]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12), darkDeckMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(wx, 0.24, wz);
+        group.add(wheel);
+      }
+    }
+
+    // Inclined Stair-Lift deck spine & dual illuminated safety handrails
+    const deckAngle = 0.22; // climbs ~1.18m over 5.3m toward +Z rear cargo ramp
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 5.5), darkDeckMat);
+    spine.position.set(0, 0.68, -2.55);
+    spine.rotation.x = -deckAngle;
+    group.add(spine);
+
+    for (const sx of [-1.02, 1.02]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 5.55), amberRailMat);
+      rail.position.set(sx, 1.48, -2.55);
+      rail.rotation.x = -deckAngle;
+      group.add(rail);
+
+      for (const pz of [-4.9, -3.3, -1.7, -0.1]) {
+        const tFrac = (pz + 5.1) / 5.2;
+        const baseH = 0.2 + tFrac * 1.15;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.85, 0.07), steelMat);
+        post.position.set(sx, baseH + 0.42, pz);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), beaconMat);
+        beacon.position.set(sx, baseH + 0.88, pz);
+        group.add(post, beacon);
+      }
+    }
+
+    // Moving escalator treads animated smoothly along the inclined deck during boarding
+    this.boardingStairTreads = [];
+    for (let i = 0; i < 8; i++) {
+      const tread = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.11, 0.42), steelMat);
+      tread.userData.phaseIdx = i / 8;
+      group.add(tread);
+      this.boardingStairTreads.push(tread);
+    }
+
+    group.visible = false;
+    this.scene.add(group);
+    this.boardingStairRig = group;
   }
 
   private updateLobbyAuraVisuals(): void {
@@ -2269,6 +2419,9 @@ export class GameEngine {
 
     this.localSkin = skinId;
     this.localCreature = creatureId;
+    if (faceDataUrl !== undefined) {
+      this.localFaceDataUrl = faceDataUrl;
+    }
     if (equippedSkins) {
       this.localEquippedSkins = normalizeEquippedSkins(equippedSkins);
       this.setCargoPlaneSkin?.(this.localEquippedSkins.plane);
@@ -2467,13 +2620,17 @@ export class GameEngine {
     this.vehicleHitCooldowns.clear();
     this.clearTrainingDummies();
 
+    this.lastBoardingAudioStage = 'none';
+    this.wasAirborne = false;
+    this.landingImpactSec = 0;
+
     if (isTdm || isTraining) {
       this.matchPhase = 'plane';
       this.phaseTimerSec = 0;
       this.playersInPlane = 0;
     } else {
-      this.matchPhase = params.matchPhase === 'boarding' ? 'plane' : (params.matchPhase ?? 'warmup');
-      this.phaseTimerSec = params.phaseCountdownSec ?? WARMUP_SEC;
+      this.matchPhase = params.matchPhase ?? 'warmup';
+      this.phaseTimerSec = params.phaseCountdownSec ?? (this.matchPhase === 'boarding' ? BOARDING_SEC : WARMUP_SEC);
       this.playersInPlane = this.matchPhase === 'plane' ? 100 : 0;
     }
 
@@ -2614,6 +2771,8 @@ export class GameEngine {
       this.localRig.setWeaponVisual(primary1, this.attachments);
       this.localRig.setGearLevels(gearLvl, gearLvl, gearLvl, true);
     }
+    this.localDeathProgress = 0;
+    this.localRig.setDeadState?.(false);
     this.localRig.setKnockState(false);
     this.localRig.setPosture('stand');
     this.localRig.setPeekLean(0);
@@ -2689,9 +2848,33 @@ export class GameEngine {
     });
     this.bloodPools = [];
 
+    if (this.matchPhase === 'boarding') {
+      const runwayY = this.walkSurfaceHeightAt(0, -52);
+      this.px = 0;
+      this.pz = -65.2;
+      this.py = this.walkSurfaceHeightAt(0, -65.2);
+      this.visualPy = this.py;
+      this.yaw = Math.PI;
+      this.cargoPlaneGroup.visible = true;
+      this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+      this.cargoPlaneGroup.rotation.set(0, 0, 0);
+      this.setCargoPlaneRampOpen?.(true);
+      if (this.boardingStairRig) {
+        this.boardingStairRig.visible = true;
+        this.boardingStairRig.position.set(0, runwayY, -60.1);
+      }
+      this.lastBoardingAudioStage = 'boarding';
+      gameAudio.playPilotAnnouncement('boarding');
+    } else {
+      this.cargoPlaneGroup.visible = this.inPlane;
+      this.cargoPlaneGroup.rotation.set(0, this.planeYaw, 0);
+      this.setCargoPlaneRampOpen?.(this.inPlane);
+      if (this.boardingStairRig) {
+        this.boardingStairRig.visible = false;
+      }
+    }
     this.localRig.root.visible = !this.inPlane && this.perspective === 'tpp';
     this.localRig.setParachuteOpen(false);
-    this.cargoPlaneGroup.visible = this.inPlane;
     this.zoneMesh.visible = !isTraining;
     this.nextZoneMesh.visible = !isTraining && !isTdm;
     this.redZoneMesh.visible = false;
@@ -2745,6 +2928,8 @@ export class GameEngine {
       if (this.victoryPodiumGroup) this.victoryPodiumGroup.visible = false;
       if (this.inGamePetRig) this.inGamePetRig.root.visible = false;
       this.cargoPlaneGroup.visible = false;
+      this.cargoPlaneGroup.rotation.set(0, 0, 0);
+      if (this.boardingStairRig) this.boardingStairRig.visible = false;
       this.zoneMesh.visible = false;
       this.nextZoneMesh.visible = false;
       this.redZoneMesh.visible = false;
@@ -2758,6 +2943,16 @@ export class GameEngine {
     for (const slot of this.rigPool) {
       slot.assignedActorId = null;
       slot.rig.root.visible = false;
+      slot.rig.setDeadState?.(false);
+    }
+    for (const g of this.dyingGhosts) {
+      g.active = false;
+      g.rig.root.visible = false;
+    }
+    this.lastAliveMap.clear();
+    for (const sc of this.shellCasings) {
+      sc.active = false;
+      sc.mesh.visible = false;
     }
     this.offlineBots = [];
     this.remoteActors = [];
@@ -2768,6 +2963,7 @@ export class GameEngine {
       this.scene.remove(item.group);
     }
     this.lootMeshes.clear();
+    this.deathBoxCoords.clear();
   }
 
   private clearVehicles(): void {
@@ -3223,22 +3419,51 @@ export class GameEngine {
     group.position.set(node.x, y, node.z);
 
     if (node.kind === 'death_box') {
-      const boxMat = new THREE.MeshStandardMaterial({
-        color: 0x3f2e1d,
-        roughness: 0.6,
-        metalness: 0.3,
+      const crateWoodMat = new THREE.MeshStandardMaterial({
+        color: 0x5c3d22,
+        map: this.textures.cedarTimber,
+        roughness: 0.72,
+        metalness: 0.14,
       });
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.56, 0.72), boxMat);
-      box.position.y = 0.28;
-      const trimMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.1, 0.75), trimMat);
-      trim.position.y = 0.44;
-      const beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.14, 2.3, 8),
-        new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.55 })
+      const cornerSteelMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.42,
+        metalness: 0.78,
+      });
+      const brassLockMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        roughness: 0.25,
+        metalness: 0.88,
+      });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.52, 0.72), crateWoodMat);
+      box.position.y = 0.26;
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.11, 0.76), crateWoodMat);
+      lid.position.y = 0.53;
+      const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.58, 0.78), cornerSteelMat);
+      strapL.position.set(-0.34, 0.31, 0);
+      const strapR = strapL.clone();
+      strapR.position.x = 0.34;
+      const padlock = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, 0.08), brassLockMat);
+      padlock.position.set(0, 0.47, 0.38);
+      const flareCan = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.22, 10), cornerSteelMat);
+      flareCan.position.set(0.26, 0.65, 0.14);
+      const flareTip = new THREE.Mesh(
+        new THREE.SphereGeometry(0.055, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0x34d399 })
       );
-      beacon.position.y = 1.4;
-      group.add(box, trim, beacon);
+      flareTip.position.set(0.26, 0.76, 0.14);
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.13, 2.4, 10),
+        new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          transparent: true,
+          opacity: 0.48,
+          depthWrite: false,
+        })
+      );
+      beacon.position.y = 1.45;
+      group.add(box, lid, strapL, strapR, padlock, flareCan, flareTip, beacon);
+      this.deathBoxCoords.set(node.id, { x: node.x, y, z: node.z });
     } else {
       const beaconColor = this.getLootBeaconColor(node.kind);
       const pad = new THREE.Mesh(
@@ -3271,6 +3496,7 @@ export class GameEngine {
       entry.data.claimed = true;
       this.scene.remove(entry.group);
       this.lootMeshes.delete(lootId);
+      this.deathBoxCoords.delete(lootId);
     }
   }
 
@@ -3821,9 +4047,35 @@ export class GameEngine {
         return;
       }
     }
+    if (prevPhase !== 'boarding' && snapshot.matchPhase === 'boarding') {
+      const runwayY = this.walkSurfaceHeightAt(0, -52);
+      this.phaseTimerSec = snapshot.phaseCountdownSec ?? BOARDING_SEC;
+      this.lastBoardingAudioStage = 'boarding';
+      this.cargoPlaneGroup.visible = true;
+      this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+      this.cargoPlaneGroup.rotation.set(0, 0, 0);
+      this.setCargoPlaneRampOpen?.(true);
+      if (this.boardingStairRig) {
+        this.boardingStairRig.visible = true;
+        this.boardingStairRig.position.set(0, runwayY, -60.1);
+      }
+      this.px = 0;
+      this.pz = -65.2;
+      this.py = this.walkSurfaceHeightAt(0, -65.2);
+      this.visualPy = this.py;
+      this.yaw = Math.PI;
+      gameAudio.playPilotAnnouncement('boarding');
+    }
     if (prevPhase !== 'plane' && snapshot.matchPhase === 'plane') {
       this.planeRenderX = snapshot.planeX;
       this.planeRenderZ = snapshot.planeZ;
+      this.cargoPlaneGroup.rotation.set(0, snapshot.planeYaw, 0);
+      if (this.boardingStairRig) this.boardingStairRig.visible = false;
+      this.setCargoPlaneRampOpen?.(false);
+      if (this.lastBoardingAudioStage !== 'jump_zone') {
+        this.lastBoardingAudioStage = 'jump_zone';
+        gameAudio.playPilotAnnouncement('jump_zone', getDistrictAt(snapshot.planeX, snapshot.planeZ));
+      }
     }
     if (me) {
       if (isTdmMode && !this.alive && me.alive) {
@@ -3835,6 +4087,8 @@ export class GameEngine {
         this.visualPy = me.y;
         this.pz = me.z;
         this.tdmRespawnSec = 0;
+        this.localDeathProgress = 0;
+        this.localRig.setDeadState?.(false);
         this.localRig.setKnockState(false);
         this.mags = this.buildFullMagMap();
         this.reserveAmmo = 400;
@@ -4176,6 +4430,25 @@ export class GameEngine {
       spawned++;
       if (spawned >= count) break;
     }
+  }
+
+  private spawnShellCasing(x: number, y: number, z: number, yaw: number): void {
+    const slot = this.shellCasings.find((s) => !s.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.life = 0.85;
+    slot.floorY = this.walkSurfaceHeightAt(x, z) + 0.025;
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    slot.mesh.position.set(x + rightX * 0.14, y, z + rightZ * 0.14);
+    slot.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    slot.mesh.visible = true;
+    const ejectSpd = 2.1 + Math.random() * 1.1;
+    slot.vx = rightX * ejectSpd + (Math.random() - 0.5) * 0.55;
+    slot.vz = rightZ * ejectSpd + (Math.random() - 0.5) * 0.55;
+    slot.vy = 2.2 + Math.random() * 1.1;
+    slot.rx = (Math.random() - 0.5) * 26;
+    slot.rz = (Math.random() - 0.5) * 26;
   }
 
   private spawnBloodSplatter(x: number, y: number, z: number, count = 10): void {
@@ -4654,7 +4927,8 @@ export class GameEngine {
           glbBot = new GlbBotAnimator(
             false,
             mate.creatureId,
-            mate.equippedSkins
+            mate.equippedSkins,
+            this.textures
           );
           glbBot.setAppearance(
             mate.creatureId,
@@ -5403,6 +5677,7 @@ export class GameEngine {
     if (
       this.fireCooldownMs > 0 ||
       this.reloadTimerMs > 0 ||
+      this.matchPhase === 'boarding' ||
       this.inPlane ||
       this.freefalling ||
       this.parachuting ||
@@ -5649,6 +5924,14 @@ export class GameEngine {
       if (!this.glbController?.getMuzzleWorldPosition(_v1)) {
         this.localRig.muzzlePoint.getWorldPosition(_v1);
       }
+      if (p === 0 && !isSniperCategory(spec.category)) {
+        this.spawnShellCasing(
+          playerEyeX + cosY * 0.24,
+          playerEyeY - 0.08,
+          playerEyeZ - sinY * 0.24,
+          this.yaw
+        );
+      }
       if (hitId) {
         const tx = hitPoint.x - _v1.x;
         const ty = hitPoint.y - _v1.y;
@@ -5664,21 +5947,22 @@ export class GameEngine {
         this.spawnTracer(_v1.x, _v1.y, _v1.z, ax / aLen, ay / aLen, az / aLen, aLen);
       }
 
-      if (!this.isOffline && p === 0 && this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding') {
+      if (!this.isOffline && p === 0 && this.matchPhase !== 'warmup') {
         this.callbacks.sendWsMessage?.({ type: 'fire', dx: _rayDir.x, dy: _rayDir.y, dz: _rayDir.z });
       }
 
       if (!hitId && obstacleDist < spec.range + obstacleMinT) {
-        this.spawnSparks(
-          _rayOrig.x + _rayDir.x * obstacleDist,
-          _rayOrig.y + _rayDir.y * obstacleDist,
-          _rayOrig.z + _rayDir.z * obstacleDist,
-          4
-        );
+        const hitX = _rayOrig.x + _rayDir.x * obstacleDist;
+        const hitY = _rayOrig.y + _rayDir.y * obstacleDist;
+        const hitZ = _rayOrig.z + _rayDir.z * obstacleDist;
+        this.spawnSparks(hitX, hitY, hitZ, 4);
+        if (p === 0 && obstacleDist < 65) {
+          this.spawnDustPuff(hitX, hitY, hitZ, 0.56, 0.42, 0.48, 0xcbd5e1, 0, 0.75, 0);
+        }
       }
 
       if (hitId) {
-        if (this.modeVariant === 'training' || (this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding')) {
+        if (this.modeVariant === 'training' || this.matchPhase !== 'warmup') {
           if (hitDummy) {
             const dmg = resolveCombatDamage({
               weaponDamage: spec.damage,
@@ -6144,7 +6428,7 @@ export class GameEngine {
             slot.rig.root.remove(slot.glbBot.root);
             slot.glbBot.dispose();
           }
-          slot.glbBot = new GlbBotAnimator(this.settings.shadowsEnabled, cid, m.equippedSkins);
+          slot.glbBot = new GlbBotAnimator(this.settings.shadowsEnabled, cid, m.equippedSkins, this.textures);
           slot.glbCreatureId = cid;
           slot.glbOutfitSkin = m.equippedSkins?.outfit ?? '';
           slot.rig.root.add(slot.glbBot.root);
@@ -6356,6 +6640,52 @@ export class GameEngine {
         this.activeEffects.splice(i, 1);
       }
     }
+
+    for (const sc of this.shellCasings) {
+      if (!sc.active) continue;
+      sc.life -= dt;
+      sc.vy -= 18 * dt;
+      sc.mesh.position.x += sc.vx * dt;
+      sc.mesh.position.y += sc.vy * dt;
+      sc.mesh.position.z += sc.vz * dt;
+      sc.mesh.rotation.x += sc.rx * dt;
+      sc.mesh.rotation.z += sc.rz * dt;
+      if (sc.mesh.position.y <= sc.floorY) {
+        sc.mesh.position.y = sc.floorY;
+        sc.vy = Math.abs(sc.vy) * 0.34;
+        sc.vx *= 0.62;
+        sc.vz *= 0.62;
+      }
+      if (sc.life <= 0) {
+        sc.active = false;
+        sc.mesh.visible = false;
+      }
+    }
+
+    if (this.mode === 'playing' && this.deathBoxCoords.size > 0) {
+      this.deathBoxSmokeAccum += dt;
+      if (this.deathBoxSmokeAccum >= 0.28) {
+        this.deathBoxSmokeAccum = 0;
+        let emitted = 0;
+        for (const c of this.deathBoxCoords.values()) {
+          if (Math.hypot(c.x - this.px, c.z - this.pz) > 55) continue;
+          this.spawnDustPuff(
+            c.x + 0.26 + (Math.random() - 0.5) * 0.14,
+            c.y + 0.85,
+            c.z + 0.14 + (Math.random() - 0.5) * 0.14,
+            0.95,
+            1.65,
+            0.48,
+            0x34d399,
+            (Math.random() - 0.5) * 0.2,
+            1.35,
+            (Math.random() - 0.5) * 0.2
+          );
+          emitted++;
+          if (emitted >= 3) break;
+        }
+      }
+    }
   }
 
   private updateSnowAndWildlife(dt: number): void {
@@ -6453,21 +6783,118 @@ export class GameEngine {
     }
   }
 
+  private spawnDeathCollapseGhost(actor: RemoteActorState): void {
+    if (actor.inPlane || actor.inVehicleId) return;
+    let slot = this.dyingGhosts.find((g) => !g.active);
+    if (!slot) {
+      if (this.dyingGhosts.length < 6) {
+        const rig = createOperatorRig(actor.skinId, actor.creatureId, this.textures, false);
+        this.scene.add(rig.root);
+        slot = { id: actor.id, rig, glbBot: null, progress: 0, holdSec: 1.85, active: true };
+        this.dyingGhosts.push(slot);
+      } else {
+        slot = this.dyingGhosts.reduce((a, b) => (a.progress > b.progress ? a : b));
+      }
+    }
+    slot.id = actor.id;
+    slot.progress = 0;
+    slot.holdSec = 1.85;
+    slot.active = true;
+    const groundY = this.walkSurfaceHeightAt(actor.x, actor.z, actor.y);
+    slot.rig.setAppearance(actor.skinId, actor.creatureId, actor.equippedSkins);
+    slot.rig.setGearLevels(actor.vestLevel ?? 0, actor.helmetLevel ?? 0, 0, false);
+    slot.rig.setParachuteOpen(false);
+    slot.rig.setKnockState(false);
+    slot.rig.setPosture('stand');
+    slot.rig.setDeadState?.(true, 0);
+    slot.rig.root.position.set(actor.x, groundY, actor.z);
+    slot.rig.root.rotation.y = actor.yaw;
+    slot.rig.root.visible = true;
+
+    const targetCreature: CreatureId = actor.creatureId ?? 'commando';
+    const targetOutfit = actor.equippedSkins?.outfit ?? '';
+    if (hasCachedSampleGltfTemplate()) {
+      if (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit) {
+        if (slot.glbBot) {
+          slot.rig.root.remove(slot.glbBot.root);
+          slot.glbBot.dispose();
+        }
+        slot.glbBot = new GlbBotAnimator(false, targetCreature, actor.equippedSkins, this.textures);
+        slot.glbCreatureId = targetCreature;
+        slot.glbOutfitSkin = targetOutfit;
+        slot.rig.root.add(slot.glbBot.root);
+      }
+      slot.glbBot.setAppearance(targetCreature, actor.equippedSkins, actor.weapon, actor.vestLevel ?? 0, actor.helmetLevel ?? 0, 0);
+      slot.glbBot.root.visible = true;
+      slot.rig.setProceduralBodyVisible?.(false);
+    } else {
+      if (slot.glbBot) slot.glbBot.root.visible = false;
+      slot.rig.setProceduralBodyVisible?.(true);
+    }
+  }
+
   private updateDynamicRigPool(dt: number): void {
-    const sourceActors = this.isOffline
-      ? this.offlineBots
-      : this.remoteActors.filter((a) => a.id !== this.localPlayerId);
+    const sourceActors = this.isOffline ? this.offlineBots : this.remoteActors;
+    this._nearestSortBuf.length = 0;
+    const aliveIdsNow = new Set<string>();
 
-    const nearest = sourceActors
-      .filter((a) => a.alive)
-      .map((a) => ({
-        actor: a,
-        distSq: (a.x - this.px) * (a.x - this.px) + (a.z - this.pz) * (a.z - this.pz),
-      }))
-      .sort((a, b) => a.distSq - b.distSq)
-      .slice(0, MAX_ACTIVE_RIGS);
+    for (let i = 0; i < sourceActors.length; i++) {
+      const a = sourceActors[i];
+      if (a.id === this.localPlayerId) continue;
+      if (a.alive) {
+        aliveIdsNow.add(a.id);
+        this.lastAliveMap.set(a.id, { ...a });
+        const dx = a.x - this.px;
+        const dz = a.z - this.pz;
+        this._nearestSortBuf.push({ actor: a, distSq: dx * dx + dz * dz });
+      }
+    }
 
-    const activeIds = new Set(nearest.map((n) => n.actor.id));
+    for (const [prevId, prevActor] of this.lastAliveMap.entries()) {
+      if (!aliveIdsNow.has(prevId)) {
+        this.lastAliveMap.delete(prevId);
+        const dx = prevActor.x - this.px;
+        const dz = prevActor.z - this.pz;
+        if (!prevActor.inPlane && dx * dx + dz * dz <= 95 * 95) {
+          this.spawnDeathCollapseGhost(prevActor);
+        }
+      }
+    }
+
+    for (const g of this.dyingGhosts) {
+      if (!g.active) continue;
+      if (g.progress < 1) {
+        g.progress = Math.min(1, g.progress + dt / 0.85);
+      } else {
+        g.holdSec -= dt;
+        if (g.holdSec <= 0) {
+          g.active = false;
+          g.rig.root.visible = false;
+          continue;
+        }
+      }
+      g.rig.setDeadState?.(true, g.progress);
+      if (g.glbBot && g.glbBot.root.visible) {
+        g.glbBot.update(dt, {
+          speedNorm: 0,
+          knocked: false,
+          dead: true,
+          deathProgress: g.progress,
+          posture: 'stand',
+          parachuting: false,
+          peekLean: 0,
+          timeSec: this.elapsedSec,
+        });
+      }
+    }
+
+    this._nearestSortBuf.sort((a, b) => a.distSq - b.distSq);
+    const limit = Math.min(MAX_ACTIVE_RIGS, this._nearestSortBuf.length);
+    const activeIds = new Set<string>();
+    for (let i = 0; i < limit; i++) {
+      activeIds.add(this._nearestSortBuf[i].actor.id);
+    }
+
     for (const slot of this.rigPool) {
       if (slot.assignedActorId && !activeIds.has(slot.assignedActorId)) {
         slot.assignedActorId = null;
@@ -6475,7 +6902,8 @@ export class GameEngine {
       }
     }
 
-    for (const { actor } of nearest) {
+    for (let i = 0; i < limit; i++) {
+      const actor = this._nearestSortBuf[i].actor;
       let slot = this.rigPool.find((s) => s.assignedActorId === actor.id);
       if (!slot) {
         slot = this.rigPool.find((s) => !s.assignedActorId);
@@ -6499,6 +6927,7 @@ export class GameEngine {
         slot.curY = actor.y;
         slot.curZ = actor.z;
         slot.curYaw = actor.yaw;
+        slot.rig.setDeadState?.(false);
         slot.rig.setAppearance(actor.skinId, actor.creatureId, actor.equippedSkins);
         slot.rig.setWeaponVisual(actor.weapon);
       }
@@ -6542,7 +6971,12 @@ export class GameEngine {
           slot.glbBot.dispose();
         }
         const isLiteBot = this.settings.quality === 'lite' || this.isSoftwareGl;
-        slot.glbBot = new GlbBotAnimator(!isLiteBot && this.settings.shadowsEnabled, targetCreature, actor.equippedSkins);
+        slot.glbBot = new GlbBotAnimator(
+          !isLiteBot && this.settings.shadowsEnabled,
+          targetCreature,
+          actor.equippedSkins,
+          this.textures
+        );
         slot.glbCreatureId = targetCreature;
         slot.glbOutfitSkin = targetOutfit;
         slot.rig.root.add(slot.glbBot.root);
@@ -6662,7 +7096,7 @@ export class GameEngine {
             pedY + cs.petJumpY,
             pedZ + petOffX * sinL + petOffZ * cosL
           );
-          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.16;
+          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.38;
           this.lobbyPetRig.root.scale.setScalar(cs.petScale);
           const petReacting = this.elapsedSec < this.lobbyPetAnimUntil;
           this.lobbyPetRig.animate(
@@ -6823,6 +7257,30 @@ export class GameEngine {
       return;
     }
 
+    if (this.mode === 'ended' && !this.victoryActive && !this.alive && this.localRig) {
+      this.localDeathProgress = Math.min(1, this.localDeathProgress + dt / 0.85);
+      this.localRig.root.visible = !this.activeVehicleId && !this.inPlane;
+      this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
+      this.localRig.setDeadState?.(true, this.localDeathProgress);
+      this.glbController?.update(dt, {
+        speedNorm: 0,
+        isShooting: false,
+        posture: 'stand',
+        knocked: false,
+        dead: true,
+        deathProgress: this.localDeathProgress,
+        parachuting: false,
+        freefalling: false,
+        swimming: false,
+        seated: false,
+        peekLean: 0,
+        lobbyStance: false,
+        timeSec: this.elapsedSec,
+      });
+      this.updateDynamicRigPool(dt);
+      return;
+    }
+
     if (this.mode !== 'playing') return;
 
     if (this.hitstopSec > 0) {
@@ -6830,10 +7288,140 @@ export class GameEngine {
       return;
     }
 
-    // Offline 45s Warmup -> Immediate C-130 Plane Flight across Himachal
+    // 45s Warmup -> 10s Stair-Lift Runway Boarding & C-130J Takeoff -> Plane Flight across Himachal
     if (this.isOffline) {
       if (this.matchPhase === 'warmup') {
         this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+        if (this.phaseTimerSec <= 0) {
+          this.matchPhase = 'boarding';
+          this.phaseTimerSec = BOARDING_SEC;
+          this.lastBoardingAudioStage = 'boarding';
+          const runwayY = this.walkSurfaceHeightAt(0, -52);
+          this.planeX = 0;
+          this.planeZ = -52;
+          this.planeY = runwayY + 2.05;
+          this.planeRenderX = 0;
+          this.planeRenderZ = -52;
+          this.cargoPlaneGroup.visible = true;
+          this.cargoPlaneGroup.position.set(0, this.planeY, -52);
+          this.cargoPlaneGroup.rotation.set(0, 0, 0);
+          this.setCargoPlaneRampOpen?.(true);
+          if (this.boardingStairRig) {
+            this.boardingStairRig.visible = true;
+            this.boardingStairRig.position.set(0, runwayY, -60.1);
+          }
+          this.activeVehicleId = null;
+          this.scoped = false;
+          this.posture = 'stand';
+          this.localRig.setPosture('stand');
+          this.px = 0;
+          this.pz = -65.2;
+          this.py = this.walkSurfaceHeightAt(0, -65.2);
+          this.visualPy = this.py;
+          this.yaw = Math.PI;
+          let queueIdx = 0;
+          for (const b of this.offlineBots) {
+            if (!b.alive) continue;
+            if (queueIdx < 8) {
+              const lane = (queueIdx % 2 === 0 ? -0.45 : 0.45);
+              const qz = -66.0 - Math.floor(queueIdx / 2) * 1.45;
+              b.x = lane;
+              b.z = qz;
+              b.y = this.walkSurfaceHeightAt(lane, qz);
+              b.yaw = 0;
+              b.inPlane = false;
+              queueIdx++;
+            } else {
+              b.inPlane = true;
+              b.x = 0;
+              b.y = this.planeY;
+              b.z = -52;
+            }
+          }
+          gameAudio.playPilotAnnouncement('boarding');
+        }
+      } else if (this.matchPhase === 'boarding') {
+        this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
+        const runwayY = this.walkSurfaceHeightAt(0, -52);
+        const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+
+        // Animate Stair-Lift Escalator steps moving upward onto rear cargo ramp
+        for (const tread of this.boardingStairTreads) {
+          const ph = ((Number(tread.userData.phaseIdx) || 0) + this.elapsedSec * 0.42) % 1;
+          tread.position.set(0, 0.16 + ph * 1.15, -5.2 + ph * 5.15);
+        }
+
+        if (bProg < 0.55) {
+          const boardT = THREE.MathUtils.clamp(bProg / 0.5, 0, 1);
+          this.cargoPlaneGroup.visible = true;
+          this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+          this.cargoPlaneGroup.rotation.set(0, 0, 0);
+          this.setCargoPlaneRampOpen?.(true);
+          if (this.boardingStairRig) {
+            this.boardingStairRig.visible = true;
+            this.boardingStairRig.position.set(0, runwayY, -60.1);
+          }
+          this.planeX = 0;
+          this.planeY = runwayY + 2.05;
+          this.planeZ = -52;
+          this.planeRenderX = 0;
+          this.planeRenderZ = -52;
+
+          // Local warrior climbs illuminated Stair-Lift into C-130J cargo hold
+          this.px = 0;
+          this.pz = THREE.MathUtils.lerp(-65.2, -59.2, boardT);
+          this.py =
+            this.pz <= -60.1
+              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz + 65.2) / 5.1, 0, 1) * 1.15
+              : runwayY + 1.3;
+          this.visualPy = this.py;
+          this.yaw = Math.PI;
+          const insideCargo = boardT >= 0.96;
+          this.inPlane = insideCargo;
+
+          // Bots queued behind step onto Stair-Lift smoothly in single file
+          for (let bi = 0; bi < this.offlineBots.length; bi++) {
+            const b = this.offlineBots[bi];
+            if (!b.alive || b.inPlane) continue;
+            b.z = Math.min(-59.1, b.z + dt * 2.4);
+            b.yaw = 0;
+            if (b.z <= -65.2) {
+              b.y = this.walkSurfaceHeightAt(b.x, b.z);
+            } else if (b.z <= -60.1) {
+              b.y = runwayY + 0.15 + THREE.MathUtils.clamp((b.z + 65.2) / 5.1, 0, 1) * 1.15;
+            } else {
+              b.inPlane = true;
+              b.y = this.planeY;
+            }
+          }
+        } else {
+          // Phase B (Last 4.5s): Stair-lift retracts, ramp closes, pilot announces takeoff, C-130J lifts off!
+          if (this.lastBoardingAudioStage !== 'takeoff') {
+            this.lastBoardingAudioStage = 'takeoff';
+            gameAudio.playPilotAnnouncement('takeoff');
+            gameAudio.playPlaneTakeoffAndEngine();
+          }
+          if (this.boardingStairRig) this.boardingStairRig.visible = false;
+          this.setCargoPlaneRampOpen?.(false);
+          this.inPlane = true;
+          for (const b of this.offlineBots) {
+            if (b.alive) b.inPlane = true;
+          }
+          const runT = THREE.MathUtils.clamp((bProg - 0.55) / 0.45, 0, 1);
+          const climbT = Math.max(0, (runT - 0.34) / 0.66);
+          this.planeX = 0;
+          this.planeZ = -52 + runT * runT * 112;
+          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.75) * 34;
+          this.planeRenderX = this.planeX;
+          this.planeRenderZ = this.planeZ;
+          this.cargoPlaneGroup.visible = true;
+          this.cargoPlaneGroup.position.set(0, this.planeY, this.planeZ);
+          this.cargoPlaneGroup.rotation.set(-Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.55) * 0.24, 0, 0);
+          if (runT < 0.55 && Math.random() < dt * 16) {
+            this.spawnDustPuff((Math.random() - 0.5) * 3.4, runwayY + 0.35, this.planeZ - 2.5, 2.2, 0.65, 0.35, 0xcbd5e1, 0, 0.85, -2.5);
+          }
+        }
+
         if (this.phaseTimerSec <= 0) {
           this.matchPhase = 'plane';
           this.phaseTimerSec = PLANE_SEC;
@@ -6849,8 +7437,11 @@ export class GameEngine {
           this.localRig.setPosture('stand');
           this.localRig.root.visible = false;
           this.cargoPlaneGroup.visible = true;
+          if (this.boardingStairRig) this.boardingStairRig.visible = false;
+          this.setCargoPlaneRampOpen?.(false);
           this.px = this.planeStartX;
-          this.py = this.planeY;
+          this.py = 112;
+          this.planeY = 112;
           this.pz = this.planeStartZ;
           this.planeX = this.planeStartX;
           this.planeZ = this.planeStartZ;
@@ -6858,8 +7449,7 @@ export class GameEngine {
           this.planeRenderZ = this.planeStartZ;
           this.planeContrailAccum = 0;
           this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-          this.cargoPlaneGroup.rotation.y = this.planeYaw;
-          this.cargoPlaneGroup.rotation.z = 0;
+          this.cargoPlaneGroup.rotation.set(0, this.planeYaw, 0);
           for (const b of this.offlineBots) {
             if (!b.alive) continue;
             b.inPlane = true;
@@ -6869,6 +7459,8 @@ export class GameEngine {
             b.z = this.planeStartZ;
           }
           this.playersInPlane = 1 + this.offlineBots.filter((b) => b.alive && b.inPlane).length;
+          this.lastBoardingAudioStage = 'jump_zone';
+          gameAudio.playPilotAnnouncement('jump_zone', getDistrictAt(this.planeStartX, this.planeStartZ));
         }
       } else if (this.matchPhase === 'plane') {
         this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
@@ -6879,8 +7471,7 @@ export class GameEngine {
         this.planeRenderZ = this.planeZ;
         this.cargoPlaneGroup.visible = this.planeProgress < 1;
         this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-        this.cargoPlaneGroup.rotation.y = this.planeYaw;
-        this.cargoPlaneGroup.rotation.z = Math.sin(this.elapsedSec * 0.6) * 0.025;
+        this.cargoPlaneGroup.rotation.set(0, this.planeYaw, Math.sin(this.elapsedSec * 0.6) * 0.025);
 
         for (const b of this.offlineBots) {
           if (!b.alive || !b.inPlane) continue;
@@ -6908,24 +7499,76 @@ export class GameEngine {
           (this.inPlane ? 1 : 0) + this.offlineBots.filter((b) => b.alive && b.inPlane).length;
       }
     } else {
-      if (this.matchPhase === 'plane' && this.planeProgress < 1) {
-        this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
-        this.planeX = this.planeStartX + (this.planeEndX - this.planeStartX) * this.planeProgress;
-        this.planeZ = this.planeStartZ + (this.planeEndZ - this.planeStartZ) * this.planeProgress;
-      }
-      this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 8, dt);
-      this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 8, dt);
-      this.cargoPlaneGroup.visible = this.matchPhase === 'plane' && this.planeProgress < 1;
-      if (this.cargoPlaneGroup.visible) {
-        this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-        this.cargoPlaneGroup.rotation.y = this.planeYaw;
-        this.cargoPlaneGroup.rotation.z = Math.sin(this.elapsedSec * 0.6) * 0.025;
+      if (this.matchPhase === 'boarding') {
+        const runwayY = this.walkSurfaceHeightAt(0, -52);
+        const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+        for (const tread of this.boardingStairTreads) {
+          const ph = ((Number(tread.userData.phaseIdx) || 0) + this.elapsedSec * 0.42) % 1;
+          tread.position.set(0, 0.16 + ph * 1.15, -5.2 + ph * 5.15);
+        }
+        if (bProg < 0.55) {
+          const boardT = THREE.MathUtils.clamp(bProg / 0.5, 0, 1);
+          this.cargoPlaneGroup.visible = true;
+          this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+          this.cargoPlaneGroup.rotation.set(0, 0, 0);
+          this.setCargoPlaneRampOpen?.(true);
+          if (this.boardingStairRig) {
+            this.boardingStairRig.visible = true;
+            this.boardingStairRig.position.set(0, runwayY, -60.1);
+          }
+          this.planeX = 0;
+          this.planeY = runwayY + 2.05;
+          this.planeZ = -52;
+          this.planeRenderX = 0;
+          this.planeRenderZ = -52;
+          this.px = 0;
+          this.pz = THREE.MathUtils.lerp(-65.2, -59.2, boardT);
+          this.py =
+            this.pz <= -60.1
+              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz + 65.2) / 5.1, 0, 1) * 1.15
+              : runwayY + 1.3;
+          this.visualPy = this.py;
+          this.yaw = Math.PI;
+          this.inPlane = boardT >= 0.96;
+        } else {
+          if (this.lastBoardingAudioStage !== 'takeoff') {
+            this.lastBoardingAudioStage = 'takeoff';
+            gameAudio.playPilotAnnouncement('takeoff');
+            gameAudio.playPlaneTakeoffAndEngine();
+          }
+          if (this.boardingStairRig) this.boardingStairRig.visible = false;
+          this.setCargoPlaneRampOpen?.(false);
+          this.inPlane = true;
+          const runT = THREE.MathUtils.clamp((bProg - 0.55) / 0.45, 0, 1);
+          const climbT = Math.max(0, (runT - 0.34) / 0.66);
+          this.planeX = 0;
+          this.planeZ = -52 + runT * runT * 112;
+          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.75) * 34;
+          this.planeRenderX = this.planeX;
+          this.planeRenderZ = this.planeZ;
+          this.cargoPlaneGroup.visible = true;
+          this.cargoPlaneGroup.position.set(0, this.planeY, this.planeZ);
+          this.cargoPlaneGroup.rotation.set(-Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.55) * 0.24, 0, 0);
+        }
+      } else {
+        if (this.matchPhase === 'plane' && this.planeProgress < 1) {
+          this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
+          this.planeX = this.planeStartX + (this.planeEndX - this.planeStartX) * this.planeProgress;
+          this.planeZ = this.planeStartZ + (this.planeEndZ - this.planeStartZ) * this.planeProgress;
+        }
+        this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 8, dt);
+        this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 8, dt);
+        this.cargoPlaneGroup.visible = this.matchPhase === 'plane' && this.planeProgress < 1;
+        if (this.cargoPlaneGroup.visible) {
+          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
+          this.cargoPlaneGroup.rotation.set(0, this.planeYaw, Math.sin(this.elapsedSec * 0.6) * 0.025);
+        }
       }
     }
 
     if (this.cargoPlaneGroup.visible) {
       this.planeContrailAccum += dt;
-      if (this.planeContrailAccum >= 0.14) {
+      if (this.planeContrailAccum >= 0.14 && this.matchPhase === 'plane') {
         this.planeContrailAccum = 0;
         const wingCos = Math.cos(this.planeYaw);
         const wingSin = Math.sin(this.planeYaw);
@@ -7018,6 +7661,8 @@ export class GameEngine {
           this.py = this.walkSurfaceHeightAt(this.px, this.pz);
           this.yaw = -Math.PI / 2;
           this.localRig.root.visible = this.perspective === 'tpp';
+          this.localDeathProgress = 0;
+          this.localRig.setDeadState?.(false);
           this.localRig.setKnockState(false);
         }
       }
@@ -7059,7 +7704,37 @@ export class GameEngine {
       this.continuousHealAccum = 0;
     }
 
-    if (this.inPlane) {
+    if (this.matchPhase === 'boarding') {
+      const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+      const boardingVisible = !this.inPlane && bProg < 0.52;
+      this.localRig.root.visible = boardingVisible;
+      if (boardingVisible) {
+        this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
+        this.localRig.setSkydivingState(false, false);
+        this.localRig.setPosture('stand');
+        this.localRig.setJumpState?.(false, 0);
+        this.localRig.root.position.set(this.px, this.visualPy, this.pz);
+        this.localRig.root.rotation.y = this.yaw + Math.PI;
+        this.localRig.animateStride(0.72, this.elapsedSec);
+        this.glbController?.update(dt, {
+          speedNorm: 0.72,
+          isShooting: false,
+          posture: 'stand',
+          knocked: false,
+          parachuting: false,
+          freefalling: false,
+          swimming: false,
+          seated: false,
+          peekLean: 0,
+          lobbyStance: false,
+          timeSec: this.elapsedSec,
+          activeEmote: null,
+          emotePhaseSec: 0,
+          airborne: false,
+          landingImpact: 0,
+        });
+      }
+    } else if (this.inPlane) {
       this.px = this.planeX;
       this.py = this.planeY;
       this.pz = this.planeZ;
@@ -7120,7 +7795,7 @@ export class GameEngine {
       }
       if (
         Math.abs(this.vehicleSpeed) > 4.2 &&
-        (this.modeVariant === 'training' || (this.matchPhase !== 'warmup' && this.matchPhase !== 'boarding'))
+        (this.modeVariant === 'training' || this.matchPhase !== 'warmup')
       ) {
         const hitDmg = Math.round(44 + Math.abs(this.vehicleSpeed) * 3.2);
         if (this.isOffline) {
@@ -7248,6 +7923,7 @@ export class GameEngine {
           this.pz = resolved.z;
         }
 
+        this.landingImpactSec = Math.max(0, this.landingImpactSec - dt);
         const floorY = this.walkSurfaceHeightAt(
           this.px,
           this.pz,
@@ -7269,6 +7945,9 @@ export class GameEngine {
             this.py = this.walkSurfaceHeightAt(this.px, this.pz, floorY);
             this.visualPy = this.py;
             this.parachuting = false;
+            this.wasAirborne = false;
+            this.landingImpactSec = 0.28;
+            gameAudio.playLandingThud(true);
             this.localRig.setParachuteOpen(false);
             this.localRig.setSkydivingState(false, false);
             for (let d = 0; d < 6; d++) {
@@ -7298,6 +7977,34 @@ export class GameEngine {
         }
       }
 
+      const currentFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+      const airborneNow =
+        !this.freefalling &&
+        !this.parachuting &&
+        !this.vaultState &&
+        this.py > currentFloorY + 0.14;
+      if (this.wasAirborne && !airborneNow && this.py <= currentFloorY + 0.08) {
+        this.landingImpactSec = 0.24;
+        gameAudio.playLandingThud(false);
+        for (let d = 0; d < 4; d++) {
+          const ang = (d / 4) * Math.PI * 2 + 0.4;
+          this.spawnDustPuff(
+            this.px + Math.cos(ang) * 0.35,
+            currentFloorY + 0.15,
+            this.pz + Math.sin(ang) * 0.35,
+            1.1,
+            0.55,
+            0.32,
+            0xcbd5e1,
+            Math.cos(ang) * 0.9,
+            0.4,
+            Math.sin(ang) * 0.9
+          );
+        }
+      }
+      this.wasAirborne = airborneNow;
+      const landImpactNorm = THREE.MathUtils.clamp(this.landingImpactSec / 0.24, 0, 1);
+
       const zoomedScopeOverlay =
         this.scoped &&
         !this.cantedActive &&
@@ -7309,10 +8016,11 @@ export class GameEngine {
       this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
       this.localRig.setSkydivingState(this.freefalling, this.parachuting);
       this.localRig.setPosture(this.posture);
+      this.localRig.setJumpState?.(airborneNow, landImpactNorm);
       this.localRig.root.position.set(this.px, this.visualPy, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
       this.localRig.root.scale.setScalar(1);
-      const strideSpeedNorm = this.knocked ? len * 0.5 : len;
+      const strideSpeedNorm = airborneNow ? 0 : this.knocked ? len * 0.5 : len;
       const isFiringNow =
         (this.mouseDownLeft || this.mobileFiring) &&
         !this.knocked &&
@@ -7341,7 +8049,9 @@ export class GameEngine {
       }
       this.localRig.animateStride(strideSpeedNorm, this.elapsedSec);
       const glbSpeedNorm =
-        this.freefalling || this.parachuting
+        airborneNow
+          ? 0
+          : this.freefalling || this.parachuting
           ? 0.25
           : this.knocked || this.posture === 'prone'
           ? len * 0.35
@@ -7362,6 +8072,8 @@ export class GameEngine {
         timeSec: this.elapsedSec,
         activeEmote: this.activeEmote,
         emotePhaseSec: this.emoteElapsedSec,
+        airborne: airborneNow,
+        landingImpact: landImpactNorm,
         recoilZ: this.weaponSpringState.recoilZ,
         recoilPitch: this.weaponSpringState.recoilPitch,
         drawDrop: this.weaponSpringState.drawDrop,
@@ -7461,6 +8173,27 @@ export class GameEngine {
           }
         }
       }
+    } else {
+      // TDM 3-second Respawn Death Collapse Pose
+      this.localDeathProgress = Math.min(1, this.localDeathProgress + dt / 0.85);
+      this.localRig.root.visible = true;
+      this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
+      this.localRig.setDeadState?.(true, this.localDeathProgress);
+      this.glbController?.update(dt, {
+        speedNorm: 0,
+        isShooting: false,
+        posture: 'stand',
+        knocked: false,
+        dead: true,
+        deathProgress: this.localDeathProgress,
+        parachuting: false,
+        freefalling: false,
+        swimming: false,
+        seated: false,
+        peekLean: 0,
+        lobbyStance: false,
+        timeSec: this.elapsedSec,
+      });
     }
 
     // Revive Channel Progress (holding R / Interact button near knocked teammate)
@@ -7491,6 +8224,10 @@ export class GameEngine {
       }
     } else {
       this.reviveProgress = 0;
+    }
+
+    if (!this.alive && this.tdmRespawnSec <= 0) {
+      this.localDeathProgress = Math.min(1, this.localDeathProgress + dt / 0.85);
     }
 
     // Update non-driven vehicle meshes smoothly
@@ -7709,6 +8446,9 @@ export class GameEngine {
           bot.yaw = Math.atan2(dxw, dzw);
           continue;
         }
+        if (this.matchPhase === 'boarding') {
+          continue;
+        }
 
         const endgameAggro = this.aliveCount <= 14 || this.matchElapsedSec >= 540;
         if (endgameAggro && bot.campSpot) {
@@ -7875,13 +8615,6 @@ export class GameEngine {
             bot.targetZ = Math.max(-235, Math.min(235, bot.z + (Math.random() - 0.5) * 65));
           }
 
-          // Population-paced distant skirmish so 100P matches naturally span 10–14 minutes
-          const expectedAlive = Math.max(16, Math.round(98 - (this.matchElapsedSec / 700) * 76));
-          if (!isTdm && this.aliveCount > Math.max(18, expectedAlive + 6) && dPlayer > 95 && Math.random() < dt * 0.004) {
-            this.damageOfflineBot(bot, 48, 'Skirmish', false, false);
-            if (!bot.alive) continue;
-          }
-
           // Enemy bots also loot nearby unclaimed Death Boxes, Vests, Helmets & Meds just like players!
           for (const item of this.lootMeshes.values()) {
             if (item.data.claimed || Math.hypot(item.data.x - bot.x, item.data.z - bot.z) >= 2.4) continue;
@@ -7957,7 +8690,8 @@ export class GameEngine {
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
               const botSpec = WEAPON_SPECS[bot.weapon];
-              bot.fireCooldownMs = Math.max(720, botSpec.fireRateMs * 5.6 + Math.random() * 680);
+              const earlySlow = !isTdm && this.matchElapsedSec < 180 ? 1.55 : 1.0;
+              bot.fireCooldownMs = Math.max(720, (botSpec.fireRateMs * 5.6 + Math.random() * 680) * earlySlow);
               const aimLen = Math.hypot(nearestBotEnemy.x - bot.x, nearestBotEnemy.y - bot.y, nearestBotEnemy.z - bot.z) || 1;
               if (dPlayer < 75) {
                 this.spawnTracer(
@@ -7971,7 +8705,8 @@ export class GameEngine {
                 );
                 this.registerGunfirePing(bot.id, bot.x, bot.z, true);
               }
-              if (Math.random() < 0.21) {
+              const botVsBotHitChance = !isTdm && this.matchElapsedSec < 180 ? 0.11 : 0.21;
+              if (Math.random() < botVsBotHitChance) {
                 const isBotHead = Math.random() < 0.14;
                 const res = resolveCombatDamage({
                   weaponDamage: botSpec.damage,
@@ -8252,7 +8987,7 @@ export class GameEngine {
       if (cLen > 0.25) {
         const hitDist = this.raycastWorldObstacle(headX, headY, headZ, cdx / cLen, cdy / cLen, cdz / cLen, cLen);
         if (hitDist < cLen) {
-          const minCamClearance = this.scoped ? 0.64 : 0.86;
+          const minCamClearance = this.scoped ? 0.14 : 0.18;
           const safeRatio = Math.max(Math.min(0.95, minCamClearance / cLen), (hitDist - 0.24) / cLen);
           desiredCamX = headX + cdx * safeRatio;
           desiredCamY = headY + cdy * safeRatio;
@@ -8270,7 +9005,17 @@ export class GameEngine {
       desiredCamY = minCamSurfaceY;
     }
 
-    if (this.inPlane) {
+    if (this.matchPhase === 'boarding') {
+      const runwayY = this.walkSurfaceHeightAt(0, -52);
+      const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+      if (bProg < 0.55) {
+        this.camera.position.set(7.4, runwayY + 3.4, -67.8);
+        this.camera.lookAt(0, runwayY + 1.55, -58.5);
+      } else {
+        this.camera.position.set(this.planeRenderX + 17.5, this.planeY + 3.8, this.planeRenderZ - 16.5);
+        this.camera.lookAt(this.planeRenderX, this.planeY + 1.4, this.planeRenderZ + 2);
+      }
+    } else if (this.inPlane) {
       this.camera.position.set(desiredCamX, desiredCamY, desiredCamZ);
       this.camera.lookAt(anchorX, anchorY + 1.2, anchorZ);
     } else {
@@ -8331,13 +9076,36 @@ export class GameEngine {
   }
 
   private spawnZoneAirDrop(stage: 1 | 2 | 3 | 4): void {
-    const ang = Math.random() * Math.PI * 2;
-    const rad = Math.random() * Math.max(15, this.nextZoneRadius * 0.55);
-    const x = THREE.MathUtils.clamp(this.nextZoneX + Math.cos(ang) * rad, -230, 230);
-    const z = THREE.MathUtils.clamp(this.nextZoneZ + Math.sin(ang) * rad, -230, 230);
-    const targetY = surfaceHeightAt(x, z);
+    let x = THREE.MathUtils.clamp(this.nextZoneX, -230, 230);
+    let z = THREE.MathUtils.clamp(this.nextZoneZ, -230, 230);
+    let targetY = surfaceHeightAt(x, z);
+    const minRadius = Math.max(18, this.nextZoneRadius * 0.18);
+    const maxRadius = Math.max(30, this.nextZoneRadius * 0.78);
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = minRadius + Math.random() * (maxRadius - minRadius);
+      const candX = THREE.MathUtils.clamp(this.nextZoneX + Math.cos(ang) * rad, -230, 230);
+      const candZ = THREE.MathUtils.clamp(this.nextZoneZ + Math.sin(ang) * rad, -230, 230);
+      const candY = surfaceHeightAt(candX, candZ);
+      if (candY < 0.45) continue;
+      const safe = this.resolveEntityCollisions(candX, candZ, candY, 1.4);
+      if (Math.hypot(safe.x - candX, safe.z - candZ) > 0.35) continue;
+      let tooClose = false;
+      for (const existing of this.airDropRigs.values()) {
+        if (Math.hypot(existing.state.x - candX, existing.state.z - candZ) < 65) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) {
+        x = candX;
+        z = candZ;
+        targetY = candY;
+        break;
+      }
+    }
     const state: AirDropState = {
-      id: `drop_z${stage}_${Date.now()}`,
+      id: `drop_z${stage}_${Date.now()}_${Math.floor(Math.random() * 999)}`,
       x,
       y: targetY + 95,
       z,
@@ -9147,6 +9915,16 @@ export class GameEngine {
     for (const slot of this.rigPool) {
       slot.glbBot?.dispose();
     }
+    for (const g of this.dyingGhosts) {
+      g.glbBot?.dispose();
+    }
+    this.dyingGhosts = [];
+    for (const sc of this.shellCasings) {
+      this.scene?.remove(sc.mesh);
+    }
+    this.shellCasings[0]?.mesh.geometry.dispose();
+    (this.shellCasings[0]?.mesh.material as THREE.Material | undefined)?.dispose();
+    this.shellCasings = [];
     this.glbController?.dispose();
     this.glbController = null;
     this.composer?.dispose();

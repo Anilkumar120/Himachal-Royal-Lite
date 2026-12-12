@@ -60,6 +60,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<ShopTab>(initialTab ?? 'level_path');
+  const [showAllLevels, setShowAllLevels] = useState(false);
   const [spinCount, setSpinCount] = useState<number>(1);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -325,8 +326,8 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-2 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-500/40 bg-slate-900 p-4 text-white shadow-2xl sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-2 sm:p-4">
+      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/55 border-t-amber-300/80 bg-slate-950 p-4 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:p-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
@@ -440,25 +441,56 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
         <div className="hr-scroll-thin mt-3 flex-1 overflow-y-auto pr-1">
           {/* TAB 1: LEVEL 1-100 PROGRESSION PATH */}
           {tab === 'level_path' && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-slate-900/95 px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                    Tier: {tier.name} · Level {user.level}/{MAX_LEVEL}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-300">
+                    Unlock free Himachal suits, helmets, coins, and Royal Pass Mythic skins every milestone.
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[10px] font-bold uppercase">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLevels(false)}
+                    className={`rounded-md px-2.5 py-1 ${
+                      !showAllLevels ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Milestones
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLevels(true)}
+                    className={`rounded-md px-2.5 py-1 ${
+                      showAllLevels ? 'bg-amber-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    All 100
+                  </button>
+                </div>
+              </div>
+
               {milestones.map((m) => {
                 const reached = user.level >= m.level;
                 const isImportant =
                   m.level === 1 || m.level % 5 === 0 || Boolean(m.skinId || m.passSkinId);
-                if (!isImportant && Math.abs(m.level - user.level) > 3) return null;
+                if (!showAllLevels && !isImportant && Math.abs(m.level - user.level) > 3) return null;
                 return (
                   <div
                     key={m.level}
                     className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 sm:flex-row sm:items-center ${
                       reached
-                        ? 'border-emerald-500/40 bg-emerald-950/25'
-                        : 'border-slate-800 bg-slate-950/60'
+                        ? 'border-emerald-500/45 bg-emerald-950/30'
+                        : 'border-slate-800 bg-slate-950/80'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <div
-                        className={`flex h-9 w-12 items-center justify-center rounded-lg text-xs font-black ${
-                          reached ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                        className={`flex h-9 w-12 shrink-0 items-center justify-center rounded-lg text-xs font-black ${
+                          reached ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-200'
                         }`}
                       >
                         Lv.{m.level}
@@ -478,13 +510,13 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`self-start rounded-md px-2 py-0.5 text-[10px] font-bold uppercase sm:self-center ${
+                      className={`self-start rounded-md px-2.5 py-0.5 text-[10px] font-bold uppercase sm:self-center ${
                         reached
                           ? 'bg-emerald-500/20 text-emerald-300'
                           : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      {reached ? 'Unlocked' : 'Locked'}
+                      {reached ? 'Unlocked' : `Reach Lv.${m.level}`}
                     </span>
                   </div>
                 );
@@ -495,12 +527,15 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           {/* TAB 2: ROYAL PASS */}
           {tab === 'royal_pass' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-amber-500/40 bg-slate-950/80 p-4">
+              <div className="rounded-xl border border-amber-400/55 border-t-amber-300/80 bg-gradient-to-r from-amber-500/15 via-slate-900 to-slate-950 p-4 shadow-xl">
                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                   <div>
-                    <div className="flex items-center gap-2 text-base font-black text-amber-300">
+                    <div className="flex flex-wrap items-center gap-2 text-base font-black text-amber-300">
                       <Trophy className="h-5 w-5" />
-                      Himachal Elite Royal Pass (S1)
+                      <span>Himachal Elite Royal Pass (S1)</span>
+                      <span className="rounded border border-amber-400/60 bg-slate-950/85 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200">
+                        {user.royalPassUnlocked ? 'Elite Unlocked' : 'Free Track Active'}
+                      </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-300">
                       Unlock with {ROYAL_PASS_COST.toLocaleString()} Coins. Includes Mythic RP Suits, Drop Plane Finishes, Spiti AWM, Helmets, and Phoenix Parachutes across Levels 1–100!
@@ -528,30 +563,66 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                 {ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'pass').map((skin) => {
                   const owned = unlockedSet.has(skin.id);
                   const isEq = equipped[skin.category] === skin.id;
+                  const catLabel =
+                    skin.category === 'outfit'
+                      ? 'Suit'
+                      : skin.category === 'gun'
+                      ? 'Weapon'
+                      : skin.category === 'parachute'
+                      ? 'Parachute'
+                      : skin.category === 'plane'
+                      ? 'Plane'
+                      : skin.category === 'helmet'
+                      ? 'Helmet'
+                      : skin.category === 'xsuit'
+                      ? 'X-Suit'
+                      : skin.category === 'cap'
+                      ? 'Headgear'
+                      : skin.category === 'pants'
+                      ? 'Pants'
+                      : 'Backpack';
                   return (
                     <div
                       key={skin.id}
-                      className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5"
+                      className={`flex items-center justify-between gap-2.5 rounded-xl border p-2.5 transition ${
+                        isEq
+                          ? 'border-emerald-400/75 bg-emerald-950/30 shadow-lg'
+                          : owned
+                            ? 'border-amber-400/50 bg-slate-900/95'
+                            : 'border-slate-700/80 bg-slate-900/90'
+                      }`}
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <SkinItemIcon skin={skin} className="h-11 w-11 shrink-0" />
                         <div className="min-w-0">
                           <div className="truncate text-xs font-bold text-white">{skin.name}</div>
-                          <div className="text-[10px] text-amber-300">
-                            {skin.rarity} · RP Lv.{skin.unlockLevel ?? 1}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-amber-300">
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.2 font-black uppercase text-[8.5px] text-amber-200">
+                              Elite RP
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.2 font-bold uppercase text-[8.5px] text-sky-300">
+                              {catLabel}
+                            </span>
+                            <span className="font-semibold text-slate-300">
+                              Lv.{skin.unlockLevel ?? 1}
+                            </span>
                           </div>
                         </div>
                       </div>
-                      {owned && (
+                      {owned ? (
                         <button
                           type="button"
                           onClick={() => onEquipSlotSkin(skin.category, skin.id)}
                           className={`shrink-0 rounded-lg px-2.5 py-1 text-[10px] font-bold uppercase ${
-                            isEq ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-amber-300'
+                            isEq ? 'bg-emerald-500 text-slate-950' : 'border border-amber-400/50 bg-slate-800 text-amber-300 hover:bg-slate-700'
                           }`}
                         >
                           {isEq ? 'Equipped' : 'Equip'}
                         </button>
+                      ) : (
+                        <span className="shrink-0 rounded-md border border-slate-700 bg-slate-950/80 px-2 py-0.5 text-[9.5px] font-bold uppercase text-slate-400">
+                          {user.royalPassUnlocked ? `Lv.${skin.unlockLevel ?? 1}` : 'RP Lock'}
+                        </span>
                       )}
                     </div>
                   );

@@ -1359,12 +1359,28 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Match Phase Banners: 45s Warmup -> Direct C-130 Plane Flight -> 1400m Jump -> Parachute */}
+      {/* Match Phase Banners: 45s Warmup -> 10s Stair-Lift Boarding -> C-130 Takeoff -> 1400m Jump -> Parachute */}
       {hud.matchPhase === 'warmup' && (
         <div className="pointer-events-none fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
           <div className="flex items-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-xl">
             <Plane className="h-3.5 w-3.5 text-amber-400" />
-            <span>Warmup · Takeoff in {hud.phaseCountdownSec}s</span>
+            <span>Warmup · Boarding in {hud.phaseCountdownSec}s</span>
+          </div>
+        </div>
+      )}
+
+      {hud.matchPhase === 'boarding' && (
+        <div className="pointer-events-none fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
+          <div className="flex flex-col items-center rounded-lg border border-sky-400/80 bg-slate-950/95 px-4 py-1.5 text-center shadow-2xl">
+            <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-300">
+              <Plane className="h-3.5 w-3.5 text-sky-400" />
+              <span>C-130J Stair-Lift Boarding · Takeoff in {hud.phaseCountdownSec}s</span>
+            </div>
+            <div className="text-[10px] font-bold uppercase tracking-wide text-sky-300">
+              {hud.phaseCountdownSec > 4
+                ? 'Ascend Escalator into Cargo Hold · Pilot PA Active'
+                : 'Rear Ramp Locked · Full Throttle Runway Takeoff'}
+            </div>
           </div>
         </div>
       )}
