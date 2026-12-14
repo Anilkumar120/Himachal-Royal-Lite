@@ -514,12 +514,19 @@ export function computeRankTier(score: number): RankTierInfo {
 }
 
 export type EmoteId =
+  | 'backflip_gun'
   | 'salute'
   | 'victory_dance'
   | 'clap'
   | 'wave'
   | 'flex'
-  | 'pushups';
+  | 'pushups'
+  | 'penguin_glide'
+  | 'frost_crown'
+  | 'snowboard_shred'
+  | 'blizzard_howl'
+  | 'blade_katana'
+  | 'champion_mvp';
 
 export interface EmoteSpec {
   id: EmoteId;
@@ -527,9 +534,17 @@ export interface EmoteSpec {
   shortLabel: string;
   durationSec: number;
   accentHex: string;
+  isNew41?: boolean;
 }
 
 export const EMOTE_CATALOG: EmoteSpec[] = [
+  { id: 'backflip_gun', name: '4.1 Gun Backflip', shortLabel: 'Backflip', durationSec: 2.6, accentHex: '#f97316', isNew41: true },
+  { id: 'penguin_glide', name: '4.1 Penguin Glide', shortLabel: 'Penguin', durationSec: 3.4, accentHex: '#38bdf8', isNew41: true },
+  { id: 'frost_crown', name: '4.1 Frost Throne', shortLabel: 'Frost King', durationSec: 3.2, accentHex: '#60a5fa', isNew41: true },
+  { id: 'snowboard_shred', name: '4.1 Alpine Shred', shortLabel: 'Shred', durationSec: 3.0, accentHex: '#22d3ee', isNew41: true },
+  { id: 'blizzard_howl', name: '4.1 Yeti Howl', shortLabel: 'Yeti Roar', durationSec: 2.6, accentHex: '#a78bfa', isNew41: true },
+  { id: 'blade_katana', name: '4.1 Blade Flourish', shortLabel: 'Katana', durationSec: 2.8, accentHex: '#f43f5e', isNew41: true },
+  { id: 'champion_mvp', name: '4.1 MVP Trophy', shortLabel: 'MVP', durationSec: 3.4, accentHex: '#fbbf24', isNew41: true },
   { id: 'salute', name: 'Tactical Salute', shortLabel: 'Salute', durationSec: 2.2, accentHex: '#f59e0b' },
   { id: 'victory_dance', name: 'Pahadi Bhangra', shortLabel: 'Dance', durationSec: 3.2, accentHex: '#22c55e' },
   { id: 'clap', name: 'Bravo Clap', shortLabel: 'Clap', durationSec: 2.4, accentHex: '#38bdf8' },
@@ -1060,10 +1075,10 @@ export const PET_CATALOG: PetSpec[] = [
   {
     id: 'snow_leopard',
     name: 'Snow Leopard Cub',
-    glbModel: 'Fox.glb',
-    tagline: 'Loyal 3D Himalayan cub companion (Fox.glb) with agile run & jump.',
+    glbModel: 'SnowLeopardCub.3d',
+    tagline: 'Sculpted 3D Himalayan cub companion with rosette fur coat, blinking eyes & agile pounce.',
     abilities: ['Spot nearby enemy footprints', 'Cheer emote on victory'],
-    animations: ['Idle', 'Run', 'Jump', 'Sleep'],
+    animations: ['Idle', 'Run', 'Jump', 'Dance'],
     variants: [
       { id: 'snow', label: 'Snow', bodyHex: 0xe2e8f0, scarfHex: 0x1d4ed8, accentHex: 0x38bdf8, cssColor: '#e2e8f0' },
       { id: 'amber', label: 'Amber', bodyHex: 0xf59e0b, scarfHex: 0xb91c1c, accentHex: 0xfde047, cssColor: '#f59e0b' },
@@ -2869,6 +2884,7 @@ export interface RemoteActorState {
   alive: boolean;
   knocked: boolean;
   bleedHp: number;
+  freefalling?: boolean;
   parachuting: boolean;
   inPlane: boolean;
   posture: PlayerPosture;

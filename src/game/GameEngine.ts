@@ -6,13 +6,22 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  AIRSTRIP_CENTER_X,
+  AIRSTRIP_ELEVATION,
+  AIRSTRIP_END_Z,
+  AIRSTRIP_PLANE_Z,
+  PARACHUTE_AUTO_OPEN_WORLD_AGL,
+  SKY_DISPLAY_MAX_ALT_M,
+  SKY_WORLD_CEILING_AGL,
   WATER_LEVEL,
   createPlaneRoute,
+  evaluatePlaneTransform,
   PLANE_FLIGHT_METERS,
   getDistrictAt,
   groundHeightAt,
   riverCenterXAtZ,
   surfaceHeightAt,
+  type PlaneRouteSpec,
 } from '../shared/terrainMath.ts';
 import {
   buildFallbackWeather,
@@ -151,6 +160,8 @@ export interface HudSnapshot {
   inPlane: boolean;
   freefalling: boolean;
   canOpenParachute: boolean;
+  skydivingSpeedKmh: number;
+  skydivingPitchMode: 'dive' | 'glide' | 'chute_dive' | 'chute_glide' | 'flare';
   posture: PlayerPosture;
   planeX: number;
   planeZ: number;
@@ -332,6 +343,7 @@ interface ActiveExplosionEffect {
 }
 
 interface LocalBotState extends RemoteActorState {
+  freefalling?: boolean;
   targetX: number;
   targetZ: number;
   fireCooldownMs: number;
@@ -450,6 +462,15 @@ export class GameEngine {
   private cargoPropellers: THREE.Object3D[] = [];
   private setCargoPlaneSkin: ((skinId?: string) => void) | null = null;
   private setCargoPlaneRampOpen: ((open: boolean) => void) | null = null;
+  private updateCargoPlaneKinematics:
+    | ((
+        dt: number,
+        boardingDoorOpen: boolean,
+        rampOpen: boolean,
+        gearDeploy: number,
+        wheelSpinRad: number
+      ) => void)
+    | null = null;
   private boardingStairRig: THREE.Group | null = null;
   private boardingStairTreads: THREE.Mesh[] = [];
   private lastBoardingAudioStage: 'none' | 'boarding' | 'takeoff' | 'jump_zone' = 'none';
@@ -469,6 +490,8 @@ export class GameEngine {
   private snowPositions!: Float32Array;
   private rainLines: THREE.LineSegments | null = null;
   private rainPositions!: Float32Array;
+  private skyWindLines: THREE.LineSegments | null = null;
+  private skyWindPositions!: Float32Array;
   private liveWeather: LiveWeatherState = buildFallbackWeather('Shimla');
   private nightMixCur = this.liveWeather.isNight ? 1 : 0;
   private overcastCur = 0;
@@ -552,6 +575,9 @@ export class GameEngine {
   private dyingGhosts: DyingGhostSlot[] = [];
   private lastAliveMap = new Map<string, RemoteActorState>();
   private _nearestSortBuf: Array<{ actor: RemoteActorState; distSq: number }> = [];
+  private readonly _aliveIdsNow = new Set<string>();
+  private readonly _activeRigIdsNow = new Set<string>();
+  private readonly _teammateSlotMap = new Map<string, number>();
   private vehicleMeshes = new Map<
     string,
     { rig: VehicleRig; state: VehicleState; speed: number; steer: number; flyAltVel: number }
@@ -579,6 +605,7 @@ export class GameEngine {
   private lastRenderMs = performance.now();
   private elapsedSec = 0;
   private matchElapsedSec = 0;
+  private suddenDeathTimerSec = 0;
   private hudSyncAccum = 0;
   private netSyncAccum = 0;
   private hitstopSec = 0;
@@ -626,6 +653,7 @@ export class GameEngine {
   private matchPhase: MatchPhase = 'warmup';
   private phaseTimerSec = WARMUP_SEC;
   private planeProgress = 0;
+  private planeRouteSpec: PlaneRouteSpec = createPlaneRoute();
   private planeStartX = -220;
   private planeStartZ = 220;
   private planeEndX = 220;
@@ -637,6 +665,9 @@ export class GameEngine {
   private planeRenderZ = 220;
   private planeContrailAccum = 0;
   private planeYaw = 0;
+  private planePitch = 0;
+  private planeRoll = 0;
+  private planeApproachFactor = 1;
   private playersInPlane = 0;
   private inPlane = false;
   private localJumpedFromPlane = false;
@@ -658,11 +689,24 @@ export class GameEngine {
   private visualPy = 8;
   private pz = -12;
   private vy = 0;
+  private groundVx = 0;
+  private groundVz = 0;
+  private sprintDustAccum = 0;
+  private horizVx = 0;
+  private horizVz = 0;
+  private landingRollVx = 0;
+  private landingRollVz = 0;
+  private freefallDiveFactor = 0;
+  private skySteerBank = 0;
+  private chuteOpenSec = 0;
+  private skydivingSpeedKmh = 0;
+  private skydivingPitchMode: 'dive' | 'glide' | 'chute_dive' | 'chute_glide' | 'flare' = 'glide';
   private yaw = 0;
   private pitch = -0.18;
   private parachuting = false;
   private wasAirborne = false;
   private landingImpactSec = 0;
+  private landingFlipSec = 0;
   private posture: PlayerPosture = 'stand';
   private isSwimming = false;
   private activeVehicleId: string | null = null;
@@ -1093,6 +1137,7 @@ export class GameEngine {
 
     this.initSnowSystem(isLite);
     this.initRainSystem(isLite);
+    this.initSkyWindSystem(isLite);
     this.updateWeatherAtmosphere(10);
     this.initWildlife();
 
@@ -1101,6 +1146,7 @@ export class GameEngine {
     this.cargoPropellers = planeRig.propellers;
     this.setCargoPlaneSkin = planeRig.setPlaneSkin;
     this.setCargoPlaneRampOpen = planeRig.setRampOpen;
+    this.updateCargoPlaneKinematics = planeRig.updateKinematics;
     this.setCargoPlaneSkin(this.localEquippedSkins.plane);
     this.cargoPlaneGroup.visible = false;
     this.scene.add(this.cargoPlaneGroup);
@@ -1275,7 +1321,24 @@ export class GameEngine {
     const campTentMat = new THREE.MeshStandardMaterial({ color: 0x3f4e32, roughness: 0.9, metalness: 0.04 });
     const campWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c3d24, roughness: 0.86, metalness: 0.04 });
     const campCrateMat = new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.68, metalness: 0.18 });
-    const campStoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92, metalness: 0.05 });
+    const campStoneMat = new THREE.MeshStandardMaterial({
+      color: 0xd1d5db,
+      map: this.textures.graniteRock,
+      normalMap: this.textures.rockNormal,
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughness: 0.9,
+      metalness: 0.06,
+    });
+    const campStoneGeo = new THREE.IcosahedronGeometry(0.19, 1);
+    const campStonePos = campStoneGeo.attributes.position;
+    for (let si = 0; si < campStonePos.count; si++) {
+      const sx = campStonePos.getX(si);
+      const sy = campStonePos.getY(si);
+      const sz = campStonePos.getZ(si);
+      const crag = 1 + Math.sin(sx * 18 + sz * 14) * 0.16;
+      campStonePos.setXYZ(si, sx * crag, (sy < -0.05 ? -0.05 + (sy + 0.05) * 0.25 : sy) * crag, sz * crag);
+    }
+    campStoneGeo.computeVertexNormals();
 
     // 1. Tactical Olive Mountain Ridge Tent (set back clear of right-side Missions UI)
     const tentGroup = new THREE.Group();
@@ -1304,9 +1367,10 @@ export class GameEngine {
     fireGroup.position.set(4.25, -0.04, 2.15);
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2;
-      const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), campStoneMat);
-      stone.position.set(Math.cos(a) * 0.52, 0.08, Math.sin(a) * 0.52);
-      stone.scale.set(1.1, 0.65, 1.0);
+      const stone = new THREE.Mesh(campStoneGeo, campStoneMat);
+      stone.position.set(Math.cos(a) * 0.52, 0.07, Math.sin(a) * 0.52);
+      stone.rotation.set((i % 3) * 0.25, a + 0.6, (i % 2) * 0.2);
+      stone.scale.set(1.18, 0.68, 0.95 + (i % 3) * 0.12);
       fireGroup.add(stone);
     }
     for (let i = 0; i < 3; i++) {
@@ -1461,6 +1525,8 @@ export class GameEngine {
 
     if (!this.isSoftwareGl) {
       this.initPostProcessing(width, height);
+      // Pre-compile scene shaders once to eliminate runtime frame hitching
+      this.renderer.compile(this.scene, this.camera);
     }
   }
 
@@ -1472,9 +1538,9 @@ export class GameEngine {
     composer.addPass(new RenderPass(this.scene, this.camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.08,
-      0.22,
-      1.85
+      0.16,
+      0.3,
+      1.25
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -1531,6 +1597,35 @@ export class GameEngine {
     this.rainLines.visible = false;
     this.rainLines.frustumCulled = false;
     this.scene.add(this.rainLines);
+  }
+
+  private initSkyWindSystem(isLite: boolean): void {
+    const count = isLite ? 32 : 56;
+    this.skyWindPositions = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const sx = (Math.random() - 0.5) * 22;
+      const sy = (Math.random() - 0.5) * 18;
+      const sz = (Math.random() - 0.5) * 22;
+      const b = i * 6;
+      this.skyWindPositions[b] = sx;
+      this.skyWindPositions[b + 1] = sy;
+      this.skyWindPositions[b + 2] = sz;
+      this.skyWindPositions[b + 3] = sx;
+      this.skyWindPositions[b + 4] = sy - 3.6;
+      this.skyWindPositions[b + 5] = sz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.skyWindPositions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.skyWindLines = new THREE.LineSegments(geo, mat);
+    this.skyWindLines.visible = false;
+    this.skyWindLines.frustumCulled = false;
+    this.scene.add(this.skyWindLines);
   }
 
   public setWeather(next: LiveWeatherState): void {
@@ -1637,18 +1732,18 @@ export class GameEngine {
     _daySunCol.setHex(targetTwilight > 0.2 ? 0xffd09b : 0xfff0d6).lerp(_nightMoonCol, this.nightMixCur);
     this.sunLight.color.lerp(_daySunCol, Math.min(1, dt * 2.5));
 
-    const daySunInt = isStorm ? 0.56 : isRain ? 0.68 : isCloudy ? 0.98 : isFog ? 0.82 : 1.56;
-    const nightMoonInt = isRain ? 0.36 : 0.50;
+    const daySunInt = isStorm ? 0.62 : isRain ? 0.78 : isCloudy ? 1.12 : isFog ? 0.92 : 1.82;
+    const nightMoonInt = isRain ? 0.36 : 0.52;
     const targetSunInt = THREE.MathUtils.lerp(daySunInt, nightMoonInt, this.nightMixCur) + this.lightningFlash * 1.4;
     this.sunLight.intensity = THREE.MathUtils.damp(this.sunLight.intensity, targetSunInt, 4.0, dt);
 
     _dayHemiSky
-      .setHex(isRain ? 0x738599 : isCloudy ? 0x9fb2c7 : 0xb2d4f4)
+      .setHex(isRain ? 0x738599 : isCloudy ? 0x9fb2c7 : 0xaacbeb)
       .lerp(_nightHemiSky, this.nightMixCur);
     this.hemiLight.color.lerp(_dayHemiSky, Math.min(1, dt * 2.5));
-    _dayHemiGround.setHex(0x3f3829).lerp(_nightHemiGround, this.nightMixCur);
+    _dayHemiGround.setHex(0x3a3428).lerp(_nightHemiGround, this.nightMixCur);
     this.hemiLight.groundColor.lerp(_dayHemiGround, Math.min(1, dt * 2.5));
-    const targetHemiInt = THREE.MathUtils.lerp(isRain ? 0.74 : 0.68, 0.48, this.nightMixCur) + this.lightningFlash * 0.45;
+    const targetHemiInt = THREE.MathUtils.lerp(isRain ? 0.64 : 0.54, 0.42, this.nightMixCur) + this.lightningFlash * 0.45;
     this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemiInt, 4.0, dt);
 
     if (this.skyDomeMesh) {
@@ -1706,18 +1801,18 @@ export class GameEngine {
       pos.setY(i, y);
       this.terrainHeights[i] = y;
 
-      if (y < 0.8) {
-        col.setRGB(0.45, 0.42, 0.35);
+      if (y < 0.85) {
+        col.setRGB(0.36, 0.34, 0.29);
       } else if (y > 27 || (z < -115 && y > 18.2)) {
-        col.setRGB(0.86, 0.89, 0.93);
+        col.setRGB(0.84, 0.88, 0.92);
       } else if (y > 22) {
-        col.setRGB(0.36, 0.38, 0.4);
+        col.setRGB(0.32, 0.33, 0.35);
       } else if (z > 135 && y < 6) {
-        col.setRGB(0.26, 0.39, 0.19);
+        col.setRGB(0.24, 0.33, 0.18);
       } else if (z < -80) {
-        col.setRGB(0.16, 0.31, 0.15);
+        col.setRGB(0.16, 0.27, 0.15);
       } else {
-        col.setRGB(0.18, 0.36, 0.16);
+        col.setRGB(0.2, 0.31, 0.16);
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -1731,11 +1826,11 @@ export class GameEngine {
       vertexColors: true,
       map: this.textures.terrainDetail,
       normalMap: this.textures.terrainNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.92,
+      normalScale: new THREE.Vector2(0.72, 0.72),
+      roughness: 0.94,
       metalness: 0.02,
     });
-    mat.customProgramCacheKey = () => 'himachal_terrain_v2';
+    mat.customProgramCacheKey = () => 'himachal_terrain_v3';
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = `varying vec3 vTerPos;\nvarying vec3 vTerNorm;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
@@ -1753,14 +1848,17 @@ export class GameEngine {
         '#include <map_fragment>',
         `#include <map_fragment>
         float macroA = terNoise(vTerPos.xz * 0.055);
-        float strata = terNoise(vec2(vTerPos.y * 1.4, (vTerPos.x + vTerPos.z) * 0.18));
-        // Break up ground detail tiling naturally with earth & moss variance
-        vec3 soilTone = mix(vec3(0.84, 0.80, 0.72), vec3(1.08, 1.06, 0.98), macroA * 0.72 + strata * 0.28);
+        float microGrit = terNoise(vTerPos.xz * 0.42);
+        float strata = terNoise(vec2(vTerPos.y * 1.6, (vTerPos.x + vTerPos.z) * 0.22));
+        vec3 soilTone = mix(vec3(0.78, 0.74, 0.66), vec3(1.06, 1.04, 0.96), macroA * 0.62 + microGrit * 0.22 + strata * 0.16);
         diffuseColor.rgb *= soilTone;
-        // Exposed granite cliff faces on steep slopes (eliminates stretched green hills!)
-        float slopeRock = smoothstep(0.84, 0.56, vTerNorm.y);
-        vec3 cliffCol = mix(vec3(0.26, 0.25, 0.24), vec3(0.42, 0.40, 0.38), strata);
-        diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeRock * 0.86);`
+        // Wet darkened shoreline pebbles/silt near Beas river waterline
+        float wetBank = 1.0 - smoothstep(-0.2, 0.95, vTerPos.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.17, 0.15) * (0.85 + 0.3 * microGrit), wetBank * 0.68);
+        // Exposed granite cliff faces on steep slopes with natural strata
+        float slopeRock = smoothstep(0.84, 0.54, vTerNorm.y);
+        vec3 cliffCol = mix(vec3(0.22, 0.21, 0.20), vec3(0.39, 0.37, 0.35), strata * 0.65 + microGrit * 0.35);
+        diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeRock * 0.9);`
       );
     };
     this.terrainMesh = new THREE.Mesh(geo, mat);
@@ -1808,7 +1906,7 @@ export class GameEngine {
     this.activeScope = next.hudExtras.activeScope;
     if (this.renderer) {
       const bright = THREE.MathUtils.clamp(next.graphics.brightness / 100, 0.5, 1.5);
-      this.renderer.toneMappingExposure = 0.76 + bright * 0.22;
+      this.renderer.toneMappingExposure = 0.78 + bright * 0.22;
     }
     this.applyQualitySettings();
     if (!this.settings.peekEnabled) {
@@ -1834,7 +1932,12 @@ export class GameEngine {
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (this.scene) {
-      this.scene.fog = new THREE.FogExp2(this.fogColorCur.getHex(), this.fogDensityCur);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.copy(this.fogColorCur);
+        this.scene.fog.density = this.fogDensityCur;
+      } else {
+        this.scene.fog = new THREE.FogExp2(this.fogColorCur.getHex(), this.fogDensityCur);
+      }
     }
     if (this.sunLight) {
       this.sunLight.castShadow = shadowsOn;
@@ -2593,17 +2696,22 @@ export class GameEngine {
     const isClassicUnarmed = !isTdm && !isTraining;
 
     const route = params.planeRoute ?? createPlaneRoute();
+    this.planeRouteSpec = route;
     this.planeStartX = route.startX;
     this.planeStartZ = route.startZ;
     this.planeEndX = route.endX;
     this.planeEndZ = route.endZ;
     this.planeYaw = route.yaw;
     this.planeProgress = isTdm || isTraining ? 1 : 0;
-    this.planeX = route.startX;
-    this.planeY = 112;
-    this.planeZ = route.startZ;
-    this.planeRenderX = route.startX;
-    this.planeRenderZ = route.startZ;
+    const initPlane = evaluatePlaneTransform(route, this.planeProgress);
+    this.planeX = initPlane.x;
+    this.planeY = initPlane.y;
+    this.planeZ = initPlane.z;
+    this.planePitch = initPlane.pitch;
+    this.planeRoll = initPlane.roll;
+    this.planeApproachFactor = initPlane.approachFactor;
+    this.planeRenderX = initPlane.x;
+    this.planeRenderZ = initPlane.z;
     this.planeContrailAccum = 0;
 
     this.tdmBlueScore = 0;
@@ -2614,6 +2722,16 @@ export class GameEngine {
     this.markers = [];
     this.slideTimerSec = 0;
     this.autoSprinting = false;
+    this.groundVx = 0;
+    this.groundVz = 0;
+    this.sprintDustAccum = 0;
+    this.heldKeys.clear();
+    this.mobileMoveX = 0;
+    this.mobileMoveZ = 0;
+    this.mouseDownLeft = false;
+    this.mobileFiring = false;
+    this.dragLookActive = false;
+    this.revivingHeld = false;
     this.cantedActive = false;
     this.perspective = this.settings.hudExtras.viewPerspective;
     this.activeScope = this.settings.hudExtras.activeScope;
@@ -2623,6 +2741,8 @@ export class GameEngine {
     this.lastBoardingAudioStage = 'none';
     this.wasAirborne = false;
     this.landingImpactSec = 0;
+    this.landingFlipSec = 0;
+    this._teammateSlotMap.clear();
 
     if (isTdm || isTraining) {
       this.matchPhase = 'plane';
@@ -2677,6 +2797,16 @@ export class GameEngine {
     this.parachuting = false;
     this.posture = 'stand';
     this.vy = 0;
+    this.horizVx = 0;
+    this.horizVz = 0;
+    this.landingRollVx = 0;
+    this.landingRollVz = 0;
+    this.freefallDiveFactor = 0;
+    this.skySteerBank = 0;
+    this.chuteOpenSec = 0;
+    this.skydivingSpeedKmh = 0;
+    this.skydivingPitchMode = 'glide';
+    this.localRig.setSkydivingMotion?.(0, 0, 0);
     this.pitch = -0.06;
     this.activeVehicleId = null;
     this.activeSeatIndex = 0;
@@ -2801,6 +2931,7 @@ export class GameEngine {
     this.damageFlashSec = 0;
     this.lastLocalHealMs = 0;
     this.matchElapsedSec = 0;
+    this.suddenDeathTimerSec = 0;
     this.autoOpenedDoors.clear();
 
     for (const door of this.doors) {
@@ -2849,19 +2980,19 @@ export class GameEngine {
     this.bloodPools = [];
 
     if (this.matchPhase === 'boarding') {
-      const runwayY = this.walkSurfaceHeightAt(0, -52);
-      this.px = 0;
-      this.pz = -65.2;
-      this.py = this.walkSurfaceHeightAt(0, -65.2);
+      const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
+      this.px = AIRSTRIP_CENTER_X;
+      this.pz = AIRSTRIP_PLANE_Z - 13.2;
+      this.py = this.walkSurfaceHeightAt(this.px, this.pz);
       this.visualPy = this.py;
       this.yaw = Math.PI;
       this.cargoPlaneGroup.visible = true;
-      this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+      this.cargoPlaneGroup.position.set(AIRSTRIP_CENTER_X, runwayY + 2.05, AIRSTRIP_PLANE_Z);
       this.cargoPlaneGroup.rotation.set(0, 0, 0);
       this.setCargoPlaneRampOpen?.(true);
       if (this.boardingStairRig) {
         this.boardingStairRig.visible = true;
-        this.boardingStairRig.position.set(0, runwayY, -60.1);
+        this.boardingStairRig.position.set(AIRSTRIP_CENTER_X, runwayY, AIRSTRIP_PLANE_Z - 8.1);
       }
       this.lastBoardingAudioStage = 'boarding';
       gameAudio.playPilotAnnouncement('boarding');
@@ -2907,13 +3038,28 @@ export class GameEngine {
     this.emitHudNow();
   }
 
+  private resetMovementInputs(clearAutoSprint = true): void {
+    this.heldKeys.clear();
+    this.mouseDownLeft = false;
+    this.mobileFiring = false;
+    this.dragLookActive = false;
+    this.revivingHeld = false;
+    this.mobileMoveX = 0;
+    this.mobileMoveZ = 0;
+    this.groundVx = 0;
+    this.groundVz = 0;
+    this.landingRollVx = 0;
+    this.landingRollVz = 0;
+    this.slideTimerSec = 0;
+    if (clearAutoSprint) {
+      this.autoSprinting = false;
+    }
+  }
+
   public setMode(mode: 'title' | 'playing' | 'paused' | 'ended'): void {
     this.mode = mode;
     if (mode !== 'playing') {
-      this.heldKeys.clear();
-      this.mouseDownLeft = false;
-      this.mobileFiring = false;
-      this.revivingHeld = false;
+      this.resetMovementInputs(true);
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock();
       }
@@ -3913,11 +4059,17 @@ export class GameEngine {
       const isMate = i < teammateBots;
       const teamIdx = isMate ? 0 : Math.floor((i - teammateBots) / modeSpec.enemyTeamSize) + 1;
       const dz = HIMACHAL_DROP_ZONES[teamIdx % HIMACHAL_DROP_ZONES.length];
-      // Start all 100 fighters on Warmup Island around Sujanpur Chaugan Meadow (0, -12)
+      // Start bots in wider perimeter rings around Warmup Island so they never spawn crowding the player
       const warmAng = (i * 2.399) % (Math.PI * 2);
-      const warmDist = 5 + (i % 16) * 1.5;
-      const rawX = Math.cos(warmAng) * warmDist;
-      const rawZ = -12 + Math.sin(warmAng) * warmDist;
+      const warmDist = 9.5 + (i % 17) * 1.5;
+      let rawX = Math.cos(warmAng) * warmDist;
+      let rawZ = -12 + Math.sin(warmAng) * warmDist;
+      const dToPlayer = Math.hypot(rawX - this.px, rawZ - this.pz);
+      if (dToPlayer < 3.4) {
+        const pushAng = Math.atan2(rawZ - this.pz, rawX - this.px) || warmAng;
+        rawX = this.px + Math.cos(pushAng) * 3.6;
+        rawZ = this.pz + Math.sin(pushAng) * 3.6;
+      }
       const rawY = this.walkSurfaceHeightAt(rawX, rawZ);
       const safeWarm = this.resolveEntityCollisions(rawX, rawZ, rawY, 0.58);
       const sy = this.walkSurfaceHeightAt(safeWarm.x, safeWarm.z);
@@ -3947,6 +4099,7 @@ export class GameEngine {
         alive: true,
         knocked: false,
         bleedHp: 100,
+        freefalling: false,
         parachuting: false,
         inPlane: false,
         posture: 'stand',
@@ -3987,10 +4140,21 @@ export class GameEngine {
     this.planeStartZ = snapshot.planeStartZ;
     this.planeEndX = snapshot.planeEndX;
     this.planeEndZ = snapshot.planeEndZ;
+    this.planeRouteSpec = {
+      startX: snapshot.planeStartX,
+      startZ: snapshot.planeStartZ,
+      endX: snapshot.planeEndX,
+      endZ: snapshot.planeEndZ,
+      yaw: snapshot.planeYaw,
+    };
+    const netPlaneTr = evaluatePlaneTransform(this.planeRouteSpec, snapshot.planeProgress);
     this.planeX = snapshot.planeX;
     this.planeY = snapshot.planeY;
     this.planeZ = snapshot.planeZ;
     this.planeYaw = snapshot.planeYaw;
+    this.planePitch = netPlaneTr.pitch;
+    this.planeRoll = netPlaneTr.roll;
+    this.planeApproachFactor = netPlaneTr.approachFactor;
     this.playersInPlane = snapshot.playersInPlane;
     if (snapshot.jumpLeaderIds && snapshot.jumpLeaderIds[this.localTeamId]) {
       this.jumpLeaderId = snapshot.jumpLeaderIds[this.localTeamId];
@@ -4048,28 +4212,30 @@ export class GameEngine {
       }
     }
     if (prevPhase !== 'boarding' && snapshot.matchPhase === 'boarding') {
-      const runwayY = this.walkSurfaceHeightAt(0, -52);
+      const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
       this.phaseTimerSec = snapshot.phaseCountdownSec ?? BOARDING_SEC;
       this.lastBoardingAudioStage = 'boarding';
       this.cargoPlaneGroup.visible = true;
-      this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+      this.cargoPlaneGroup.position.set(AIRSTRIP_CENTER_X, runwayY + 2.05, AIRSTRIP_PLANE_Z);
       this.cargoPlaneGroup.rotation.set(0, 0, 0);
       this.setCargoPlaneRampOpen?.(true);
       if (this.boardingStairRig) {
         this.boardingStairRig.visible = true;
-        this.boardingStairRig.position.set(0, runwayY, -60.1);
+        this.boardingStairRig.position.set(AIRSTRIP_CENTER_X, runwayY, AIRSTRIP_PLANE_Z - 8.1);
       }
-      this.px = 0;
-      this.pz = -65.2;
-      this.py = this.walkSurfaceHeightAt(0, -65.2);
+      this.px = AIRSTRIP_CENTER_X;
+      this.pz = AIRSTRIP_PLANE_Z - 13.2;
+      this.py = this.walkSurfaceHeightAt(this.px, this.pz);
       this.visualPy = this.py;
       this.yaw = Math.PI;
       gameAudio.playPilotAnnouncement('boarding');
     }
     if (prevPhase !== 'plane' && snapshot.matchPhase === 'plane') {
-      this.planeRenderX = snapshot.planeX;
-      this.planeRenderZ = snapshot.planeZ;
-      this.cargoPlaneGroup.rotation.set(0, snapshot.planeYaw, 0);
+      this.planeRenderX = netPlaneTr.x;
+      this.planeRenderZ = netPlaneTr.z;
+      this.planeY = netPlaneTr.y;
+      this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
+      this.cargoPlaneGroup.rotation.set(netPlaneTr.pitch, netPlaneTr.yaw, netPlaneTr.roll);
       if (this.boardingStairRig) this.boardingStairRig.visible = false;
       this.setCargoPlaneRampOpen?.(false);
       if (this.lastBoardingAudioStage !== 'jump_zone') {
@@ -4113,8 +4279,8 @@ export class GameEngine {
       if (prevPhase !== 'plane' && snapshot.matchPhase === 'plane' && !this.localJumpedFromPlane && me.inPlane) {
         this.inPlane = true;
         this.planeEnteredAtSec = this.elapsedSec;
-        this.planeRenderX = snapshot.planeX;
-        this.planeRenderZ = snapshot.planeZ;
+        this.planeRenderX = netPlaneTr.x;
+        this.planeRenderZ = netPlaneTr.z;
         this.heldKeys.delete('Space');
         this.freefalling = false;
         this.parachuting = false;
@@ -4122,6 +4288,7 @@ export class GameEngine {
         this.localRig.root.visible = false;
         this.localRig.setParachuteOpen(false);
         this.localRig.setSkydivingState(false, false);
+        this.localRig.setSkydivingMotion?.(0, 0, 0);
         this.posture = 'stand';
         this.localRig.setPosture('stand');
       }
@@ -4135,6 +4302,10 @@ export class GameEngine {
         this.localJumpedFromPlane = true;
         this.freefalling = false;
         this.parachuting = true;
+        this.chuteOpenSec = 0;
+        this.vy = -8;
+        this.horizVx = Math.sin(this.planeYaw) * 10;
+        this.horizVz = Math.cos(this.planeYaw) * 10;
         this.px = THREE.MathUtils.clamp(this.planeX, -255, 255);
         this.py = this.planeY - 4;
         this.visualPy = this.py;
@@ -4142,6 +4313,7 @@ export class GameEngine {
         this.localRig.root.visible = true;
         this.localRig.setParachuteOpen(true);
         this.localRig.setSkydivingState(false, true);
+        gameAudio.playParachuteDeploy();
       }
     }
 
@@ -4263,7 +4435,7 @@ export class GameEngine {
     vy = 0.8,
     vz = 0
   ): void {
-    if (this.dustPuffs.length >= 90) {
+    if (this.dustPuffs.length >= 72) {
       const oldest = this.dustPuffs.shift();
       if (oldest) {
         this.scene.remove(oldest.sprite);
@@ -4539,6 +4711,54 @@ export class GameEngine {
     this.killWaves.push({ group, core, ring, life: 0.55, maxLife: 0.55 });
   }
 
+  private spawnEmoteVfx(accentHex: string, x: number, y: number, z: number): void {
+    const colHex = Number.parseInt(accentHex.replace('#', ''), 16) || 0xf59e0b;
+    const group = new THREE.Group();
+    group.position.set(x, y + 0.12, z);
+    const core = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.textures.vfxGlow,
+        color: colHex,
+        transparent: true,
+        opacity: 0.75,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    core.scale.set(1.2, 1.2, 1);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.28, 0.58, 24),
+      new THREE.MeshBasicMaterial({
+        color: colHex,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    group.add(core, ring);
+    this.scene.add(group);
+    this.killWaves.push({ group, core, ring, life: 0.65, maxLife: 0.65 });
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      this.spawnDustPuff(
+        x + Math.cos(ang) * 0.42,
+        y + 0.35 + (i % 2) * 0.35,
+        z + Math.sin(ang) * 0.42,
+        0.55,
+        0.75,
+        0.52,
+        colHex,
+        Math.cos(ang) * 0.45,
+        1.15 + Math.random() * 0.45,
+        Math.sin(ang) * 0.45
+      );
+    }
+  }
+
   private computeRelativeAngle(tx: number, tz: number): number {
     const dx = tx - this.px;
     const dz = tz - this.pz;
@@ -4572,8 +4792,13 @@ export class GameEngine {
   }
 
   public setMobileMove(x: number, z: number): void {
-    this.mobileMoveX = x;
-    this.mobileMoveZ = z;
+    const nx = Math.abs(x) < 0.05 ? 0 : THREE.MathUtils.clamp(x, -1, 1);
+    const nz = Math.abs(z) < 0.05 ? 0 : THREE.MathUtils.clamp(z, -1, 1);
+    if (this.autoSprinting && (nz > 0.25 || Math.hypot(nx, nz) > 0.35)) {
+      this.autoSprinting = false;
+    }
+    this.mobileMoveX = nx;
+    this.mobileMoveZ = nz;
   }
 
   public addMobileAim(dx: number, dy: number): void {
@@ -4589,7 +4814,8 @@ export class GameEngine {
         : 1;
     const baseSens = this.scoped ? 0.0028 * this.settings.scopeSensitivity : 0.0052 * this.settings.lookSensitivity;
     this.yaw -= dx * baseSens * scopeMult * accel;
-    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * baseSens * scopeMult, -0.78, 0.58);
+    const minPitch = this.freefalling ? -1.18 : -0.78;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * baseSens * scopeMult, minPitch, 0.58);
   }
 
   public setMobileFiring(firing: boolean): void {
@@ -4701,8 +4927,26 @@ export class GameEngine {
       this.freefalling ||
       this.parachuting ||
       this.knocked ||
-      this.activeVehicleId
+      this.activeVehicleId ||
+      this.isSwimming
     ) {
+      return;
+    }
+    const moveFwd =
+      (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
+      (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
+    const moveStrafe =
+      (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
+      (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
+    const isMovingNow =
+      Math.hypot(moveFwd, moveStrafe) > 0.08 ||
+      Math.hypot(this.mobileMoveX, this.mobileMoveZ) > 0.08 ||
+      this.autoSprinting ||
+      this.slideTimerSec > 0;
+    if (isMovingNow) {
+      if (active) {
+        this.targetPeekLean = 0;
+      }
       return;
     }
     const mode = this.settings.basic?.peekMode ?? (this.settings.peekMode === 'hold' ? 'hold' : 'tap');
@@ -4833,12 +5077,22 @@ export class GameEngine {
     this.py = this.planeY - 3.5;
     this.visualPy = this.py;
     this.pz = this.planeZ;
-    this.vy = -10;
+    this.vy = -6.5;
+    this.horizVx = Math.sin(this.planeYaw) * 18;
+    this.horizVz = Math.cos(this.planeYaw) * 18;
+    this.landingRollVx = 0;
+    this.landingRollVz = 0;
+    this.freefallDiveFactor = 0;
+    this.skySteerBank = 0;
+    this.chuteOpenSec = 0;
+    this.skydivingSpeedKmh = 95;
+    this.skydivingPitchMode = 'glide';
     this.posture = 'stand';
     this.localRig.setPosture('stand');
     this.localRig.root.visible = true;
     this.localRig.setParachuteOpen(false);
     this.localRig.setSkydivingState(true, false);
+    this.localRig.setSkydivingMotion?.(0, 0, 0);
     if (!this.isOffline) {
       this.callbacks.sendWsMessage?.({ type: 'plane:jump' });
     }
@@ -4982,9 +5236,13 @@ export class GameEngine {
     if (performance.now() - this.lastPlaneJumpMs < 380) return;
     this.freefalling = false;
     this.parachuting = true;
-    this.vy = -6;
+    this.chuteOpenSec = 0;
+    this.skydivingPitchMode = 'chute_glide';
+    gameAudio.playParachuteDeploy();
+    this.triggerHaptic(32, 'vehicle');
     this.localRig.setParachuteOpen(true);
     this.localRig.setSkydivingState(false, true);
+    this.localRig.setSkydivingMotion?.(this.freefallDiveFactor, this.skySteerBank, 0);
     this.emitHudNow();
   }
 
@@ -5028,19 +5286,39 @@ export class GameEngine {
     }
     const dirX = -Math.sin(this.yaw);
     const dirZ = -Math.cos(this.yaw);
-    const vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
+    let vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
+    if (!vaultTarget) {
+      let mf =
+        (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
+        (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
+      let ms =
+        (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
+        (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
+      if (Math.abs(this.mobileMoveX) > 0.08 || Math.abs(this.mobileMoveZ) > 0.08) {
+        ms = this.mobileMoveX;
+        mf = -this.mobileMoveZ;
+      }
+      const mLen = Math.hypot(mf, ms);
+      if (mLen > 0.1) {
+        const sinY = Math.sin(this.yaw);
+        const cosY = Math.cos(this.yaw);
+        const mvX = (-sinY * mf + cosY * ms) / mLen;
+        const mvZ = (-cosY * mf - sinY * ms) / mLen;
+        vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, mvX, mvZ);
+      }
+    }
     if (vaultTarget) {
       const endY = this.walkSurfaceHeightAt(vaultTarget.crossX, vaultTarget.crossZ, vaultTarget.crossY);
       this.vaultState = {
         startX: this.px,
         startY: this.py,
         startZ: this.pz,
-        peakY: Math.max(this.py + 0.9, vaultTarget.crossY + 0.16),
+        peakY: Math.max(this.py + 0.68, vaultTarget.crossY + 0.24),
         endX: vaultTarget.crossX,
         endY,
         endZ: vaultTarget.crossZ,
         t: 0,
-        dur: 0.36,
+        dur: 0.38,
       };
       this.vy = 0;
       gameAudio.playUiClick();
@@ -5135,10 +5413,24 @@ export class GameEngine {
     this.emoteRemainSec = spec.durationSec;
     this.emoteElapsedSec = 0;
     this.localRig?.setEmote?.(spec.id, 0);
-    gameAudio.playEmote();
+    gameAudio.playEmote(spec.id);
+    if (this.mode === 'title' && this.lobbyShowcaseGroup) {
+      const sp = this.lobbyShowcaseGroup.position;
+      this.spawnEmoteVfx(spec.accentHex, sp.x, sp.y + 0.095, sp.z);
+    } else if (this.mode === 'playing') {
+      this.spawnEmoteVfx(spec.accentHex, this.px, this.py, this.pz);
+    }
     if (this.mode === 'title' && this.lobbyPetRig) {
-      this.lobbyPetAction = spec.id === 'victory_dance' ? 'dance' : 'jump';
-      this.lobbyPetAnimUntil = this.elapsedSec + Math.min(2.2, spec.durationSec);
+      this.lobbyPetAction =
+        spec.id === 'victory_dance' ||
+        spec.id === 'penguin_glide' ||
+        spec.id === 'snowboard_shred' ||
+        spec.id === 'champion_mvp'
+          ? 'dance'
+          : spec.id === 'frost_crown'
+          ? 'love'
+          : 'jump';
+      this.lobbyPetAnimUntil = this.elapsedSec + Math.min(2.6, spec.durationSec);
     }
     this.emitHudNow();
   }
@@ -5924,12 +6216,26 @@ export class GameEngine {
       if (!this.glbController?.getMuzzleWorldPosition(_v1)) {
         this.localRig.muzzlePoint.getWorldPosition(_v1);
       }
-      if (p === 0 && !isSniperCategory(spec.category)) {
-        this.spawnShellCasing(
-          playerEyeX + cosY * 0.24,
-          playerEyeY - 0.08,
-          playerEyeZ - sinY * 0.24,
-          this.yaw
+      if (p === 0) {
+        if (!isSniperCategory(spec.category)) {
+          this.spawnShellCasing(
+            playerEyeX + cosY * 0.24,
+            playerEyeY - 0.08,
+            playerEyeZ - sinY * 0.24,
+            this.yaw
+          );
+        }
+        this.spawnDustPuff(
+          _v1.x,
+          _v1.y,
+          _v1.z,
+          0.34,
+          0.32,
+          0.26,
+          0xdbeafe,
+          _rayDir.x * 1.4,
+          0.45,
+          _rayDir.z * 1.4
         );
       }
       if (hitId) {
@@ -5955,9 +6261,9 @@ export class GameEngine {
         const hitX = _rayOrig.x + _rayDir.x * obstacleDist;
         const hitY = _rayOrig.y + _rayDir.y * obstacleDist;
         const hitZ = _rayOrig.z + _rayDir.z * obstacleDist;
-        this.spawnSparks(hitX, hitY, hitZ, 4);
+        this.spawnSparks(hitX, hitY, hitZ, 6);
         if (p === 0 && obstacleDist < 65) {
-          this.spawnDustPuff(hitX, hitY, hitZ, 0.56, 0.42, 0.48, 0xcbd5e1, 0, 0.75, 0);
+          this.spawnDustPuff(hitX, hitY, hitZ, 0.72, 0.48, 0.56, 0xcbd5e1, 0, 0.95, 0);
         }
       }
 
@@ -6418,7 +6724,7 @@ export class GameEngine {
       slot.rig.setParachuteOpen(false);
       slot.rig.setLobbyPose(true);
       slot.rig.setGearLevels(0, cid === 'survivor_classic' ? 3 : 0, 0, false);
-      slot.rig.setTeamMarker(true, false);
+      slot.rig.setTeamMarker(true, false, idx + 2);
       slot.rig.root.visible = true;
       slot.rig.root.position.set(px + off.x, py + off.y, pz + off.z);
       slot.rig.root.rotation.y = idx === 0 ? 0.18 : idx === 1 ? -0.18 : 0.28;
@@ -6440,6 +6746,111 @@ export class GameEngine {
     });
   }
 
+  private resolveActorSeparation(): void {
+    const minDist = 0.92;
+    const minDistSq = minDist * minDist;
+    const playerStanding =
+      this.alive &&
+      !this.inPlane &&
+      !this.freefalling &&
+      !this.parachuting &&
+      !this.activeVehicleId &&
+      !this.vaultState &&
+      this.matchPhase !== 'boarding';
+
+    if (this.isOffline) {
+      const bots = this.offlineBots;
+      const n = bots.length;
+      if (playerStanding) {
+        const playerIdleNow =
+          this.matchPhase === 'warmup' ||
+          Math.hypot(this.groundVx, this.groundVz) < 0.35;
+        for (let i = 0; i < n; i++) {
+          const b = bots[i];
+          if (!b.alive || b.inPlane || b.freefalling || b.parachuting || b.inVehicleId) continue;
+          if (Math.abs(b.y - this.py) > 1.7) continue;
+          let dx = this.px - b.x;
+          let dz = this.pz - b.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq >= minDistSq) continue;
+          const d = Math.sqrt(dSq);
+          if (d < 0.001) {
+            dx = Math.cos(i * 1.7);
+            dz = Math.sin(i * 1.7);
+          } else {
+            dx /= d;
+            dz /= d;
+          }
+          const gap = minDist - d;
+          if (playerIdleNow) {
+            // Keep stationary / warmup player anchored; push overlapping bot cleanly out
+            const bSafe = this.resolveEntityCollisions(b.x - dx * gap, b.z - dz * gap, b.y, 0.54);
+            b.x = bSafe.x;
+            b.z = bSafe.z;
+          } else {
+            const push = gap * 0.5;
+            const pSafe = this.resolveEntityCollisions(this.px + dx * push, this.pz + dz * push, this.py, 0.56);
+            this.px = pSafe.x;
+            this.pz = pSafe.z;
+            const bSafe = this.resolveEntityCollisions(b.x - dx * push, b.z - dz * push, b.y, 0.54);
+            b.x = bSafe.x;
+            b.z = bSafe.z;
+          }
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const a = bots[i];
+        if (!a.alive || a.inPlane || a.freefalling || a.parachuting || a.inVehicleId) continue;
+        for (let j = i + 1; j < n; j++) {
+          const b = bots[j];
+          if (!b.alive || b.inPlane || b.freefalling || b.parachuting || b.inVehicleId) continue;
+          if (Math.abs(a.y - b.y) > 1.7) continue;
+          let dx = a.x - b.x;
+          let dz = a.z - b.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq >= minDistSq) continue;
+          const d = Math.sqrt(dSq);
+          if (d < 0.001) {
+            dx = Math.cos((i + j) * 1.3);
+            dz = Math.sin((i + j) * 1.3);
+          } else {
+            dx /= d;
+            dz /= d;
+          }
+          const push = (minDist - d) * 0.5;
+          const aSafe = this.resolveEntityCollisions(a.x + dx * push, a.z + dz * push, a.y, 0.54);
+          a.x = aSafe.x;
+          a.z = aSafe.z;
+          const bSafe = this.resolveEntityCollisions(b.x - dx * push, b.z - dz * push, b.y, 0.54);
+          b.x = bSafe.x;
+          b.z = bSafe.z;
+        }
+      }
+    } else if (playerStanding) {
+      for (let i = 0; i < this.remoteActors.length; i++) {
+        const ra = this.remoteActors[i];
+        if (!ra.alive || ra.inPlane || ra.freefalling || ra.parachuting || ra.inVehicleId) continue;
+        if (Math.abs(ra.y - this.py) > 1.7) continue;
+        let dx = this.px - ra.x;
+        let dz = this.pz - ra.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= minDistSq) continue;
+        const d = Math.sqrt(dSq);
+        if (d < 0.001) {
+          dx = Math.cos(i * 1.7);
+          dz = Math.sin(i * 1.7);
+        } else {
+          dx /= d;
+          dz /= d;
+        }
+        const push = minDist - d;
+        const pSafe = this.resolveEntityCollisions(this.px + dx * push, this.pz + dz * push, this.py, 0.56);
+        this.px = pSafe.x;
+        this.pz = pSafe.z;
+      }
+    }
+  }
+
   private recomputeOfflineAliveAndWin(): void {
     if (this.modeVariant === 'training' || this.modeVariant.startsWith('tdm_')) {
       this.aliveCount = this.offlineBots.filter((b) => b.alive).length + (this.alive ? 1 : 0);
@@ -6454,6 +6865,33 @@ export class GameEngine {
       this.mode = 'ended';
       const res = this.buildMatchEndResult(true, 1, this.localName, false);
       this.showVictoryPodium(res.winningTeam ?? []);
+      this.callbacks.onMatchEnd(res);
+      return;
+    }
+
+    // Hard Sudden-Death Finale Guarantee: if clock exceeds 840s + 12s grace, deterministically resolve by survival score
+    if (this.suddenDeathTimerSec >= 12 && this.mode === 'playing') {
+      const candidates = livingBots.map((b) => ({
+        teamId: b.teamId,
+        name: b.name,
+        score: (b.knocked ? 0 : 1000) + b.hp * 2 + b.kills * 120 - Math.hypot(b.x - this.zoneX, b.z - this.zoneZ),
+      }));
+      if (this.alive) {
+        candidates.push({
+          teamId: this.localTeamId,
+          name: this.localName,
+          score: (this.knocked ? 0 : 1000) + this.hp * 2 + this.kills * 120 - Math.hypot(this.px - this.zoneX, this.pz - this.zoneZ),
+        });
+      }
+      candidates.sort((a, b) => b.score - a.score);
+      const best = candidates[0];
+      const won = Boolean(this.alive && (!best || best.teamId === this.localTeamId));
+      const placement = won ? 1 : Math.max(2, Math.min(this.aliveCount, livingTeams.size));
+      this.mode = 'ended';
+      const res = this.buildMatchEndResult(won, placement, best?.name ?? this.localName, false);
+      if (won) {
+        this.showVictoryPodium(res.winningTeam ?? []);
+      }
       this.callbacks.onMatchEnd(res);
     }
   }
@@ -6747,6 +7185,35 @@ export class GameEngine {
       }
     }
 
+    if (this.skyWindLines) {
+      const windActive = this.mode === 'playing' && this.freefalling;
+      this.skyWindLines.visible = windActive;
+      if (windActive) {
+        const cx = this.camera.position.x;
+        const cy = this.camera.position.y;
+        const cz = this.camera.position.z;
+        const arr = this.skyWindPositions;
+        const streakLen = 2.6 + this.freefallDiveFactor * 3.8;
+        const speedUp = 44 + this.freefallDiveFactor * 32;
+        for (let i = 0; i < arr.length; i += 6) {
+          arr[i + 1] += speedUp * dt;
+          arr[i + 4] = arr[i + 1] - streakLen;
+          if (arr[i + 1] > cy + 12 || Math.abs(arr[i] - cx) > 16 || Math.abs(arr[i + 2] - cz) > 16) {
+            const nx = cx + (Math.random() - 0.5) * 22;
+            const ny = cy - 9 - Math.random() * 8;
+            const nz = cz + (Math.random() - 0.5) * 22;
+            arr[i] = nx;
+            arr[i + 1] = ny;
+            arr[i + 2] = nz;
+            arr[i + 3] = nx;
+            arr[i + 4] = ny - streakLen;
+            arr[i + 5] = nz;
+          }
+        }
+        this.skyWindLines.geometry.attributes.position.needsUpdate = true;
+      }
+    }
+
     if (this.mode === 'title') return;
     this.animalAccum += dt;
     if (this.animalAccum < 0.066) return;
@@ -6836,14 +7303,28 @@ export class GameEngine {
   private updateDynamicRigPool(dt: number): void {
     const sourceActors = this.isOffline ? this.offlineBots : this.remoteActors;
     this._nearestSortBuf.length = 0;
-    const aliveIdsNow = new Set<string>();
+    this._aliveIdsNow.clear();
+    let nextMateNum = 2;
+    for (const existingSlotNum of this._teammateSlotMap.values()) {
+      if (existingSlotNum >= nextMateNum) nextMateNum = existingSlotNum + 1;
+    }
 
     for (let i = 0; i < sourceActors.length; i++) {
       const a = sourceActors[i];
       if (a.id === this.localPlayerId) continue;
       if (a.alive) {
-        aliveIdsNow.add(a.id);
-        this.lastAliveMap.set(a.id, { ...a });
+        this._aliveIdsNow.add(a.id);
+        if (a.teamId === this.localTeamId && !this._teammateSlotMap.has(a.id)) {
+          const assignedNum = ((nextMateNum - 2) % 3) + 2;
+          this._teammateSlotMap.set(a.id, assignedNum);
+          nextMateNum++;
+        }
+        const prevSnap = this.lastAliveMap.get(a.id);
+        if (prevSnap) {
+          Object.assign(prevSnap, a);
+        } else {
+          this.lastAliveMap.set(a.id, { ...a });
+        }
         const dx = a.x - this.px;
         const dz = a.z - this.pz;
         this._nearestSortBuf.push({ actor: a, distSq: dx * dx + dz * dz });
@@ -6851,7 +7332,7 @@ export class GameEngine {
     }
 
     for (const [prevId, prevActor] of this.lastAliveMap.entries()) {
-      if (!aliveIdsNow.has(prevId)) {
+      if (!this._aliveIdsNow.has(prevId)) {
         this.lastAliveMap.delete(prevId);
         const dx = prevActor.x - this.px;
         const dz = prevActor.z - this.pz;
@@ -6890,13 +7371,13 @@ export class GameEngine {
 
     this._nearestSortBuf.sort((a, b) => a.distSq - b.distSq);
     const limit = Math.min(MAX_ACTIVE_RIGS, this._nearestSortBuf.length);
-    const activeIds = new Set<string>();
+    this._activeRigIdsNow.clear();
     for (let i = 0; i < limit; i++) {
-      activeIds.add(this._nearestSortBuf[i].actor.id);
+      this._activeRigIdsNow.add(this._nearestSortBuf[i].actor.id);
     }
 
     for (const slot of this.rigPool) {
-      if (slot.assignedActorId && !activeIds.has(slot.assignedActorId)) {
+      if (slot.assignedActorId && !this._activeRigIdsNow.has(slot.assignedActorId)) {
         slot.assignedActorId = null;
         slot.rig.root.visible = false;
       }
@@ -6932,21 +7413,25 @@ export class GameEngine {
         slot.rig.setWeaponVisual(actor.weapon);
       }
 
+      const isActorFreefalling = Boolean(actor.freefalling);
       slot.rig.root.visible = !actor.inVehicleId && !actor.inPlane;
       slot.rig.setGearLevels(actor.vestLevel ?? 0, actor.helmetLevel ?? 0, 0, false);
       slot.rig.setParachuteOpen(actor.parachuting);
-      slot.rig.setSkydivingState(false, actor.parachuting);
+      slot.rig.setSkydivingState(isActorFreefalling, actor.parachuting);
+      slot.rig.setSkydivingMotion?.(isActorFreefalling ? 0.55 : 0, 0, actor.parachuting ? 1 : 0);
       slot.rig.setKnockState(actor.knocked);
       slot.rig.setPosture(actor.posture ?? 'stand');
       slot.rig.setPeekLean(actor.peekLean);
-      slot.rig.setTeamMarker(actor.teamId === this.localTeamId, actor.knocked);
+      const isMate = actor.teamId === this.localTeamId;
+      const squadNum = isMate ? (this._teammateSlotMap.get(actor.id) ?? 2) : 1;
+      slot.rig.setTeamMarker(isMate, actor.knocked, squadNum);
 
       const prevX = slot.curX;
       const prevZ = slot.curZ;
       slot.curX = THREE.MathUtils.damp(slot.curX, actor.x, 12, dt);
       slot.curY = THREE.MathUtils.damp(slot.curY, actor.y, 12, dt);
       slot.curZ = THREE.MathUtils.damp(slot.curZ, actor.z, 12, dt);
-      if (!actor.parachuting && !actor.inPlane && !actor.inVehicleId) {
+      if (!isActorFreefalling && !actor.parachuting && !actor.inPlane && !actor.inVehicleId) {
         const safeVis = this.resolveEntityCollisions(slot.curX, slot.curZ, slot.curY, 0.52);
         slot.curX = safeVis.x;
         slot.curZ = safeVis.z;
@@ -6956,11 +7441,12 @@ export class GameEngine {
       slot.rig.root.rotation.y = actor.yaw;
 
       const moveDist = Math.hypot(slot.curX - prevX, slot.curZ - prevZ);
-      const speedNorm = actor.inPlane
-        ? 0
-        : actor.knocked
-        ? Math.min(0.45, (moveDist / Math.max(dt, 0.001)) * 0.14)
-        : Math.min(1, (moveDist / Math.max(dt, 0.001)) / 6.5);
+      const speedNorm =
+        actor.inPlane || isActorFreefalling || actor.parachuting
+          ? 0
+          : actor.knocked
+          ? Math.min(0.45, (moveDist / Math.max(dt, 0.001)) * 0.14)
+          : Math.min(1, (moveDist / Math.max(dt, 0.001)) / 6.5);
 
       const useGlbBot = hasCachedSampleGltfTemplate();
       const targetCreature: CreatureId = actor.creatureId ?? 'commando';
@@ -6999,7 +7485,10 @@ export class GameEngine {
           speedNorm,
           knocked: actor.knocked,
           posture: actor.posture ?? 'stand',
+          freefalling: isActorFreefalling,
           parachuting: actor.parachuting,
+          diveFactor: isActorFreefalling ? 0.55 : 0,
+          steerBank: 0,
           peekLean: actor.peekLean,
           isShooting: Boolean(recentGunPing),
           activeEmote: actor.activeEmote ?? null,
@@ -7035,6 +7524,7 @@ export class GameEngine {
           this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.35;
         }
         this.localRig.root.visible = !inGaragePreview;
+        this.localRig.setTeamMarker(false, false, 1);
         this.localRig.root.position.set(pedX, pedY, pedZ);
         this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
         this.localRig.root.scale.setScalar(cs.heroScale);
@@ -7260,6 +7750,7 @@ export class GameEngine {
     if (this.mode === 'ended' && !this.victoryActive && !this.alive && this.localRig) {
       this.localDeathProgress = Math.min(1, this.localDeathProgress + dt / 0.85);
       this.localRig.root.visible = !this.activeVehicleId && !this.inPlane;
+      this.localRig.setTeamMarker(false, false, 1);
       this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
       this.localRig.setDeadState?.(true, this.localDeathProgress);
       this.glbController?.update(dt, {
@@ -7296,35 +7787,38 @@ export class GameEngine {
           this.matchPhase = 'boarding';
           this.phaseTimerSec = BOARDING_SEC;
           this.lastBoardingAudioStage = 'boarding';
-          const runwayY = this.walkSurfaceHeightAt(0, -52);
-          this.planeX = 0;
-          this.planeZ = -52;
+          const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
+          this.planeX = AIRSTRIP_CENTER_X;
+          this.planeZ = AIRSTRIP_PLANE_Z;
           this.planeY = runwayY + 2.05;
-          this.planeRenderX = 0;
-          this.planeRenderZ = -52;
+          this.planeRenderX = AIRSTRIP_CENTER_X;
+          this.planeRenderZ = AIRSTRIP_PLANE_Z;
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(0, this.planeY, -52);
+          this.cargoPlaneGroup.position.set(AIRSTRIP_CENTER_X, this.planeY, AIRSTRIP_PLANE_Z);
           this.cargoPlaneGroup.rotation.set(0, 0, 0);
           this.setCargoPlaneRampOpen?.(true);
           if (this.boardingStairRig) {
             this.boardingStairRig.visible = true;
-            this.boardingStairRig.position.set(0, runwayY, -60.1);
+            this.boardingStairRig.position.set(AIRSTRIP_CENTER_X, runwayY, AIRSTRIP_PLANE_Z - 8.1);
           }
           this.activeVehicleId = null;
           this.scoped = false;
+          this.autoSprinting = false;
+          this.groundVx = 0;
+          this.groundVz = 0;
           this.posture = 'stand';
           this.localRig.setPosture('stand');
-          this.px = 0;
-          this.pz = -65.2;
-          this.py = this.walkSurfaceHeightAt(0, -65.2);
+          this.px = AIRSTRIP_CENTER_X;
+          this.pz = AIRSTRIP_PLANE_Z - 13.2;
+          this.py = this.walkSurfaceHeightAt(this.px, this.pz);
           this.visualPy = this.py;
           this.yaw = Math.PI;
           let queueIdx = 0;
           for (const b of this.offlineBots) {
             if (!b.alive) continue;
             if (queueIdx < 8) {
-              const lane = (queueIdx % 2 === 0 ? -0.45 : 0.45);
-              const qz = -66.0 - Math.floor(queueIdx / 2) * 1.45;
+              const lane = AIRSTRIP_CENTER_X + (queueIdx % 2 === 0 ? -0.45 : 0.45);
+              const qz = AIRSTRIP_PLANE_Z - 14.0 - Math.floor(queueIdx / 2) * 1.45;
               b.x = lane;
               b.z = qz;
               b.y = this.walkSurfaceHeightAt(lane, qz);
@@ -7333,16 +7827,16 @@ export class GameEngine {
               queueIdx++;
             } else {
               b.inPlane = true;
-              b.x = 0;
+              b.x = AIRSTRIP_CENTER_X;
               b.y = this.planeY;
-              b.z = -52;
+              b.z = AIRSTRIP_PLANE_Z;
             }
           }
           gameAudio.playPilotAnnouncement('boarding');
         }
       } else if (this.matchPhase === 'boarding') {
         this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
-        const runwayY = this.walkSurfaceHeightAt(0, -52);
+        const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
         const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
 
         // Animate Stair-Lift Escalator steps moving upward onto rear cargo ramp
@@ -7351,51 +7845,53 @@ export class GameEngine {
           tread.position.set(0, 0.16 + ph * 1.15, -5.2 + ph * 5.15);
         }
 
-        if (bProg < 0.55) {
-          const boardT = THREE.MathUtils.clamp(bProg / 0.5, 0, 1);
+        if (bProg < 0.50) {
+          const boardT = THREE.MathUtils.clamp(bProg / 0.46, 0, 1);
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+          this.cargoPlaneGroup.position.set(AIRSTRIP_CENTER_X, runwayY + 2.05, AIRSTRIP_PLANE_Z);
           this.cargoPlaneGroup.rotation.set(0, 0, 0);
           this.setCargoPlaneRampOpen?.(true);
           if (this.boardingStairRig) {
             this.boardingStairRig.visible = true;
-            this.boardingStairRig.position.set(0, runwayY, -60.1);
+            this.boardingStairRig.position.set(AIRSTRIP_CENTER_X, runwayY, AIRSTRIP_PLANE_Z - 8.1);
           }
-          this.planeX = 0;
+          this.planeX = AIRSTRIP_CENTER_X;
           this.planeY = runwayY + 2.05;
-          this.planeZ = -52;
-          this.planeRenderX = 0;
-          this.planeRenderZ = -52;
+          this.planeZ = AIRSTRIP_PLANE_Z;
+          this.planeRenderX = AIRSTRIP_CENTER_X;
+          this.planeRenderZ = AIRSTRIP_PLANE_Z;
 
           // Local warrior climbs illuminated Stair-Lift into C-130J cargo hold
-          this.px = 0;
-          this.pz = THREE.MathUtils.lerp(-65.2, -59.2, boardT);
+          const rampTopZ = AIRSTRIP_PLANE_Z - 8.1;
+          const boardStartZ = AIRSTRIP_PLANE_Z - 13.2;
+          this.px = AIRSTRIP_CENTER_X;
+          this.pz = THREE.MathUtils.lerp(boardStartZ, AIRSTRIP_PLANE_Z - 7.2, boardT);
           this.py =
-            this.pz <= -60.1
-              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz + 65.2) / 5.1, 0, 1) * 1.15
+            this.pz <= rampTopZ
+              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz - boardStartZ) / 5.1, 0, 1) * 1.15
               : runwayY + 1.3;
           this.visualPy = this.py;
           this.yaw = Math.PI;
           const insideCargo = boardT >= 0.96;
           this.inPlane = insideCargo;
 
-          // Bots queued behind step onto Stair-Lift smoothly in single file
+          // Bots queued behind step onto Stair-Lift smoothly
           for (let bi = 0; bi < this.offlineBots.length; bi++) {
             const b = this.offlineBots[bi];
             if (!b.alive || b.inPlane) continue;
-            b.z = Math.min(-59.1, b.z + dt * 2.4);
+            b.z = Math.min(AIRSTRIP_PLANE_Z - 7.1, b.z + dt * 2.4);
             b.yaw = 0;
-            if (b.z <= -65.2) {
+            if (b.z <= boardStartZ) {
               b.y = this.walkSurfaceHeightAt(b.x, b.z);
-            } else if (b.z <= -60.1) {
-              b.y = runwayY + 0.15 + THREE.MathUtils.clamp((b.z + 65.2) / 5.1, 0, 1) * 1.15;
+            } else if (b.z <= rampTopZ) {
+              b.y = runwayY + 0.15 + THREE.MathUtils.clamp((b.z - boardStartZ) / 5.1, 0, 1) * 1.15;
             } else {
               b.inPlane = true;
               b.y = this.planeY;
             }
           }
         } else {
-          // Phase B (Last 4.5s): Stair-lift retracts, ramp closes, pilot announces takeoff, C-130J lifts off!
+          // Phase B (Last 5.0s): Stair-lift retracts, ramp closes, pilot announces takeoff, 3.1s tarmac roll then smooth liftoff!
           if (this.lastBoardingAudioStage !== 'takeoff') {
             this.lastBoardingAudioStage = 'takeoff';
             gameAudio.playPilotAnnouncement('takeoff');
@@ -7407,18 +7903,31 @@ export class GameEngine {
           for (const b of this.offlineBots) {
             if (b.alive) b.inPlane = true;
           }
-          const runT = THREE.MathUtils.clamp((bProg - 0.55) / 0.45, 0, 1);
-          const climbT = Math.max(0, (runT - 0.34) / 0.66);
-          this.planeX = 0;
-          this.planeZ = -52 + runT * runT * 112;
-          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.75) * 34;
+          const runT = THREE.MathUtils.clamp((bProg - 0.50) / 0.50, 0, 1);
+          const climbT = Math.max(0, (runT - 0.62) / 0.38);
+          this.planeX = AIRSTRIP_CENTER_X;
+          this.planeZ = AIRSTRIP_PLANE_Z + runT * runT * (AIRSTRIP_END_Z - AIRSTRIP_PLANE_Z + 2);
+          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.7) * 32;
+          this.planePitch = -Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.5) * 0.24;
+          this.planeRoll = 0;
           this.planeRenderX = this.planeX;
           this.planeRenderZ = this.planeZ;
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(0, this.planeY, this.planeZ);
-          this.cargoPlaneGroup.rotation.set(-Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.55) * 0.24, 0, 0);
-          if (runT < 0.55 && Math.random() < dt * 16) {
-            this.spawnDustPuff((Math.random() - 0.5) * 3.4, runwayY + 0.35, this.planeZ - 2.5, 2.2, 0.65, 0.35, 0xcbd5e1, 0, 0.85, -2.5);
+          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeZ);
+          this.cargoPlaneGroup.rotation.set(this.planePitch, 0, 0);
+          if (runT < 0.66 && Math.random() < dt * 18) {
+            this.spawnDustPuff(
+              AIRSTRIP_CENTER_X + (Math.random() - 0.5) * 3.6,
+              runwayY + 0.35,
+              this.planeZ - 2.4,
+              2.4,
+              0.7,
+              0.38,
+              0xcbd5e1,
+              0,
+              0.9,
+              -2.6
+            );
           }
         }
 
@@ -7427,6 +7936,9 @@ export class GameEngine {
           this.phaseTimerSec = PLANE_SEC;
           this.planeProgress = 0;
           this.inPlane = true;
+          this.autoSprinting = false;
+          this.groundVx = 0;
+          this.groundVz = 0;
           this.planeEnteredAtSec = this.elapsedSec;
           this.heldKeys.delete('Space');
           this.freefalling = false;
@@ -7439,24 +7951,30 @@ export class GameEngine {
           this.cargoPlaneGroup.visible = true;
           if (this.boardingStairRig) this.boardingStairRig.visible = false;
           this.setCargoPlaneRampOpen?.(false);
-          this.px = this.planeStartX;
-          this.py = 112;
-          this.planeY = 112;
-          this.pz = this.planeStartZ;
-          this.planeX = this.planeStartX;
-          this.planeZ = this.planeStartZ;
-          this.planeRenderX = this.planeStartX;
-          this.planeRenderZ = this.planeStartZ;
+          const initTr = evaluatePlaneTransform(this.planeRouteSpec, 0);
+          this.planeX = initTr.x;
+          this.planeY = initTr.y;
+          this.planeZ = initTr.z;
+          this.planePitch = initTr.pitch;
+          this.planeRoll = initTr.roll;
+          this.planeApproachFactor = initTr.approachFactor;
+          this.planeRenderX = initTr.x;
+          this.planeRenderZ = initTr.z;
+          this.px = initTr.x;
+          this.py = initTr.y;
+          this.pz = initTr.z;
+          this.yaw = initTr.yaw;
           this.planeContrailAccum = 0;
           this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-          this.cargoPlaneGroup.rotation.set(0, this.planeYaw, 0);
+          this.cargoPlaneGroup.rotation.set(this.planePitch, initTr.yaw, this.planeRoll);
           for (const b of this.offlineBots) {
             if (!b.alive) continue;
             b.inPlane = true;
+            b.freefalling = false;
             b.parachuting = false;
-            b.x = this.planeStartX;
-            b.y = this.planeY;
-            b.z = this.planeStartZ;
+            b.x = initTr.x;
+            b.y = initTr.y;
+            b.z = initTr.z;
           }
           this.playersInPlane = 1 + this.offlineBots.filter((b) => b.alive && b.inPlane).length;
           this.lastBoardingAudioStage = 'jump_zone';
@@ -7465,19 +7983,30 @@ export class GameEngine {
       } else if (this.matchPhase === 'plane') {
         this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
         this.phaseTimerSec = Math.max(0, (1 - this.planeProgress) * PLANE_SEC);
-        this.planeX = this.planeStartX + (this.planeEndX - this.planeStartX) * this.planeProgress;
-        this.planeZ = this.planeStartZ + (this.planeEndZ - this.planeStartZ) * this.planeProgress;
-        this.planeRenderX = this.planeX;
-        this.planeRenderZ = this.planeZ;
+        const tr = evaluatePlaneTransform(this.planeRouteSpec, this.planeProgress);
+        this.planeX = tr.x;
+        this.planeY = tr.y;
+        this.planeZ = tr.z;
+        this.planePitch = tr.pitch;
+        this.planeRoll = tr.roll;
+        this.planeApproachFactor = tr.approachFactor;
+        this.planeRenderX = tr.x;
+        this.planeRenderZ = tr.z;
         this.cargoPlaneGroup.visible = this.planeProgress < 1;
         this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-        this.cargoPlaneGroup.rotation.set(0, this.planeYaw, Math.sin(this.elapsedSec * 0.6) * 0.025);
+        this.cargoPlaneGroup.rotation.set(
+          this.planePitch,
+          tr.yaw,
+          this.planeRoll + Math.sin(this.elapsedSec * 0.6) * 0.022
+        );
 
         for (const b of this.offlineBots) {
           if (!b.alive || !b.inPlane) continue;
           if (this.planeProgress >= b.botJumpProgress || this.planeProgress >= 0.995) {
             b.inPlane = false;
-            b.parachuting = true;
+            const autoDeployEnd = this.planeProgress >= 0.995;
+            b.freefalling = !autoDeployEnd;
+            b.parachuting = autoDeployEnd;
             b.x = this.planeX + (Math.random() - 0.5) * 8;
             b.y = this.planeY - 4;
             b.z = this.planeZ + (Math.random() - 0.5) * 8;
@@ -7500,32 +8029,36 @@ export class GameEngine {
       }
     } else {
       if (this.matchPhase === 'boarding') {
-        const runwayY = this.walkSurfaceHeightAt(0, -52);
+        const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
         const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
         for (const tread of this.boardingStairTreads) {
           const ph = ((Number(tread.userData.phaseIdx) || 0) + this.elapsedSec * 0.42) % 1;
           tread.position.set(0, 0.16 + ph * 1.15, -5.2 + ph * 5.15);
         }
-        if (bProg < 0.55) {
-          const boardT = THREE.MathUtils.clamp(bProg / 0.5, 0, 1);
+        if (bProg < 0.50) {
+          const boardT = THREE.MathUtils.clamp(bProg / 0.46, 0, 1);
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(0, runwayY + 2.05, -52);
+          this.cargoPlaneGroup.position.set(AIRSTRIP_CENTER_X, runwayY + 2.05, AIRSTRIP_PLANE_Z);
           this.cargoPlaneGroup.rotation.set(0, 0, 0);
           this.setCargoPlaneRampOpen?.(true);
           if (this.boardingStairRig) {
             this.boardingStairRig.visible = true;
-            this.boardingStairRig.position.set(0, runwayY, -60.1);
+            this.boardingStairRig.position.set(AIRSTRIP_CENTER_X, runwayY, AIRSTRIP_PLANE_Z - 8.1);
           }
-          this.planeX = 0;
+          this.planeX = AIRSTRIP_CENTER_X;
           this.planeY = runwayY + 2.05;
-          this.planeZ = -52;
-          this.planeRenderX = 0;
-          this.planeRenderZ = -52;
-          this.px = 0;
-          this.pz = THREE.MathUtils.lerp(-65.2, -59.2, boardT);
+          this.planeZ = AIRSTRIP_PLANE_Z;
+          this.planePitch = 0;
+          this.planeRoll = 0;
+          this.planeRenderX = AIRSTRIP_CENTER_X;
+          this.planeRenderZ = AIRSTRIP_PLANE_Z;
+          const rampTopZ = AIRSTRIP_PLANE_Z - 8.1;
+          const boardStartZ = AIRSTRIP_PLANE_Z - 13.2;
+          this.px = AIRSTRIP_CENTER_X;
+          this.pz = THREE.MathUtils.lerp(boardStartZ, AIRSTRIP_PLANE_Z - 7.2, boardT);
           this.py =
-            this.pz <= -60.1
-              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz + 65.2) / 5.1, 0, 1) * 1.15
+            this.pz <= rampTopZ
+              ? runwayY + 0.15 + THREE.MathUtils.clamp((this.pz - boardStartZ) / 5.1, 0, 1) * 1.15
               : runwayY + 1.3;
           this.visualPy = this.py;
           this.yaw = Math.PI;
@@ -7539,39 +8072,97 @@ export class GameEngine {
           if (this.boardingStairRig) this.boardingStairRig.visible = false;
           this.setCargoPlaneRampOpen?.(false);
           this.inPlane = true;
-          const runT = THREE.MathUtils.clamp((bProg - 0.55) / 0.45, 0, 1);
-          const climbT = Math.max(0, (runT - 0.34) / 0.66);
-          this.planeX = 0;
-          this.planeZ = -52 + runT * runT * 112;
-          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.75) * 34;
+          const runT = THREE.MathUtils.clamp((bProg - 0.50) / 0.50, 0, 1);
+          const climbT = Math.max(0, (runT - 0.62) / 0.38);
+          this.planeX = AIRSTRIP_CENTER_X;
+          this.planeZ = AIRSTRIP_PLANE_Z + runT * runT * (AIRSTRIP_END_Z - AIRSTRIP_PLANE_Z + 2);
+          this.planeY = runwayY + 2.05 + Math.pow(climbT, 1.7) * 32;
+          this.planePitch = -Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.5) * 0.24;
+          this.planeRoll = 0;
           this.planeRenderX = this.planeX;
           this.planeRenderZ = this.planeZ;
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(0, this.planeY, this.planeZ);
-          this.cargoPlaneGroup.rotation.set(-Math.sin(Math.min(1, climbT * 1.15) * Math.PI * 0.55) * 0.24, 0, 0);
+          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeZ);
+          this.cargoPlaneGroup.rotation.set(this.planePitch, 0, 0);
+          if (runT < 0.66 && Math.random() < dt * 18) {
+            this.spawnDustPuff(
+              AIRSTRIP_CENTER_X + (Math.random() - 0.5) * 3.6,
+              runwayY + 0.35,
+              this.planeZ - 2.4,
+              2.4,
+              0.7,
+              0.38,
+              0xcbd5e1,
+              0,
+              0.9,
+              -2.6
+            );
+          }
         }
       } else {
         if (this.matchPhase === 'plane' && this.planeProgress < 1) {
           this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
-          this.planeX = this.planeStartX + (this.planeEndX - this.planeStartX) * this.planeProgress;
-          this.planeZ = this.planeStartZ + (this.planeEndZ - this.planeStartZ) * this.planeProgress;
-        }
-        this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 8, dt);
-        this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 8, dt);
-        this.cargoPlaneGroup.visible = this.matchPhase === 'plane' && this.planeProgress < 1;
-        if (this.cargoPlaneGroup.visible) {
-          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
-          this.cargoPlaneGroup.rotation.set(0, this.planeYaw, Math.sin(this.elapsedSec * 0.6) * 0.025);
+          const tr = evaluatePlaneTransform(this.planeRouteSpec, this.planeProgress);
+          this.planeX = tr.x;
+          this.planeY = tr.y;
+          this.planeZ = tr.z;
+          this.planePitch = tr.pitch;
+          this.planeRoll = tr.roll;
+          this.planeApproachFactor = tr.approachFactor;
+          this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 8, dt);
+          this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 8, dt);
+          this.cargoPlaneGroup.visible = this.planeProgress < 1;
+          if (this.cargoPlaneGroup.visible) {
+            this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
+            this.cargoPlaneGroup.rotation.set(
+              this.planePitch,
+              tr.yaw,
+              this.planeRoll + Math.sin(this.elapsedSec * 0.6) * 0.022
+            );
+          }
+        } else {
+          this.cargoPlaneGroup.visible = false;
         }
       }
+    }
+    if (this.cargoPlaneGroup.visible) {
+      let planeDoorOpen = false;
+      let planeRampOpen = false;
+      let planeGearDeploy = 0;
+      let planeWheelSpin = 0;
+
+      if (this.matchPhase === 'boarding') {
+        const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+        if (bProg < 0.48) {
+          planeDoorOpen = true;
+          planeRampOpen = true;
+          planeGearDeploy = 1;
+        } else {
+          const runT = THREE.MathUtils.clamp((bProg - 0.50) / 0.50, 0, 1);
+          const climbT = Math.max(0, (runT - 0.62) / 0.38);
+          planeDoorOpen = false;
+          planeRampOpen = false;
+          planeGearDeploy = climbT < 0.08 ? 1 : 0;
+          planeWheelSpin = runT >= 0 && runT < 0.65 ? dt * (8 + runT * 28) : 0;
+        }
+      } else if (this.matchPhase === 'plane') {
+        planeDoorOpen = false;
+        planeRampOpen = this.planeProgress * PLANE_SEC >= PLANE_JUMP_LOCK_SEC;
+        planeGearDeploy = 0;
+      }
+      this.updateCargoPlaneKinematics?.(dt, planeDoorOpen, planeRampOpen, planeGearDeploy, planeWheelSpin);
     }
 
     if (this.cargoPlaneGroup.visible) {
       this.planeContrailAccum += dt;
-      if (this.planeContrailAccum >= 0.14 && this.matchPhase === 'plane') {
+      const emitContrail =
+        this.matchPhase === 'plane' ||
+        (this.matchPhase === 'boarding' && this.planeY > AIRSTRIP_ELEVATION + 10);
+      if (this.planeContrailAccum >= 0.14 && emitContrail) {
         this.planeContrailAccum = 0;
-        const wingCos = Math.cos(this.planeYaw);
-        const wingSin = Math.sin(this.planeYaw);
+        const activeYaw = this.matchPhase === 'boarding' ? 0 : this.cargoPlaneGroup.rotation.y;
+        const wingCos = Math.cos(activeYaw);
+        const wingSin = Math.sin(activeYaw);
         const tailX = this.planeRenderX - wingSin * 3.8;
         const tailZ = this.planeRenderZ - wingCos * 3.8;
         this.spawnDustPuff(tailX + wingCos * 4.4, this.planeY - 0.1, tailZ - wingSin * 4.4, 2.2, 2.2, 0.34, 0xf1f5f9, 0, -0.1, 0);
@@ -7611,11 +8202,7 @@ export class GameEngine {
       if (this.muzzlePointLight) this.muzzlePointLight.intensity = 0;
     }
 
-    // Smooth Peek Lean interpolation
-    this.peekLean = THREE.MathUtils.damp(this.peekLean, this.targetPeekLean, 14, dt);
-    this.localRig.setPeekLean(this.peekLean);
-
-    // Input axes
+    // Input axes (manual keyboard or touch joystick strictly overrides & cancels stale auto-sprint)
     let forward =
       (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
       (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
@@ -7623,12 +8210,33 @@ export class GameEngine {
       (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight') ? 1 : 0) -
       (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft') ? 1 : 0);
 
+    if (forward < 0 || this.inPlane || this.matchPhase === 'boarding' || this.knocked) {
+      this.autoSprinting = false;
+    }
+
     if (Math.abs(this.mobileMoveX) > 0.08 || Math.abs(this.mobileMoveZ) > 0.08) {
       strafe = this.mobileMoveX;
       forward = -this.mobileMoveZ;
-    } else if (this.autoSprinting) {
+    } else if (this.autoSprinting && forward === 0 && strafe === 0) {
       forward = 1;
     }
+
+    // Stationary-only tactical peek: running/sliding/airborne/swimming immediately cancels peek lean
+    const inputLen = Math.hypot(forward, strafe);
+    if (
+      inputLen > 0.08 ||
+      this.slideTimerSec > 0 ||
+      this.inPlane ||
+      this.freefalling ||
+      this.parachuting ||
+      this.knocked ||
+      this.activeVehicleId ||
+      this.isSwimming
+    ) {
+      this.targetPeekLean = 0;
+    }
+    this.peekLean = THREE.MathUtils.damp(this.peekLean, this.targetPeekLean, 16, dt);
+    this.localRig.setPeekLean(this.peekLean);
 
     // Expire markers older than 18s
     if (this.markers.length > 0) {
@@ -7705,14 +8313,15 @@ export class GameEngine {
     }
 
     if (this.matchPhase === 'boarding') {
-      const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
-      const boardingVisible = !this.inPlane && bProg < 0.52;
+        const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
+      const boardingVisible = !this.inPlane && bProg < 0.48;
       this.localRig.root.visible = boardingVisible;
+      this.localRig.setTeamMarker(boardingVisible, false, 1);
       if (boardingVisible) {
         this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
         this.localRig.setSkydivingState(false, false);
         this.localRig.setPosture('stand');
-        this.localRig.setJumpState?.(false, 0);
+        this.localRig.setJumpState?.(false, 0, 0);
         this.localRig.root.position.set(this.px, this.visualPy, this.pz);
         this.localRig.root.rotation.y = this.yaw + Math.PI;
         this.localRig.animateStride(0.72, this.elapsedSec);
@@ -7800,7 +8409,7 @@ export class GameEngine {
         const hitDmg = Math.round(44 + Math.abs(this.vehicleSpeed) * 3.2);
         if (this.isOffline) {
           for (const bot of this.offlineBots) {
-            if (!bot.alive || bot.inPlane || bot.parachuting || bot.teamId === this.localTeamId) continue;
+            if (!bot.alive || bot.inPlane || bot.freefalling || bot.parachuting || bot.teamId === this.localTeamId) continue;
             if (this.vehicleHitCooldowns.has(bot.id)) continue;
             if (Math.hypot(bot.x - this.px, bot.z - this.pz) < 2.45) {
               this.vehicleHitCooldowns.set(bot.id, 0.7);
@@ -7813,7 +8422,7 @@ export class GameEngine {
           }
         } else {
           for (const ra of this.remoteActors) {
-            if (!ra.alive || ra.inPlane || ra.parachuting || ra.inVehicleId || ra.teamId === this.localTeamId) continue;
+            if (!ra.alive || ra.inPlane || ra.freefalling || ra.parachuting || ra.inVehicleId || ra.teamId === this.localTeamId) continue;
             if (this.vehicleHitCooldowns.has(ra.id)) continue;
             if (Math.hypot(ra.x - this.px, ra.z - this.pz) < 2.45) {
               this.vehicleHitCooldowns.set(ra.id, 0.7);
@@ -7846,11 +8455,7 @@ export class GameEngine {
         !this.knocked &&
         !this.scoped &&
         this.posture === 'stand';
-      const baseMoveSpeed = this.freefalling
-        ? 15
-        : this.parachuting
-        ? 16
-        : this.slideTimerSec > 0
+      const baseMoveSpeed = this.slideTimerSec > 0
         ? 11.4
         : this.knocked
         ? 1.9
@@ -7870,8 +8475,36 @@ export class GameEngine {
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
 
-      const moveX = (-sinY * forward + cosY * strafe) * moveSpeed * dt;
-      const moveZ = (-cosY * forward - sinY * strafe) * moveSpeed * dt;
+      let moveX = 0;
+      let moveZ = 0;
+      if (!this.freefalling && !this.parachuting) {
+        const targetVx = (-sinY * forward + cosY * strafe) * moveSpeed;
+        const targetVz = (-cosY * forward - sinY * strafe) * moveSpeed;
+        const hasMoveInput = len > 0.06;
+        const dampRate = hasMoveInput ? 20 : 28;
+        this.groundVx = THREE.MathUtils.damp(this.groundVx, targetVx, dampRate, dt);
+        this.groundVz = THREE.MathUtils.damp(this.groundVz, targetVz, dampRate, dt);
+        if (!hasMoveInput && Math.hypot(this.groundVx, this.groundVz) < 0.05) {
+          this.groundVx = 0;
+          this.groundVz = 0;
+        }
+        moveX = this.groundVx * dt;
+        moveZ = this.groundVz * dt;
+      }
+      if (!this.freefalling && !this.parachuting && this.landingImpactSec > 0 && Math.hypot(this.landingRollVx, this.landingRollVz) > 0.25) {
+        if (len > 0.15) {
+          this.landingRollVx *= Math.exp(-12 * dt);
+          this.landingRollVz *= Math.exp(-12 * dt);
+        }
+        moveX += this.landingRollVx * dt;
+        moveZ += this.landingRollVz * dt;
+        const rollDecay = Math.exp(-9.5 * dt);
+        this.landingRollVx *= rollDecay;
+        this.landingRollVz *= rollDecay;
+      } else if (!this.freefalling && !this.parachuting) {
+        this.landingRollVx = 0;
+        this.landingRollVz = 0;
+      }
       if (this.vaultState) {
         this.vaultState.t = Math.min(this.vaultState.dur, this.vaultState.t + dt);
         const vp = this.vaultState.t / this.vaultState.dur;
@@ -7895,9 +8528,39 @@ export class GameEngine {
           this.vaultState = null;
         }
       } else {
-        if (this.freefalling || this.parachuting) {
-          this.px = THREE.MathUtils.clamp(this.px + moveX, -258, 258);
-          this.pz = THREE.MathUtils.clamp(this.pz + moveZ, -258, 258);
+        this.landingImpactSec = Math.max(0, this.landingImpactSec - dt);
+        this.landingFlipSec = Math.max(0, this.landingFlipSec - dt);
+        const floorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+
+        if (this.freefalling) {
+          // BGMI Freefall: horizontal spread-eagle glide vs head-first vertical dive
+          const lookDiveT = THREE.MathUtils.clamp((-this.pitch - 0.18) / 0.44, 0, 1);
+          const smoothDive = lookDiveT * lookDiveT * (3 - 2 * lookDiveT);
+          const targetDive = forward > 0.1 ? smoothDive : 0;
+          this.freefallDiveFactor = THREE.MathUtils.damp(this.freefallDiveFactor, targetDive, 5.2, dt);
+          this.skySteerBank = THREE.MathUtils.damp(this.skySteerBank, THREE.MathUtils.clamp(strafe, -1, 1), 6.0, dt);
+
+          const isFlaringBack = forward < -0.1;
+          const targetVy = isFlaringBack
+            ? -13.8
+            : THREE.MathUtils.lerp(-17.8, -36.2, this.freefallDiveFactor);
+          this.vy = THREE.MathUtils.damp(this.vy, targetVy, 3.6, dt);
+
+          const horizMag =
+            forward > 0.1
+              ? THREE.MathUtils.lerp(24.5, 11.5, this.freefallDiveFactor)
+              : isFlaringBack
+              ? 6.5
+              : Math.abs(strafe) > 0.1
+              ? 12.5
+              : 4.0;
+          const desiredVx = (-sinY * forward + cosY * strafe * 0.72) * horizMag;
+          const desiredVz = (-cosY * forward - sinY * strafe * 0.72) * horizMag;
+          this.horizVx = THREE.MathUtils.damp(this.horizVx, desiredVx, 3.4, dt);
+          this.horizVz = THREE.MathUtils.damp(this.horizVz, desiredVz, 3.4, dt);
+
+          this.px = THREE.MathUtils.clamp(this.px + this.horizVx * dt, -258, 258);
+          this.pz = THREE.MathUtils.clamp(this.pz + this.horizVz * dt, -258, 258);
           if (
             this.followingJumpLeader &&
             !this.isOffline &&
@@ -7917,63 +8580,150 @@ export class GameEngine {
               }
             }
           }
-        } else {
-          const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
-          this.px = resolved.x;
-          this.pz = resolved.z;
-        }
-
-        this.landingImpactSec = Math.max(0, this.landingImpactSec - dt);
-        const floorY = this.walkSurfaceHeightAt(
-          this.px,
-          this.pz,
-          this.py
-        );
-        if (this.freefalling) {
-          this.py -= 22.0 * dt;
+          this.py += this.vy * dt;
           this.visualPy = this.py;
-          if (this.py <= floorY + 16) {
+
+          const speedRaw = Math.hypot(this.horizVx, this.vy * 1.25, this.horizVz);
+          this.skydivingSpeedKmh = Math.min(234, Math.round(speedRaw * 4.9));
+          this.skydivingPitchMode = this.freefallDiveFactor > 0.55 ? 'dive' : 'glide';
+
+          // High-altitude air-rush vapor streaks around skydiver (lightweight rate to keep frame time silky smooth)
+          if (Math.random() < dt * (4 + this.freefallDiveFactor * 4)) {
+            const ang = Math.random() * Math.PI * 2;
+            const rad = 0.65 + Math.random() * 0.85;
+            this.spawnDustPuff(
+              this.px + Math.cos(ang) * rad,
+              this.py - 0.5,
+              this.pz + Math.sin(ang) * rad,
+              0.72,
+              0.42,
+              0.26,
+              0xe2e8f0,
+              0,
+              12 + this.freefallDiveFactor * 8,
+              0
+            );
+          }
+          const updatedFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+          if (this.py <= updatedFloorY + PARACHUTE_AUTO_OPEN_WORLD_AGL) {
             this.openParachute();
           }
         } else if (this.parachuting) {
-          this.py -= 7.2 * dt;
+          this.chuteOpenSec = Math.min(1, this.chuteOpenSec + dt / 0.42);
+          this.skySteerBank = THREE.MathUtils.damp(this.skySteerBank, THREE.MathUtils.clamp(strafe, -1, 1), 5.0, dt);
+
+          const altAboveFloor = Math.max(0, this.py - floorY);
+          const nearGroundFlare = altAboveFloor <= 4.5;
+          const chuteDiving = forward > 0.1 && !nearGroundFlare;
+          const chuteBraking = forward < -0.1 || nearGroundFlare;
+
+          const targetSink = nearGroundFlare
+            ? -4.2
+            : chuteDiving
+            ? -10.8
+            : chuteBraking
+            ? -3.8
+            : -5.8;
+          this.vy = THREE.MathUtils.damp(this.vy, targetSink, 6.2, dt);
+
+          const chuteHoriz = chuteDiving ? 18.5 : chuteBraking ? 3.5 : 8.5;
+          const baseGlideFwd = Math.abs(forward) < 0.1 ? 0.55 : forward;
+          const desiredVx = (-sinY * baseGlideFwd + cosY * strafe * 0.7) * chuteHoriz;
+          const desiredVz = (-cosY * baseGlideFwd - sinY * strafe * 0.7) * chuteHoriz;
+          this.horizVx = THREE.MathUtils.damp(this.horizVx, desiredVx, 4.2, dt);
+          this.horizVz = THREE.MathUtils.damp(this.horizVz, desiredVz, 4.2, dt);
+          this.freefallDiveFactor = THREE.MathUtils.damp(this.freefallDiveFactor, chuteDiving ? 0.65 : 0, 5.0, dt);
+
+          this.px = THREE.MathUtils.clamp(this.px + this.horizVx * dt, -258, 258);
+          this.pz = THREE.MathUtils.clamp(this.pz + this.horizVz * dt, -258, 258);
+          this.py += this.vy * dt;
           this.visualPy = this.py;
-          if (this.py <= floorY) {
-            const safeTouch = this.resolveEntityCollisions(this.px, this.pz, floorY, 0.58);
+
+          this.skydivingSpeedKmh = Math.min(92, Math.round(Math.hypot(this.horizVx, this.vy, this.horizVz) * 3.6));
+          this.skydivingPitchMode = nearGroundFlare
+            ? 'flare'
+            : chuteDiving
+            ? 'chute_dive'
+            : chuteBraking
+            ? 'flare'
+            : 'chute_glide';
+
+          const touchFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+          if (this.py <= touchFloorY) {
+            const safeTouch = this.resolveEntityCollisions(this.px, this.pz, touchFloorY, 0.58);
             this.px = safeTouch.x;
             this.pz = safeTouch.z;
-            this.py = this.walkSurfaceHeightAt(this.px, this.pz, floorY);
+            this.py = this.walkSurfaceHeightAt(this.px, this.pz, touchFloorY);
             this.visualPy = this.py;
+            this.vy = 0;
+            this.landingRollVx = this.horizVx * 0.42;
+            this.landingRollVz = this.horizVz * 0.42;
+            this.horizVx = 0;
+            this.horizVz = 0;
+            this.freefallDiveFactor = 0;
+            this.skySteerBank = 0;
+            this.chuteOpenSec = 0;
+            this.skydivingSpeedKmh = 0;
             this.parachuting = false;
             this.wasAirborne = false;
-            this.landingImpactSec = 0.28;
+            this.landingImpactSec = 0.52;
+            this.landingFlipSec = 0.68;
             gameAudio.playLandingThud(true);
+            this.triggerHaptic(38, 'ui');
             this.localRig.setParachuteOpen(false);
             this.localRig.setSkydivingState(false, false);
-            for (let d = 0; d < 6; d++) {
-              const ang = (d / 6) * Math.PI * 2;
+            this.localRig.setSkydivingMotion?.(0, 0, 0);
+            for (let d = 0; d < 8; d++) {
+              const ang = (d / 8) * Math.PI * 2;
               this.spawnDustPuff(
-                this.px + Math.cos(ang) * 0.55,
+                this.px + Math.cos(ang) * 0.6,
                 this.py + 0.28,
-                this.pz + Math.sin(ang) * 0.55,
-                1.6,
-                0.85,
-                0.42,
+                this.pz + Math.sin(ang) * 0.6,
+                1.75,
+                0.9,
+                0.45,
                 0xcbd5e1,
-                Math.cos(ang) * 1.4,
-                0.65,
-                Math.sin(ang) * 1.4
+                Math.cos(ang) * 1.7,
+                0.72,
+                Math.sin(ang) * 1.7
               );
             }
           }
         } else {
+          const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
+          this.px = resolved.x;
+          this.pz = resolved.z;
+          const groundFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
           this.vy -= 22.0 * dt;
           this.py += this.vy * dt;
-          if (this.py <= floorY) {
-            this.py = floorY;
+          if (this.py <= groundFloorY) {
+            this.py = groundFloorY;
             this.vy = 0;
           }
           this.visualPy = THREE.MathUtils.damp(this.visualPy, this.py, 22, dt);
+          // Sprint / slide footstep dust & snow kicks
+          const curHorizSpd = Math.hypot(this.groundVx, this.groundVz);
+          if ((sprinting || this.slideTimerSec > 0) && curHorizSpd > 6.2 && Math.abs(this.py - groundFloorY) < 0.18) {
+            this.sprintDustAccum += dt;
+            if (this.sprintDustAccum >= (this.slideTimerSec > 0 ? 0.07 : 0.19)) {
+              this.sprintDustAccum = 0;
+              const isSnowGround = this.pz < -105 || groundFloorY > 22;
+              this.spawnDustPuff(
+                this.px + (Math.random() - 0.5) * 0.32,
+                groundFloorY + 0.14,
+                this.pz + (Math.random() - 0.5) * 0.32,
+                this.slideTimerSec > 0 ? 0.92 : 0.62,
+                0.42,
+                this.slideTimerSec > 0 ? 0.42 : 0.28,
+                isSnowGround ? 0xe2e8f0 : 0xa89f91,
+                -this.groundVx * 0.16,
+                0.55,
+                -this.groundVz * 0.16
+              );
+            }
+          } else {
+            this.sprintDustAccum = 0;
+          }
         }
       }
 
@@ -8003,7 +8753,9 @@ export class GameEngine {
         }
       }
       this.wasAirborne = airborneNow;
-      const landImpactNorm = THREE.MathUtils.clamp(this.landingImpactSec / 0.24, 0, 1);
+      const landImpactNorm = THREE.MathUtils.clamp(this.landingImpactSec / 0.36, 0, 1);
+      const landFlipNorm =
+        this.landingFlipSec > 0 ? 1 - THREE.MathUtils.clamp(this.landingFlipSec / 0.68, 0, 1) : 0;
 
       const zoomedScopeOverlay =
         this.scoped &&
@@ -8011,16 +8763,19 @@ export class GameEngine {
         this.activeScope !== 'iron' &&
         this.activeScope !== 'red_dot' &&
         this.activeScope !== 'holo';
-      this.localRig.root.visible =
+      const showLocalRigNow =
         (this.perspective === 'tpp' && !zoomedScopeOverlay) || this.parachuting || this.freefalling;
+      this.localRig.root.visible = showLocalRigNow;
+      this.localRig.setTeamMarker(showLocalRigNow && this.alive && !this.inPlane, this.knocked, 1);
       this.localRig.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
       this.localRig.setSkydivingState(this.freefalling, this.parachuting);
+      this.localRig.setSkydivingMotion?.(this.freefallDiveFactor, this.skySteerBank, this.chuteOpenSec);
       this.localRig.setPosture(this.posture);
-      this.localRig.setJumpState?.(airborneNow, landImpactNorm);
+      this.localRig.setJumpState?.(airborneNow, landImpactNorm, landFlipNorm);
       this.localRig.root.position.set(this.px, this.visualPy, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
       this.localRig.root.scale.setScalar(1);
-      const strideSpeedNorm = airborneNow ? 0 : this.knocked ? len * 0.5 : len;
+      const strideSpeedNorm = airborneNow || this.freefalling || this.parachuting ? 0 : this.knocked ? len * 0.5 : len;
       const isFiringNow =
         (this.mouseDownLeft || this.mobileFiring) &&
         !this.knocked &&
@@ -8049,10 +8804,8 @@ export class GameEngine {
       }
       this.localRig.animateStride(strideSpeedNorm, this.elapsedSec);
       const glbSpeedNorm =
-        airborneNow
+        airborneNow || this.freefalling || this.parachuting
           ? 0
-          : this.freefalling || this.parachuting
-          ? 0.25
           : this.knocked || this.posture === 'prone'
           ? len * 0.35
           : sprinting
@@ -8065,6 +8818,8 @@ export class GameEngine {
         knocked: this.knocked,
         parachuting: this.parachuting,
         freefalling: this.freefalling,
+        diveFactor: this.freefallDiveFactor,
+        steerBank: this.skySteerBank,
         swimming: this.isSwimming,
         seated: false,
         peekLean: this.peekLean,
@@ -8074,6 +8829,7 @@ export class GameEngine {
         emotePhaseSec: this.emoteElapsedSec,
         airborne: airborneNow,
         landingImpact: landImpactNorm,
+        landingFlip: landFlipNorm,
         recoilZ: this.weaponSpringState.recoilZ,
         recoilPitch: this.weaponSpringState.recoilPitch,
         drawDrop: this.weaponSpringState.drawDrop,
@@ -8244,7 +9000,11 @@ export class GameEngine {
       const isTdm = this.modeVariant.startsWith('tdm_');
       const combatActive = this.matchPhase === 'plane';
       if (combatActive) {
-        this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
+        if (this.matchElapsedSec < MATCH_DURATION_SEC) {
+          this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
+        } else {
+          this.suddenDeathTimerSec += dt;
+        }
       }
       const zoneCfg =
         ZONE_SCHEDULE_10MIN.find(
@@ -8264,11 +9024,11 @@ export class GameEngine {
         const cfgRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
         if (this.matchElapsedSec >= 795) {
           const lateP = Math.min(1, (this.matchElapsedSec - 795) / 45);
-          this.zoneRadius = Math.max(2.5, cfgRadius * (1 - lateP) + 2.5 * lateP);
+          this.zoneRadius = Math.max(0, cfgRadius * (1 - lateP));
         } else {
           this.zoneRadius = cfgRadius;
         }
-        this.nextZoneRadius = this.matchElapsedSec >= 795 ? 2.5 : zoneCfg.endRadius;
+        this.nextZoneRadius = this.matchElapsedSec >= 795 ? 0 : zoneCfg.endRadius;
 
         // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1, 2, 3, 4)
         if (combatActive && !this.spawnedDropStages.has(zoneCfg.stage)) {
@@ -8306,7 +9066,7 @@ export class GameEngine {
               }
             }
             for (const bot of this.offlineBots) {
-              if (!bot.alive || bot.inPlane || bot.parachuting) continue;
+              if (!bot.alive || bot.inPlane || bot.freefalling || bot.parachuting) continue;
               if (getFloorPadHeightAt(bot.x, bot.z, this.floorPads, bot.y) !== null) continue;
               const db = Math.hypot(bot.x - bx, bot.z - bz);
               if (db < 14) {
@@ -8359,7 +9119,7 @@ export class GameEngine {
         this.outsideZoneAccum += dt;
         if (this.outsideZoneAccum >= 1.0) {
           this.outsideZoneAccum -= 1.0;
-          const lateBoost = this.matchElapsedSec >= 795 ? 8 : 0;
+          const lateBoost = (this.matchElapsedSec >= 795 ? 10 : 0) + (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0);
           this.applyOfflineDamageToPlayer(Math.round(zoneCfg.dpsOutside + lateBoost), `Zone ${zoneCfg.stage}`);
           if (!this.alive) return;
         }
@@ -8367,10 +9127,28 @@ export class GameEngine {
         this.outsideZoneAccum = 0;
       }
 
-      // AI Bots & Squadmates Simulation with Solid Colliders + Plane/Parachute
+      // AI Bots & Squadmates Simulation with Solid Colliders + Plane/Freefall/Parachute
       for (let i = 0; i < this.offlineBots.length; i++) {
         const bot = this.offlineBots[i];
         if (!bot.alive || bot.inPlane) continue;
+
+        if (bot.freefalling) {
+          const pdx = bot.targetX - bot.x;
+          const pdz = bot.targetZ - bot.z;
+          const pdist = Math.hypot(pdx, pdz) || 1;
+          if (pdist > 2) {
+            bot.x = THREE.MathUtils.clamp(bot.x + (pdx / pdist) * 22 * dt, -255, 255);
+            bot.z = THREE.MathUtils.clamp(bot.z + (pdz / pdist) * 22 * dt, -255, 255);
+            bot.yaw = Math.atan2(pdx, pdz);
+          }
+          bot.y -= 25 * dt;
+          const floor = this.walkSurfaceHeightAt(bot.x, bot.z);
+          if (bot.y <= floor + PARACHUTE_AUTO_OPEN_WORLD_AGL) {
+            bot.freefalling = false;
+            bot.parachuting = true;
+          }
+          continue;
+        }
 
         if (bot.parachuting) {
           const pdx = bot.targetX - bot.x;
@@ -8381,13 +9159,14 @@ export class GameEngine {
             bot.z = THREE.MathUtils.clamp(bot.z + (pdz / pdist) * 14 * dt, -255, 255);
             bot.yaw = Math.atan2(pdx, pdz);
           }
-          bot.y -= 9.5 * dt;
+          bot.y -= 7.5 * dt;
           const floor = this.walkSurfaceHeightAt(bot.x, bot.z);
           if (bot.y <= floor) {
             const safeLand = this.resolveEntityCollisions(bot.x, bot.z, floor, 0.56);
             bot.x = safeLand.x;
             bot.z = safeLand.z;
             bot.y = this.walkSurfaceHeightAt(bot.x, bot.z);
+            bot.freefalling = false;
             bot.parachuting = false;
             if (i % 3 === 0 && this.decorations.indoorSpots.length > 0) {
               let bestSpot: IndoorSpot | null = null;
@@ -8426,13 +9205,25 @@ export class GameEngine {
         const isMate = bot.teamId === this.localTeamId;
 
         if (this.matchPhase === 'warmup') {
-          // Warmup island friendly casual movement around Sujanpur Chaugan
+          // Warmup island casual patrol around Sujanpur Chaugan with clear personal-space bubble around player
           if (Math.hypot(bot.targetX - bot.x, bot.targetZ - bot.z) < 3) {
-            bot.targetX = (Math.random() - 0.5) * 38;
-            bot.targetZ = -12 + (Math.random() - 0.5) * 38;
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 10 + Math.random() * 22;
+            bot.targetX = Math.cos(ang) * dist;
+            bot.targetZ = -12 + Math.sin(ang) * dist;
           }
-          const dxw = bot.targetX - bot.x;
-          const dzw = bot.targetZ - bot.z;
+          let dxw = bot.targetX - bot.x;
+          let dzw = bot.targetZ - bot.z;
+          const pDist = Math.hypot(bot.x - this.px, bot.z - this.pz);
+          if (pDist < 2.8) {
+            const awayX = bot.x - this.px;
+            const awayZ = bot.z - this.pz;
+            const awayLen = Math.hypot(awayX, awayZ) || 1;
+            dxw = awayX / awayLen;
+            dzw = awayZ / awayLen;
+            bot.targetX = bot.x + dxw * 8;
+            bot.targetZ = bot.z + dzw * 8;
+          }
           const dw = Math.hypot(dxw, dzw) || 1;
           const rw = this.resolveEntityCollisions(
             bot.x + (dxw / dw) * 3.8 * dt,
@@ -8456,17 +9247,17 @@ export class GameEngine {
           bot.posture = 'stand';
         }
         bot.healCdSec = Math.max(0, (bot.healCdSec ?? 0) - dt);
-        if (bot.hp < 50 && bot.healCdSec <= 0) {
+        if (!endgameAggro && bot.hp < 50 && bot.healCdSec <= 0) {
           bot.healCdSec = 18;
           bot.hp = Math.min(82, bot.hp + 30);
         }
         const dZone = Math.hypot(bot.x - this.zoneX, bot.z - this.zoneZ);
-        if (dZone > this.zoneRadius + 1) {
+        if (dZone > this.zoneRadius + 0.5) {
           bot.zoneDmgAccum += dt;
           if (bot.zoneDmgAccum >= 1.0) {
             bot.zoneDmgAccum -= 1.0;
-            const lateBoost = this.matchElapsedSec >= 795 ? 8 : 0;
-            const zoneDmg = Math.max(endgameAggro ? 8 : 2, Math.round(zoneCfg.dpsOutside + lateBoost));
+            const lateBoost = (this.matchElapsedSec >= 795 ? 10 : 0) + (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0);
+            const zoneDmg = Math.max(endgameAggro ? 10 : 2, Math.round(zoneCfg.dpsOutside + lateBoost));
             this.damageOfflineBot(bot, zoneDmg, `Zone ${zoneCfg.stage}`, false, false);
             if (!bot.alive) continue;
           }
@@ -8495,7 +9286,7 @@ export class GameEngine {
             let nearestEnemy: LocalBotState | null = null;
             let nearestED = endgameAggro ? 280 : 62;
             for (const other of this.offlineBots) {
-              if (!other.alive || other.inPlane || other.parachuting || other.teamId === this.localTeamId) continue;
+              if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.teamId === this.localTeamId) continue;
               const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
               if (ed < nearestED) {
                 nearestED = ed;
@@ -8562,7 +9353,7 @@ export class GameEngine {
           let nearestBotEnemy: LocalBotState | null = null;
           let nearestBotDist = endgameAggro ? 340 : 68;
           for (const other of this.offlineBots) {
-            if (!other.alive || other.inPlane || other.parachuting || other.id === bot.id || other.teamId === bot.teamId) {
+            if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.id === bot.id || other.teamId === bot.teamId) {
               continue;
             }
             const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
@@ -8705,7 +9496,11 @@ export class GameEngine {
                 );
                 this.registerGunfirePing(bot.id, bot.x, bot.z, true);
               }
-              const botVsBotHitChance = !isTdm && this.matchElapsedSec < 180 ? 0.11 : 0.21;
+              const botVsBotHitChance = endgameAggro
+                ? 0.46
+                : !isTdm && this.matchElapsedSec < 180
+                ? 0.14
+                : 0.24;
               if (Math.random() < botVsBotHitChance) {
                 const isBotHead = Math.random() < 0.14;
                 const res = resolveCombatDamage({
@@ -8777,6 +9572,16 @@ export class GameEngine {
             const moved = Math.hypot(resolvedBot.x - prevX, resolvedBot.z - prevZ);
             if (moved < speed * dt * 0.35) {
               bot.stuckSec = Math.min(2.6, bot.stuckSec + dt);
+              if (bot.stuckSec >= 2.0) {
+                const zd = Math.hypot(this.zoneX - bot.x, this.zoneZ - bot.z) || 1;
+                const rescueX = bot.x + ((this.zoneX - bot.x) / zd) * 1.8;
+                const rescueZ = bot.z + ((this.zoneZ - bot.z) / zd) * 1.8;
+                const safeRescue = this.resolveEntityCollisions(rescueX, rescueZ, bot.y, 0.55);
+                bot.x = safeRescue.x;
+                bot.z = safeRescue.z;
+                bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
+                bot.stuckSec = 0;
+              }
             } else {
               bot.stuckSec = Math.max(0, bot.stuckSec - dt * 1.4);
             }
@@ -8790,7 +9595,10 @@ export class GameEngine {
         }
       }
 
+      this.resolveActorSeparation();
       this.recomputeOfflineAliveAndWin();
+    } else {
+      this.resolveActorSeparation();
     }
 
     this.updateDynamicRigPool(dt);
@@ -8900,6 +9708,10 @@ export class GameEngine {
       !this.activeVehicleId;
     const targetFov = this.inPlane
       ? 68
+      : this.freefalling
+      ? THREE.MathUtils.lerp(68, 78, this.freefallDiveFactor)
+      : this.parachuting
+      ? 64
       : this.scoped
       ? scopeFov
       : this.activeVehicleId
@@ -8919,7 +9731,7 @@ export class GameEngine {
         ? 19
         : 23
       : this.freefalling
-      ? 8.2
+      ? THREE.MathUtils.lerp(8.2, 6.8, this.freefallDiveFactor)
       : this.parachuting
       ? 7.2
       : this.activeVehicleId
@@ -9006,17 +9818,23 @@ export class GameEngine {
     }
 
     if (this.matchPhase === 'boarding') {
-      const runwayY = this.walkSurfaceHeightAt(0, -52);
+      const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
       const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
-      if (bProg < 0.55) {
-        this.camera.position.set(7.4, runwayY + 3.4, -67.8);
-        this.camera.lookAt(0, runwayY + 1.55, -58.5);
+      if (bProg < 0.50) {
+        this.camera.position.set(AIRSTRIP_CENTER_X + 8.6, runwayY + 3.4, AIRSTRIP_PLANE_Z - 14.8);
+        this.camera.lookAt(AIRSTRIP_CENTER_X, runwayY + 1.55, AIRSTRIP_PLANE_Z - 6.8);
       } else {
-        this.camera.position.set(this.planeRenderX + 17.5, this.planeY + 3.8, this.planeRenderZ - 16.5);
-        this.camera.lookAt(this.planeRenderX, this.planeY + 1.4, this.planeRenderZ + 2);
+        this.camera.position.set(AIRSTRIP_CENTER_X + 16.8, runwayY + 4.0 + Math.max(0, this.planeY - (runwayY + 2.05)) * 0.72, this.planeRenderZ - 16.5);
+        this.camera.lookAt(AIRSTRIP_CENTER_X, this.planeY + 1.2, this.planeRenderZ + 4.0);
       }
     } else if (this.inPlane) {
-      this.camera.position.set(desiredCamX, desiredCamY, desiredCamZ);
+      if (this.planeApproachFactor < 0.99) {
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 5.5, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 5.5, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredCamZ, 5.5, dt);
+      } else {
+        this.camera.position.set(desiredCamX, desiredCamY, desiredCamZ);
+      }
       this.camera.lookAt(anchorX, anchorY + 1.2, anchorZ);
     } else {
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 18, dt);
@@ -9058,6 +9876,7 @@ export class GameEngine {
           z: this.pz,
           yaw: this.yaw + Math.PI,
           peekLean: this.peekLean,
+          freefalling: this.freefalling,
           parachuting: this.parachuting,
           inPlane: this.inPlane,
           posture: this.posture,
@@ -9201,7 +10020,7 @@ export class GameEngine {
     }
 
     for (const actor of sourceActors) {
-      if (!actor.alive || actor.inPlane || actor.parachuting || actor.teamId === this.localTeamId) {
+      if (!actor.alive || actor.inPlane || actor.freefalling || actor.parachuting || actor.teamId === this.localTeamId) {
         continue;
       }
       const dx = actor.x - this.px;
@@ -9424,6 +10243,8 @@ export class GameEngine {
       inPlane: this.inPlane,
       freefalling: this.freefalling,
       canOpenParachute: this.freefalling && !this.parachuting,
+      skydivingSpeedKmh: this.skydivingSpeedKmh,
+      skydivingPitchMode: this.skydivingPitchMode,
       posture: this.posture,
       planeX: this.planeX,
       planeZ: this.planeZ,
@@ -9472,8 +10293,8 @@ export class GameEngine {
       parachuteAltM: Math.max(
         0,
         Math.min(
-          1400,
-          Math.round(((this.py - this.walkSurfaceHeightAt(this.px, this.pz)) / 92) * 1400)
+          SKY_DISPLAY_MAX_ALT_M,
+          Math.round(((this.py - this.walkSurfaceHeightAt(this.px, this.pz)) / SKY_WORLD_CEILING_AGL) * SKY_DISPLAY_MAX_ALT_M)
         )
       ),
       inVehicle: activeVeh,
@@ -9637,6 +10458,9 @@ export class GameEngine {
     }
     this.heldKeys.add(e.code);
     if (this.mode !== 'playing') return;
+    if ((e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'ArrowUp' || e.code === 'ArrowDown') && this.autoSprinting) {
+      this.autoSprinting = false;
+    }
     if (e.code === 'Space') {
       e.preventDefault();
       if (!e.repeat) this.triggerJump();
@@ -9690,10 +10514,13 @@ export class GameEngine {
   };
 
   private onWindowBlur = () => {
-    this.heldKeys.clear();
-    this.mouseDownLeft = false;
-    this.dragLookActive = false;
-    this.revivingHeld = false;
+    this.resetMovementInputs(true);
+  };
+
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.resetMovementInputs(true);
+    }
   };
 
   private onPointerDown = (e: PointerEvent) => {
@@ -9750,7 +10577,8 @@ export class GameEngine {
         ? 0.0014 * this.settings.scopeSensitivity * scopeMult
         : 0.0024 * this.settings.lookSensitivity * scopeMult;
       this.yaw -= e.movementX * sens;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * sens, -0.78, 0.58);
+      const minPitch = this.freefalling ? -1.18 : -0.78;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * sens, minPitch, 0.58);
     } else if (this.dragLookActive) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -9784,7 +10612,8 @@ export class GameEngine {
     const gMap = isFiring ? this.settings.sensitivity.adsGyro : this.settings.sensitivity.gyro;
     const scale = this.getScopeSensMultiplier(gMap) * 0.012 * (this.settings.sensitivity.gyroReverse ? -1 : 1);
     this.yaw -= dGamma * scale;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dBeta * scale, -0.78, 0.58);
+    const minPitch = this.freefalling ? -1.18 : -0.78;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dBeta * scale, minPitch, 0.58);
   };
 
   private onPointerLockChange = () => {
@@ -9825,6 +10654,7 @@ export class GameEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('deviceorientation', this.onDeviceOrientation);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
@@ -9846,6 +10676,7 @@ export class GameEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
@@ -9867,6 +10698,8 @@ export class GameEngine {
     (this.snowPoints?.material as THREE.Material | undefined)?.dispose();
     this.rainLines?.geometry.dispose();
     (this.rainLines?.material as THREE.Material | undefined)?.dispose();
+    this.skyWindLines?.geometry.dispose();
+    (this.skyWindLines?.material as THREE.Material | undefined)?.dispose();
     this.terrainMesh?.geometry.dispose();
     (this.terrainMesh?.material as THREE.Material | undefined)?.dispose();
     this.waterMesh?.geometry.dispose();

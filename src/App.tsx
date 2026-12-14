@@ -113,6 +113,8 @@ const INITIAL_HUD: HudSnapshot = {
   inPlane: false,
   freefalling: false,
   canOpenParachute: false,
+  skydivingSpeedKmh: 0,
+  skydivingPitchMode: 'glide',
   canVaultWindow: false,
   posture: 'stand',
   planeX: -220,
@@ -1322,12 +1324,43 @@ export default function App() {
           xSuitLevels: activeUser.xSuitLevels,
         });
         setScreenMode('playing');
+        setMatchLoadingConfig(null);
         return;
       }
 
       const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${wsProto}//${window.location.host}/ws`);
       wsRef.current = ws;
+      let joinedOrFallenBack = false;
+      const wsFallbackTimer = window.setTimeout(() => {
+        if (joinedOrFallenBack) return;
+        joinedOrFallenBack = true;
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        engine.startMatch({
+          offline: true,
+          matchMode: activeMode,
+          modeVariant: activeVariant,
+          playerId: activeUser?.id ?? 'local_player',
+          playerName: activeUser?.name ?? 'PahadiScout',
+          playerLevel: activeLevel,
+          skinId: selectedSkin,
+          equippedSkins: activeEquipped,
+          creatureId: selectedCreature,
+          startingWeapon: selectedWeapon,
+          petId: selectedPet,
+          petVariant: selectedPetVariant,
+          faceDataUrl,
+          dropZone: activeZone,
+          vehicleSkins: activeVehicleSkins,
+          xSuitLevels: activeUser?.xSuitLevels,
+        });
+        setScreenMode('playing');
+        setMatchLoadingConfig(null);
+      }, 4500);
 
       ws.onopen = () => {
         ws.send(
@@ -1357,6 +1390,9 @@ export default function App() {
         try {
           const msg = JSON.parse(String(evt.data)) as Record<string, unknown>;
           if (msg.type === 'joined') {
+            if (joinedOrFallenBack) return;
+            joinedOrFallenBack = true;
+            window.clearTimeout(wsFallbackTimer);
             if (typeof msg.actorId === 'string') {
               wsJoinedActorIdRef.current = msg.actorId;
             }
@@ -1398,6 +1434,7 @@ export default function App() {
               followingLeader: opts?.followingLeader,
             });
             setScreenMode('playing');
+            setMatchLoadingConfig(null);
           } else if (msg.type === 'team:leader_jumped') {
             engine.syncLeaderJump(Number(msg.x), Number(msg.y), Number(msg.z));
           } else if (msg.type === 'snapshot') {
@@ -1508,6 +1545,9 @@ export default function App() {
       };
 
       ws.onerror = () => {
+        if (joinedOrFallenBack) return;
+        joinedOrFallenBack = true;
+        window.clearTimeout(wsFallbackTimer);
         engine.startMatch({
           offline: true,
           matchMode: activeMode,
@@ -1527,6 +1567,7 @@ export default function App() {
           xSuitLevels: activeUser?.xSuitLevels,
         });
         setScreenMode('playing');
+        setMatchLoadingConfig(null);
       };
     },
     [
@@ -1602,9 +1643,9 @@ export default function App() {
       });
 
       // 5.0-second Logo + Anti-Cheat Ban Policy Loading Screen before entering 45s Blue-Zone Warmup
+      // Keep MatchLoadingScreen mounted until executeMatchConnection activates 'playing' so Lobby never flashes!
       matchLoadTimerRef.current = window.setTimeout(() => {
         matchLoadTimerRef.current = null;
-        setMatchLoadingConfig(null);
         void executeMatchConnection(opts);
       }, 5000);
     },

@@ -889,9 +889,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 );
               })()}
               {emoteMenuOpen && (
-                <div className="absolute bottom-full right-0 mb-1.5 flex w-60 flex-wrap gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
-                  <div className="w-full px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
-                    Emotes · Hero &amp; Pet
+                <div className="absolute bottom-full right-0 mb-1.5 grid w-64 grid-cols-3 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
+                  <div className="col-span-3 flex items-center justify-between px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
+                    <span>Emotes · Hero &amp; Pet</span>
+                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.1 NEW</span>
                   </div>
                   {(equippedEmotes && equippedEmotes.length > 0
                     ? [
@@ -909,14 +910,19 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                         onPlayEmote?.(em.id);
                         setEmoteMenuOpen(false);
                       }}
-                      className={`flex flex-1 min-w-[82px] items-center justify-start gap-1.5 rounded border px-2 py-1.5 text-[9.5px] font-extrabold uppercase transition ${
+                      className={`relative flex items-center justify-start gap-1 rounded border px-1.5 py-1.5 text-[9px] font-extrabold uppercase transition ${
                         activeEmote === em.id
                           ? 'border-amber-400 bg-amber-500/25 text-amber-200'
                           : 'border-slate-700 bg-slate-900 text-slate-100 hover:border-amber-400 hover:bg-amber-500/20 hover:text-amber-300'
                       }`}
                     >
-                      <EmoteIcon emoteId={em.id} className="h-5 w-5 shrink-0" />
+                      <EmoteIcon emoteId={em.id} className="h-4 w-4 shrink-0" />
                       <span className="truncate">{em.shortLabel}</span>
+                      {em.isNew41 && (
+                        <span className="ml-auto rounded bg-sky-500/25 px-0.5 text-[7px] font-black text-sky-300">
+                          4.1
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

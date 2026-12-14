@@ -265,22 +265,48 @@ class TacticalAudio {
     noise.start(now);
   }
 
-  public playEmote(): void {
+  public playEmote(emoteId?: string): void {
     const v = this.uiVol;
     const ctx = this.ensureContext();
     if (!ctx || v <= 0.01) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(480, now);
-    osc.frequency.setValueAtTime(640, now + 0.08);
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.12 * v, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.23);
+    const playTone = (freqStart: number, freqEnd: number, delay: number, dur: number, type: OscillatorType, peak: number) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, now + delay);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + delay + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak * v, now + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + dur + 0.02);
+    };
+
+    if (emoteId === 'backflip_gun') {
+      playTone(280, 740, 0, 0.24, 'triangle', 0.13);
+      playTone(1080, 1420, 0.26, 0.08, 'square', 0.08);
+      playTone(620, 980, 0.42, 0.16, 'sine', 0.11);
+    } else if (emoteId === 'frost_crown' || emoteId === 'penguin_glide') {
+      playTone(880, 1320, 0, 0.14, 'sine', 0.11);
+      playTone(1174, 1568, 0.09, 0.22, 'triangle', 0.09);
+    } else if (emoteId === 'blade_katana') {
+      playTone(1240, 420, 0, 0.16, 'sawtooth', 0.07);
+      playTone(1580, 720, 0.12, 0.14, 'triangle', 0.08);
+    } else if (emoteId === 'blizzard_howl') {
+      playTone(190, 95, 0, 0.34, 'sawtooth', 0.12);
+      playTone(320, 140, 0.06, 0.28, 'triangle', 0.09);
+    } else if (emoteId === 'champion_mvp') {
+      playTone(523.25, 523.25, 0, 0.12, 'triangle', 0.12);
+      playTone(659.25, 659.25, 0.09, 0.12, 'triangle', 0.12);
+      playTone(783.99, 1046.5, 0.18, 0.28, 'triangle', 0.13);
+    } else if (emoteId === 'snowboard_shred') {
+      playTone(360, 760, 0, 0.2, 'sine', 0.1);
+      playTone(640, 960, 0.12, 0.18, 'triangle', 0.09);
+    } else {
+      playTone(480, 640, 0, 0.22, 'triangle', 0.12);
+    }
   }
 
   public playRevive(): void {
@@ -682,6 +708,37 @@ class TacticalAudio {
     noise.connect(filter);
     filter.connect(ng);
     ng.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  public playParachuteDeploy(): void {
+    const v = this.sfxVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const dur = 0.42;
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      const t = i / bufSize;
+      const snap = t < 0.16 ? 1.0 : Math.exp(-(t - 0.16) * 4.5);
+      data[i] = (Math.random() * 2 - 1) * snap;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(640, now);
+    bp.frequency.exponentialRampToValueAtTime(220, now + dur);
+    bp.Q.value = 0.85;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.02 * v, now);
+    gain.gain.linearRampToValueAtTime(0.32 * v, now + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(ctx.destination);
     noise.start(now);
   }
 

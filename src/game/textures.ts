@@ -5,6 +5,8 @@ export interface ProceduralTextureSet {
   terrainNormal: THREE.CanvasTexture;
   stoneMasonry: THREE.CanvasTexture;
   stoneNormal: THREE.CanvasTexture;
+  concreteBarrier: THREE.CanvasTexture;
+  concreteNormal: THREE.CanvasTexture;
   slateRoof: THREE.CanvasTexture;
   cedarTimber: THREE.CanvasTexture;
   cedarNormal: THREE.CanvasTexture;
@@ -115,24 +117,78 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const terrainDetail = configureTexture(terrCanvas, 42, 42, aniso);
 
-  // 2. Stone Masonry
+  // 2. Weathered Dressed Stone Masonry (Chiseled Ashlar Blocks + Mortar Grooves + Moss Base)
   const stoneCanvas = document.createElement('canvas');
   stoneCanvas.width = 256;
   stoneCanvas.height = 256;
   const sCtx = stoneCanvas.getContext('2d')!;
-  sCtx.fillStyle = '#8b8579';
+  sCtx.fillStyle = '#5f5b52';
   sCtx.fillRect(0, 0, 256, 256);
   for (let row = 0; row < 8; row++) {
     const y = row * 32;
     const offset = (row % 2) * 24;
     for (let col = -1; col < 6; col++) {
       const x = col * 48 + offset;
-      const shade = 115 + Math.floor(Math.random() * 38);
-      sCtx.fillStyle = `rgb(${shade + 8}, ${shade + 2}, ${shade - 8})`;
+      const shade = 108 + (((row * 7 + col * 13) & 15) * 3);
+      sCtx.fillStyle = `rgb(${shade + 6}, ${shade + 2}, ${shade - 7})`;
       sCtx.fillRect(x + 2, y + 2, 44, 28);
+      sCtx.fillStyle = 'rgba(255,255,255,0.09)';
+      sCtx.fillRect(x + 3, y + 3, 42, 3);
+      sCtx.fillStyle = 'rgba(20,20,20,0.18)';
+      sCtx.fillRect(x + 3, y + 26, 42, 3);
     }
   }
+  for (let i = 0; i < 1400; i++) {
+    const sx = (i * 97) % 256;
+    const sy = (i * 173) % 256;
+    sCtx.fillStyle = sy > 205 && i % 5 === 0 ? 'rgba(65, 92, 48, 0.35)' : i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(18,18,22,0.12)';
+    sCtx.fillRect(sx, sy, 2, 2);
+  }
   const stoneMasonry = configureTexture(stoneCanvas, 3, 2, aniso);
+
+  // 2b. Weathered Precast Reinforced Concrete Barrier Texture (Aggregate + Form Ties + Hazard Chevron Band)
+  const cbCanvas = document.createElement('canvas');
+  cbCanvas.width = 256;
+  cbCanvas.height = 256;
+  const cbCtx = cbCanvas.getContext('2d')!;
+  const cbGrad = cbCtx.createLinearGradient(0, 0, 0, 256);
+  cbGrad.addColorStop(0, '#9ea5ae');
+  cbGrad.addColorStop(0.55, '#868d96');
+  cbGrad.addColorStop(1, '#5d636b');
+  cbCtx.fillStyle = cbGrad;
+  cbCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 3200; i++) {
+    const cx = (i * 151) % 256;
+    const cy = (i * 223) % 256;
+    const v = 96 + ((i * 37) % 85);
+    cbCtx.fillStyle = `rgba(${v}, ${v + 1}, ${v + 3}, 0.32)`;
+    cbCtx.fillRect(cx, cy, 2 + (i % 2), 2);
+  }
+  // Vertical precast seam + form tie holes
+  cbCtx.fillStyle = 'rgba(24, 28, 34, 0.42)';
+  cbCtx.fillRect(126, 0, 3, 256);
+  for (const hx of [46, 210]) {
+    for (const hy of [96, 178]) {
+      cbCtx.beginPath();
+      cbCtx.arc(hx, hy, 4.2, 0, Math.PI * 2);
+      cbCtx.fillStyle = 'rgba(24, 28, 34, 0.65)';
+      cbCtx.fill();
+    }
+  }
+  // Yellow/Black diagonal tactical roadblock warning stripe near top shoulder
+  cbCtx.fillStyle = '#eab308';
+  cbCtx.fillRect(0, 18, 256, 24);
+  cbCtx.fillStyle = '#18181b';
+  for (let x = -32; x < 288; x += 32) {
+    cbCtx.beginPath();
+    cbCtx.moveTo(x, 42);
+    cbCtx.lineTo(x + 14, 18);
+    cbCtx.lineTo(x + 28, 18);
+    cbCtx.lineTo(x + 14, 42);
+    cbCtx.closePath();
+    cbCtx.fill();
+  }
+  const concreteBarrier = configureTexture(cbCanvas, 1, 1, aniso);
 
   // 3. Himalayan Slate Roof Shingles
   const slateCanvas = document.createElement('canvas');
@@ -387,35 +443,77 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   pineBranchAlpha.anisotropy = aniso;
   pineBranchAlpha.needsUpdate = true;
 
-  // 12. Himalayan Craggy Granite Rock Texture
+  // 12. Himalayan Stratified Craggy Granite Rock Texture (512x512)
   const rCanvas = document.createElement('canvas');
-  rCanvas.width = 256;
-  rCanvas.height = 256;
+  rCanvas.width = 512;
+  rCanvas.height = 512;
   const rCtx = rCanvas.getContext('2d')!;
-  rCtx.fillStyle = '#6f7378';
-  rCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 2400; i++) {
-    const rx = Math.random() * 256;
-    const ry = Math.random() * 256;
-    const tone = 75 + Math.floor(Math.random() * 90);
-    rCtx.fillStyle =
-      i % 19 === 0
-        ? '#516343'
-        : `rgb(${tone},${tone + 2},${tone + 5})`;
+  const rGrad = rCtx.createLinearGradient(0, 0, 0, 512);
+  rGrad.addColorStop(0, '#858a90');
+  rGrad.addColorStop(0.55, '#6c7178');
+  rGrad.addColorStop(1, '#4c5157');
+  rCtx.fillStyle = rGrad;
+  rCtx.fillRect(0, 0, 512, 512);
+
+  // Diagonal geological rock strata bands & iron-oxide ochre weathering
+  for (let s = 0; s < 28; s++) {
+    const yBase = (s / 28) * 512;
+    const isOchre = s % 5 === 0;
+    rCtx.fillStyle = isOchre
+      ? 'rgba(130, 96, 62, 0.22)'
+      : s % 2 === 0
+      ? 'rgba(165, 172, 180, 0.16)'
+      : 'rgba(38, 42, 48, 0.20)';
+    rCtx.beginPath();
+    rCtx.moveTo(0, yBase);
+    for (let x = 0; x <= 512; x += 64) {
+      rCtx.lineTo(x, yBase + Math.sin(x * 0.025 + s * 1.3) * 14);
+    }
+    rCtx.lineTo(512, yBase + 22);
+    rCtx.lineTo(0, yBase + 22);
+    rCtx.closePath();
+    rCtx.fill();
+  }
+
+  // Dense granite quartz, mica & feldspar speckles + base alpine lichen patches
+  for (let i = 0; i < 6200; i++) {
+    const rx = (i * 193.7) % 512;
+    const ry = (i * 317.3 + Math.sin(i * 0.4) * 35 + 512) % 512;
+    const tone = 58 + ((i * 29) % 125);
+    if (ry > 360 && i % 11 === 0) {
+      rCtx.fillStyle = 'rgba(72, 94, 52, 0.55)';
+    } else if (i % 17 === 0) {
+      rCtx.fillStyle = 'rgba(220, 224, 228, 0.36)';
+    } else if (i % 13 === 0) {
+      rCtx.fillStyle = 'rgba(122, 92, 66, 0.32)';
+    } else {
+      rCtx.fillStyle = `rgba(${tone},${tone + 2},${tone + 5}, 0.55)`;
+    }
     rCtx.fillRect(rx, ry, 2 + (i % 4), 2 + (i % 3));
   }
-  rCtx.strokeStyle = 'rgba(30, 32, 36, 0.55)';
-  rCtx.lineWidth = 2;
-  for (let c = 0; c < 12; c++) {
-    rCtx.beginPath();
-    let cx = Math.random() * 256;
-    let cy = Math.random() * 256;
-    rCtx.moveTo(cx, cy);
-    for (let s = 0; s < 4; s++) {
-      cx += (Math.random() - 0.5) * 55;
-      cy += (Math.random() - 0.5) * 55;
-      rCtx.lineTo(cx, cy);
+
+  // Sharp granite fracture seams with dark crevice + pale quartz highlight edge
+  for (let c = 0; c < 26; c++) {
+    let cx = ((c * 137) % 480) + 16;
+    let cy = ((c * 211) % 480) + 16;
+    const pts: Array<[number, number]> = [[cx, cy]];
+    for (let s = 0; s < 5; s++) {
+      cx += Math.cos(c * 1.7 + s * 0.9) * (24 + ((c + s) % 4) * 14);
+      cy += Math.sin(c * 2.1 + s * 1.1) * (18 + ((c * 2 + s) % 3) * 12);
+      pts.push([cx, cy]);
     }
+    rCtx.strokeStyle = 'rgba(22, 24, 28, 0.72)';
+    rCtx.lineWidth = 2.4;
+    rCtx.beginPath();
+    rCtx.moveTo(pts[0][0], pts[0][1]);
+    for (let k = 1; k < pts.length; k++) rCtx.lineTo(pts[k][0], pts[k][1]);
+    rCtx.stroke();
+
+    rCtx.strokeStyle = 'rgba(205, 212, 220, 0.28)';
+    rCtx.lineWidth = 1.2;
+    rCtx.beginPath();
+    rCtx.moveTo(pts[0][0] + 1.5, pts[0][1] - 1.5);
+    for (let k = 1; k < pts.length; k++) rCtx.lineTo(pts[k][0] + 1.5, pts[k][1] - 1.5);
     rCtx.stroke();
   }
   const graniteRock = configureTexture(rCanvas, 2, 2, aniso);
@@ -527,6 +625,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return mortar + Math.sin(u * Math.PI * 18) * Math.cos(v * Math.PI * 14) * 0.18;
   });
 
+  const concreteNormal = createNormalMapFromHeight(128, 1, 1, aniso, 2.8, (u, v) => {
+    const seam = Math.abs(u - 0.5) < 0.014 ? -0.6 : 0;
+    const grit =
+      Math.sin(u * Math.PI * 38 + v * Math.PI * 17) * 0.14 +
+      Math.cos(v * Math.PI * 44 - u * Math.PI * 23) * 0.12;
+    return seam + grit;
+  });
+
   const cedarNormal = createNormalMapFromHeight(128, 2, 2, aniso, 2.4, (u, v) => {
     const plank = Math.sin(v * Math.PI * 16) * 0.35;
     const grain = Math.sin(u * Math.PI * 8 + v * Math.PI * 36) * 0.2;
@@ -549,14 +655,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return Math.sin(a * 12 + Math.sin(b * 2) * 0.8) * 0.55 + Math.cos(a * 24 + b * 6) * 0.22;
   });
 
-  const rockNormal = createNormalMapFromHeight(128, 2, 2, aniso, 3.4, (u, v) => {
+  const rockNormal = createNormalMapFromHeight(256, 2, 2, aniso, 5.2, (u, v) => {
     const a = u * Math.PI * 2;
     const b = v * Math.PI * 2;
-    return (
-      Math.sin(a * 5 + b * 3) * 0.42 +
-      Math.cos(a * 11 - b * 8) * 0.28 +
-      Math.sin(a * 19 + b * 17) * 0.16
-    );
+    const ridge1 = 1 - Math.abs(Math.sin(a * 4 + b * 2.5));
+    const ridge2 = 1 - Math.abs(Math.cos(a * 7 - b * 5.5));
+    const micro = Math.sin(a * 23 + b * 19) * 0.16;
+    return ridge1 * 0.52 + ridge2 * 0.34 + micro;
   });
 
   const snowNormal = createNormalMapFromHeight(128, 3, 3, aniso, 1.4, (u, v) => {
@@ -706,6 +811,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     terrainNormal,
     stoneMasonry,
     stoneNormal,
+    concreteBarrier,
+    concreteNormal,
     slateRoof,
     cedarTimber,
     cedarNormal,
@@ -739,6 +846,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
       terrainNormal.dispose();
       stoneMasonry.dispose();
       stoneNormal.dispose();
+      concreteBarrier.dispose();
+      concreteNormal.dispose();
       slateRoof.dispose();
       cedarTimber.dispose();
       cedarNormal.dispose();

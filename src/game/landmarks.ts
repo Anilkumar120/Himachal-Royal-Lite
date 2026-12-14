@@ -1,5 +1,15 @@
 import * as THREE from 'three';
-import { BRIDGE_SPECS, groundHeightAt, riverCenterXAtZ } from '../shared/terrainMath.ts';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  AIRSTRIP_CENTER_X,
+  AIRSTRIP_ELEVATION,
+  AIRSTRIP_END_Z,
+  AIRSTRIP_PLANE_Z,
+  BRIDGE_SPECS,
+  groundHeightAt,
+  isOnAirstripClearance,
+  riverCenterXAtZ,
+} from '../shared/terrainMath.ts';
 import {
   buildWorldCollisionData,
   FUEL_STATIONS,
@@ -37,21 +47,173 @@ export interface WorldDecorations {
   dispose: () => void;
 }
 
-function createSculptedGraniteRockGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1.75, 2);
-  const pos = geo.attributes.position;
+function createSculptedGraniteRockGeometry(variant: 'main' | 'outcrop' = 'main'): THREE.BufferGeometry {
+  const baseGeo = new THREE.IcosahedronGeometry(variant === 'main' ? 1.62 : 0.92, 2);
+  const pos = baseGeo.attributes.position;
+  // Angular rock cleavage planes to break spherical silhouette into sharp BGMI granite slabs
+  const cutPlanes: Array<[number, number, number, number]> =
+    variant === 'main'
+      ? [
+          [0.72, 0.58, 0.38, 1.38],
+          [-0.68, 0.62, -0.39, 1.34],
+          [0.24, 0.78, -0.58, 1.42],
+          [-0.45, 0.44, 0.77, 1.36],
+          [0.82, -0.22, -0.52, 1.46],
+        ]
+      : [
+          [0.76, 0.55, 0.34, 0.78],
+          [-0.66, 0.65, -0.37, 0.74],
+          [0.18, 0.74, -0.65, 0.80],
+        ];
+
   for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const n1 = Math.sin(vx * 2.1 + vz * 1.4) * Math.cos(vy * 2.3);
-    const n2 = Math.cos(vx * 4.2 - vy * 3.1 + vz * 3.7) * 0.45;
-    const disp = 1.0 + n1 * 0.24 + n2 * 0.14;
-    const flatY = vy < -0.5 ? -0.5 + (vy + 0.5) * 0.28 : vy * disp * 0.88;
-    pos.setXYZ(i, vx * disp * 1.15, flatY + 0.72, vz * disp);
+    let vx = pos.getX(i);
+    let vy = pos.getY(i);
+    let vz = pos.getZ(i);
+
+    const len = Math.hypot(vx, vy, vz) || 1;
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+
+    // Multi-frequency rocky crag + horizontal sedimentary terrace steps
+    const crag =
+      Math.sin(nx * 3.7 + nz * 2.4) * Math.cos(ny * 2.9) * 0.24 +
+      Math.cos(nx * 6.5 - ny * 4.8 + nz * 5.2) * 0.13;
+    const terrace = Math.sin(ny * 10.5 + nx * 2.1) * 0.055;
+    const disp = 1.0 + crag + terrace;
+    vx *= disp;
+    vy *= disp;
+    vz *= disp;
+
+    // Apply planar rock fracture cuts
+    for (let p = 0; p < cutPlanes.length; p++) {
+      const [px, py, pz, dist] = cutPlanes[p];
+      const dot = vx * px + vy * py + vz * pz;
+      if (dot > dist) {
+        const excess = dot - dist;
+        vx -= px * excess * 0.82;
+        vy -= py * excess * 0.82;
+        vz -= pz * excess * 0.82;
+      }
+    }
+
+    // Broad, anchored skirt at base so boulders sit heavily into terrain without floating
+    const baseExpand = vy < 0 ? 1.0 + Math.min(0.28, (-vy / 1.6) * 0.28) : 1.0;
+    const flatY = vy < -0.45 ? -0.45 + (vy + 0.45) * 0.24 : vy * 0.92;
+    pos.setXYZ(
+      i,
+      vx * baseExpand * (variant === 'main' ? 1.12 : 1.24),
+      flatY + (variant === 'main' ? 0.68 : 0.36),
+      vz * baseExpand * (variant === 'main' ? 1.0 : 1.12)
+    );
+  }
+
+  // Convert to non-indexed for crisp faceted granite lighting & compute normals
+  const faceted = baseGeo.toNonIndexed();
+  baseGeo.dispose();
+  faceted.computeVertexNormals();
+
+  // Ambient-occlusion vertex colors: darker mossy earth base -> crisp sunlit granite crests
+  const fPos = faceted.attributes.position;
+  const fNorm = faceted.attributes.normal;
+  const colors = new Float32Array(fPos.count * 3);
+  for (let i = 0; i < fPos.count; i++) {
+    const py = fPos.getY(i);
+    const ny = fNorm.getY(i);
+    const hNorm = THREE.MathUtils.clamp((py - 0.1) / (variant === 'main' ? 1.9 : 1.05), 0, 1);
+    const baseShade = 0.56 + hNorm * 0.42 + Math.max(0, ny) * 0.12;
+    const mossTint = hNorm < 0.24 ? (0.24 - hNorm) * 0.28 : 0;
+    colors[i * 3] = THREE.MathUtils.clamp(baseShade - mossTint * 0.5, 0.35, 1.04);
+    colors[i * 3 + 1] = THREE.MathUtils.clamp(baseShade + mossTint * 0.25, 0.36, 1.05);
+    colors[i * 3 + 2] = THREE.MathUtils.clamp(baseShade - mossTint * 0.7, 0.34, 1.04);
+  }
+  faceted.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return faceted;
+}
+
+function createJerseyBarrierGeometry(): THREE.BufferGeometry {
+  // Normalized unit-sized (1 x 1 x 1) tapered precast concrete Jersey barrier profile
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, 0);
+  shape.lineTo(0.5, 0);
+  shape.lineTo(0.5, 0.22);
+  shape.lineTo(0.24, 0.42);
+  shape.lineTo(0.18, 1.0);
+  shape.lineTo(-0.18, 1.0);
+  shape.lineTo(-0.24, 0.42);
+  shape.lineTo(-0.5, 0.22);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1.0,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.02,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.5);
+  geo.rotateY(Math.PI / 2);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * 0.55, uv.getY(i) * 0.92);
   }
   geo.computeVertexNormals();
-  return geo;
+  const indexed = mergeVertices(geo, 1e-4);
+  geo.dispose();
+  if (
+    indexed.index &&
+    indexed.attributes.position &&
+    indexed.attributes.normal &&
+    indexed.attributes.uv
+  ) {
+    indexed.computeTangents();
+  }
+  return indexed;
+}
+
+function createCompoundWallGeometry(): THREE.BufferGeometry {
+  // Normalized unit-sized (1 x 1 x 1) compound perimeter wall with plinth & coping cap
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, 0);
+  shape.lineTo(0.5, 0);
+  shape.lineTo(0.5, 0.14);
+  shape.lineTo(0.42, 0.16);
+  shape.lineTo(0.42, 0.88);
+  shape.lineTo(0.52, 0.9);
+  shape.lineTo(0.52, 1.0);
+  shape.lineTo(-0.52, 1.0);
+  shape.lineTo(-0.52, 0.9);
+  shape.lineTo(-0.42, 0.88);
+  shape.lineTo(-0.42, 0.16);
+  shape.lineTo(-0.5, 0.14);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1.0,
+    bevelEnabled: true,
+    bevelThickness: 0.015,
+    bevelSize: 0.015,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.5);
+  geo.rotateY(Math.PI / 2);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * 0.6, uv.getY(i) * 0.85);
+  }
+  geo.computeVertexNormals();
+  const indexed = mergeVertices(geo, 1e-4);
+  geo.dispose();
+  if (
+    indexed.index &&
+    indexed.attributes.position &&
+    indexed.attributes.normal &&
+    indexed.attributes.uv
+  ) {
+    indexed.computeTangents();
+  }
+  return indexed;
 }
 
 function createLayeredBoughGeometry(
@@ -132,7 +294,19 @@ export function buildHimachalLandmarks(
   isLite: boolean
 ): WorldDecorations {
   const worldData = buildWorldCollisionData();
-  const { colliders, floorPads, indoorSpots, houses, warehouses, watchtowers, orchards, trees, rocks } = worldData;
+  const {
+    colliders,
+    floorPads,
+    indoorSpots,
+    houses,
+    warehouses,
+    watchtowers,
+    orchards,
+    trees,
+    rocks,
+    barricades,
+    compoundWalls,
+  } = worldData;
   const doors: InteractiveDoor[] = [];
   const disposableGeos: THREE.BufferGeometry[] = [];
   const disposableMats: THREE.Material[] = [];
@@ -148,17 +322,17 @@ export function buildHimachalLandmarks(
 
   // Shared PBR Materials
   const churchYellowMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf4d06f, roughness: 0.72, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({ color: 0xc8a156, roughness: 0.85, metalness: 0.04 })
   );
   const creamTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.65, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({ color: 0xd7ccb8, roughness: 0.82, metalness: 0.04 })
   );
   const stoneMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.stoneMasonry,
       normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.9,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.92,
       metalness: 0.04,
     })
   );
@@ -166,26 +340,26 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({
       map: textures.slateRoof,
       normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.8,
-      metalness: 0.1,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.78,
+      metalness: 0.14,
     })
   );
   const cedarMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.cedarTimber,
       normalMap: textures.cedarNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.82,
-      metalness: 0.04,
+      normalScale: new THREE.Vector2(0.6, 0.6),
+      roughness: 0.84,
+      metalness: 0.03,
     })
   );
   const pahadiHouseMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.pahadiWall,
       normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.4, 0.4),
-      roughness: 0.84,
+      normalScale: new THREE.Vector2(0.54, 0.54),
+      roughness: 0.86,
       metalness: 0.04,
     })
   );
@@ -196,31 +370,31 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({
       map: textures.snowSurface,
       normalMap: textures.snowNormal,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughness: 0.72,
-      metalness: 0.06,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughness: 0.74,
+      metalness: 0.05,
     })
   );
   const windowGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.14,
-      metalness: 0.45,
+      color: 0x0f172a,
+      roughness: 0.1,
+      metalness: 0.65,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.28,
     })
   );
   const steelMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.78 })
+    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.34, metalness: 0.82 })
   );
   const warehouseWallMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.56, metalness: 0.45 })
+    new THREE.MeshStandardMaterial({ color: 0x2b3647, roughness: 0.58, metalness: 0.48 })
   );
   const brassMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.88 })
+    new THREE.MeshStandardMaterial({ color: 0xd99b26, roughness: 0.24, metalness: 0.9 })
   );
   const redRoofMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.15 })
+    new THREE.MeshStandardMaterial({ color: 0x7a1c1c, roughness: 0.72, metalness: 0.16 })
   );
 
   // Helper to build visual windowed walls matching pushWindowedWallX / pushWindowedWallZ 1:1
@@ -1544,6 +1718,7 @@ export function buildHimachalLandmarks(
     const r = 6 + ((gAttempt * 13.37) % 244);
     const gx = Math.cos(a) * r;
     const gz = Math.sin(a) * r;
+    if (isOnAirstripClearance(gx, gz, 18, 12)) continue;
     if (Math.abs(gx - riverCenterXAtZ(gz)) < 17) continue;
     if (getFloorPadHeightAt(gx, gz, floorPads) !== null) continue;
     const gy = groundHeightAt(gx, gz);
@@ -1565,40 +1740,127 @@ export function buildHimachalLandmarks(
   scene.add(grassInst);
 
   // =========================================================================
-  // 10. REAL SCULPTED GRANITE BOULDERS (Fixed 115 count = 1:1 parity)
+  // 10. REAL SCULPTED GRANITE BOULDERS & SCREE OUTCROPS (115 Core + Outcrops)
   // =========================================================================
   const rockCount = rocks.length;
-  const rockGeo = trackGeo(createSculptedGraniteRockGeometry());
+  const rockGeo = trackGeo(createSculptedGraniteRockGeometry('main'));
+  const outcropGeo = trackGeo(createSculptedGraniteRockGeometry('outcrop'));
   const rockMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.graniteRock,
       normalMap: textures.rockNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      vertexColors: true,
       color: 0xffffff,
-      roughness: 0.92,
-      metalness: 0.06,
+      roughness: 0.90,
+      metalness: 0.08,
     })
   );
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
   rockInst.castShadow = castShadow;
   rockInst.receiveShadow = true;
 
+  const outcropCount = rockCount * 2;
+  const outcropInst = new THREE.InstancedMesh(outcropGeo, rockMat, outcropCount);
+  outcropInst.castShadow = castShadow;
+  outcropInst.receiveShadow = true;
+
   for (let i = 0; i < rocks.length; i++) {
     const rk = rocks[i];
     dummy.position.set(rk.x, rk.y, rk.z);
-    dummy.rotation.set(0, rk.rotY, 0);
-    dummy.scale.set(rk.scale * 1.15, rk.scale * 0.92, rk.scale);
+    dummy.rotation.set(((rk.seed % 5) - 2) * 0.04, rk.rotY, ((rk.seed % 3) - 1) * 0.04);
+    dummy.scale.set(rk.scale * 1.12, rk.scale * 0.94, rk.scale);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
 
-    tint.setHSL(0.08, 0.07, 0.72 + (rk.seed % 5) * 0.05);
+    tint.setHSL(0.08, 0.08, 0.76 + (rk.seed % 5) * 0.05);
     rockInst.setColorAt(i, tint);
+
+    // Anchor two complementary wedge outcrops inside the boulder's collider perimeter for organic BGMI silhouette
+    for (let k = 0; k < 2; k++) {
+      const idx = i * 2 + k;
+      const ang = rk.rotY + k * 2.35 + (rk.seed % 7) * 0.25;
+      const rad = rk.scale * (0.95 + k * 0.16);
+      const ox = rk.x + Math.cos(ang) * rad;
+      const oz = rk.z + Math.sin(ang) * rad;
+      const oy = groundHeightAt(ox, oz) - 0.18;
+      dummy.position.set(ox, oy, oz);
+      dummy.rotation.set(0.12 * (k === 0 ? 1 : -1), ang + 0.9, 0.10);
+      const oScale = rk.scale * (0.62 - k * 0.10);
+      dummy.scale.set(oScale * 1.18, oScale * 0.78, oScale);
+      dummy.updateMatrix();
+      outcropInst.setMatrixAt(idx, dummy.matrix);
+      tint.setHSL(0.08, 0.08, 0.68 + ((rk.seed + k) % 4) * 0.05);
+      outcropInst.setColorAt(idx, tint);
+    }
   }
   rockInst.count = rockCount;
   rockInst.instanceMatrix.needsUpdate = true;
   if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
   rockInst.computeBoundingSphere();
   scene.add(rockInst);
+
+  outcropInst.count = outcropCount;
+  outcropInst.instanceMatrix.needsUpdate = true;
+  if (outcropInst.instanceColor) outcropInst.instanceColor.needsUpdate = true;
+  outcropInst.computeBoundingSphere();
+  scene.add(outcropInst);
+
+  // =========================================================================
+  // 10B. PRECAST CONCRETE JERSEY BARRIERS & STONE COMPOUND WALLS
+  // =========================================================================
+  if (barricades.length > 0) {
+    const barrierGeo = trackGeo(createJerseyBarrierGeometry());
+    const barrierMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: textures.concreteBarrier,
+        normalMap: textures.concreteNormal,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughness: 0.88,
+        metalness: 0.08,
+      })
+    );
+    const barrierInst = new THREE.InstancedMesh(barrierGeo, barrierMat, barricades.length);
+    barrierInst.castShadow = castShadow;
+    barrierInst.receiveShadow = true;
+    for (let i = 0; i < barricades.length; i++) {
+      const b = barricades[i];
+      dummy.position.set(b.x, b.y, b.z);
+      dummy.rotation.set(0, b.rotY, 0);
+      dummy.scale.set(3.4 * b.scale, 1.26 * b.scale, 0.86 * b.scale);
+      dummy.updateMatrix();
+      barrierInst.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.08, 0.04, 0.9 + (i % 5) * 0.025);
+      barrierInst.setColorAt(i, tint);
+    }
+    barrierInst.count = barricades.length;
+    barrierInst.instanceMatrix.needsUpdate = true;
+    if (barrierInst.instanceColor) barrierInst.instanceColor.needsUpdate = true;
+    barrierInst.computeBoundingSphere();
+    scene.add(barrierInst);
+  }
+
+  if (compoundWalls.length > 0) {
+    const cWallGeo = trackGeo(createCompoundWallGeometry());
+    const cWallInst = new THREE.InstancedMesh(cWallGeo, stoneMat, compoundWalls.length);
+    cWallInst.castShadow = castShadow;
+    cWallInst.receiveShadow = true;
+    for (let i = 0; i < compoundWalls.length; i++) {
+      const w = compoundWalls[i];
+      dummy.position.set(w.x, w.y, w.z);
+      dummy.rotation.set(0, w.rotY, 0);
+      dummy.scale.set(w.width, w.height, 0.66);
+      dummy.updateMatrix();
+      cWallInst.setMatrixAt(i, dummy.matrix);
+      tint.setHSL(0.09, 0.07, 0.86 + (i % 4) * 0.04);
+      cWallInst.setColorAt(i, tint);
+    }
+    cWallInst.count = compoundWalls.length;
+    cWallInst.instanceMatrix.needsUpdate = true;
+    if (cWallInst.instanceColor) cWallInst.instanceColor.needsUpdate = true;
+    cWallInst.computeBoundingSphere();
+    scene.add(cWallInst);
+  }
 
   // =========================================================================
   // 11. 3D HIMACHAL PETROL / FUEL STATIONS (5 Road Hubs)
@@ -1647,6 +1909,100 @@ export function buildHimachalLandmarks(
       station.add(apron, canopyRoof, canopyTrim, glowStrip);
       scene.add(station);
     }
+  }
+
+  // =========================================================================
+  // 12. HIMACHAL MOUNTAIN AIRSTRIP RUNWAY (Clear Tarmac, Centerline & Edge Lights)
+  // =========================================================================
+  {
+    const runwayStartZ = AIRSTRIP_PLANE_Z - 16;
+    const runwayLen = AIRSTRIP_END_Z - runwayStartZ + 8;
+    const runwayCenterZ = (runwayStartZ + AIRSTRIP_END_Z + 8) * 0.5;
+    const runwayGroup = new THREE.Group();
+    runwayGroup.position.set(AIRSTRIP_CENTER_X, AIRSTRIP_ELEVATION, runwayCenterZ);
+
+    const tarmacMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e2530,
+        roughness: 0.78,
+        metalness: 0.14,
+      })
+    );
+    const shoulderMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        roughness: 0.9,
+        metalness: 0.05,
+      })
+    );
+    const stripeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.45,
+        metalness: 0.08,
+      })
+    );
+    const yellowStripeMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        roughness: 0.42,
+        metalness: 0.12,
+      })
+    );
+    const amberBeaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+    const cyanBeaconMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+
+    const shoulder = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(22.4, 0.14, runwayLen + 4)),
+      shoulderMat
+    );
+    shoulder.position.set(0, -0.05, 0);
+    shoulder.receiveShadow = true;
+
+    const tarmac = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(17.2, 0.16, runwayLen)),
+      tarmacMat
+    );
+    tarmac.position.set(0, -0.02, 0);
+    tarmac.receiveShadow = true;
+    runwayGroup.add(shoulder, tarmac);
+
+    // Threshold piano-key bars at start & takeoff ends
+    for (const endSign of [-1, 1]) {
+      const endZ = endSign * (runwayLen * 0.5 - 3.6);
+      for (let k = -3; k <= 3; k++) {
+        if (k === 0) continue;
+        const bar = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.95, 0.02, 4.4)),
+          stripeMat
+        );
+        bar.position.set(k * 2.1, 0.068, endZ);
+        runwayGroup.add(bar);
+      }
+    }
+
+    // Centerline dashed markings & boarding apron hold yellow box
+    const dashGeo = trackGeo(new THREE.BoxGeometry(0.48, 0.02, 4.6));
+    for (let dz = -runwayLen * 0.5 + 9; dz <= runwayLen * 0.5 - 9; dz += 9.5) {
+      const dash = new THREE.Mesh(dashGeo, yellowStripeMat);
+      dash.position.set(0, 0.068, dz);
+      runwayGroup.add(dash);
+    }
+
+    // Runway edge lights every 12m (clear open corridor)
+    const bulbGeo = trackGeo(new THREE.SphereGeometry(0.18, 6, 5));
+    const postGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.36, 6));
+    for (let dz = -runwayLen * 0.5 + 4; dz <= runwayLen * 0.5 - 4; dz += 12) {
+      for (const sx of [-9.4, 9.4]) {
+        const post = new THREE.Mesh(postGeo, shoulderMat);
+        post.position.set(sx, 0.18, dz);
+        const bulb = new THREE.Mesh(bulbGeo, dz < -runwayLen * 0.25 ? cyanBeaconMat : amberBeaconMat);
+        bulb.position.set(sx, 0.38, dz);
+        runwayGroup.add(post, bulb);
+      }
+    }
+
+    scene.add(runwayGroup);
   }
 
   return {

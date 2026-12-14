@@ -22,6 +22,7 @@ import {
 import {
   createTacticalGearBundle,
   createWeaponVisualBundle,
+  getContactShadowTexture,
   type TacticalGearBundle,
   type WeaponVisualBundle,
 } from './characters.ts';
@@ -73,6 +74,9 @@ export interface GlbUpdateState {
   deathProgress?: number;
   airborne?: boolean;
   landingImpact?: number;
+  landingFlip?: number;
+  diveFactor?: number;
+  steerBank?: number;
   activeEmote?: EmoteId | null;
   emotePhaseSec?: number;
   recoilZ?: number;
@@ -172,7 +176,7 @@ export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
 }
 
 export function hasCachedPetGlbTemplate(petId: PetId): boolean {
-  if (petId === 'none') return false;
+  if (petId === 'none' || petId === 'snow_leopard') return false;
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
@@ -195,9 +199,145 @@ export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArc
   return 'soldier';
 }
 
+function mapGltfMinFilter(code?: number): THREE.MinificationTextureFilter {
+  switch (code) {
+    case 9728:
+      return THREE.NearestFilter;
+    case 9729:
+      return THREE.LinearFilter;
+    case 9984:
+      return THREE.NearestMipmapNearestFilter;
+    case 9985:
+      return THREE.LinearMipmapNearestFilter;
+    case 9986:
+      return THREE.NearestMipmapLinearFilter;
+    case 9987:
+    default:
+      return THREE.LinearMipmapLinearFilter;
+  }
+}
+
+function mapGltfWrap(code?: number): THREE.Wrapping {
+  switch (code) {
+    case 33071:
+      return THREE.ClampToEdgeWrapping;
+    case 33648:
+      return THREE.MirroredRepeatWrapping;
+    case 10497:
+    default:
+      return THREE.RepeatWrapping;
+  }
+}
+
+function decodeBlobViaDataUrl(blob: Blob): Promise<THREE.Texture> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        reject(new Error('Empty data URL'));
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const tex = new THREE.Texture(img);
+        tex.needsUpdate = true;
+        resolve(tex);
+      };
+      img.onerror = () => reject(new Error('Image decode failed'));
+      img.src = dataUrl;
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function decodeEmbeddedBufferTexture(
+  bufferView: ArrayBuffer,
+  mimeType: string
+): Promise<THREE.Texture> {
+  const blob = new Blob([bufferView], { type: mimeType || 'image/png' });
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob, {
+        premultiplyAlpha: 'none',
+        colorSpaceConversion: 'none',
+      });
+      const tex = new THREE.Texture(bitmap);
+      tex.needsUpdate = true;
+      return tex;
+    } catch {
+      // Fallback to Data URL + HTMLImageElement below
+    }
+  }
+  try {
+    return await decodeBlobViaDataUrl(blob);
+  } catch {
+    const fallback = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    fallback.needsUpdate = true;
+    return fallback;
+  }
+}
+
 function getSharedGltfLoader(): GLTFLoader {
   if (sharedLoader) return sharedLoader;
   const loader = new GLTFLoader();
+  loader.register((parser) => {
+    const sourceCache = new Map<number, Promise<THREE.Texture>>();
+    const textureCache = new Map<string, Promise<THREE.Texture>>();
+    return {
+      name: 'INLINE_BUFFER_TEXTURE_LOADER',
+      loadTexture(textureIndex: number): Promise<THREE.Texture> | null {
+        const json = parser.json;
+        const textureDef = json?.textures?.[textureIndex];
+        if (!textureDef) return null;
+        if (textureDef.extensions?.KHR_texture_basisu) return null;
+        const sourceIndex: number | undefined =
+          textureDef.extensions?.EXT_texture_webp?.source ??
+          textureDef.extensions?.EXT_texture_avif?.source ??
+          textureDef.source;
+        if (sourceIndex === undefined) return null;
+        const sourceDef = json?.images?.[sourceIndex];
+        if (!sourceDef || sourceDef.bufferView === undefined) return null;
+
+        const samplerIndex = textureDef.sampler ?? 'default';
+        const texKey = `${sourceIndex}:${samplerIndex}`;
+        const existingTex = textureCache.get(texKey);
+        if (existingTex) return existingTex;
+
+        let sourcePromise = sourceCache.get(sourceIndex);
+        if (!sourcePromise) {
+          sourcePromise = (parser.getDependency('bufferView', sourceDef.bufferView) as Promise<ArrayBuffer>).then(
+            (buf) => decodeEmbeddedBufferTexture(buf, sourceDef.mimeType || 'image/png')
+          );
+          sourceCache.set(sourceIndex, sourcePromise);
+        }
+
+        const promise = sourcePromise.then((baseTexture) => {
+          const texture = baseTexture.clone();
+          texture.image = baseTexture.image;
+          texture.flipY = false;
+          texture.needsUpdate = true;
+          texture.name = textureDef.name || sourceDef.name || '';
+          const samplers = json?.samplers ?? [];
+          const sampler = typeof textureDef.sampler === 'number' ? samplers[textureDef.sampler] ?? {} : {};
+          texture.magFilter = sampler.magFilter === 9728 ? THREE.NearestFilter : THREE.LinearFilter;
+          texture.minFilter = mapGltfMinFilter(sampler.minFilter);
+          texture.wrapS = mapGltfWrap(sampler.wrapS);
+          texture.wrapT = mapGltfWrap(sampler.wrapT);
+          texture.generateMipmaps =
+            texture.minFilter !== THREE.NearestFilter &&
+            texture.minFilter !== THREE.LinearFilter;
+          texture.userData.mimeType = sourceDef.mimeType || 'image/png';
+          parser.associations.set(texture, { textures: textureIndex });
+          return texture;
+        });
+
+        textureCache.set(texKey, promise);
+        return promise;
+      },
+    };
+  });
   try {
     const draco = new DRACOLoader();
     draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
@@ -604,47 +744,48 @@ function cloneAndStyleMaterials(
         if (meshName.includes('joint')) {
           std.color.setHex(accentHex);
           std.emissive.setHex(accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.55 : 0.28;
-          std.roughness = 0.28;
-          std.metalness = 0.72;
+          std.emissiveIntensity = xSuitSpec ? 0.55 : 0.24;
+          std.roughness = 0.24;
+          std.metalness = 0.78;
         } else {
           std.color.setHex(primaryHex);
           std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : secondaryHex);
-          std.emissiveIntensity = xSuitSpec ? 0.16 : 0.05;
-          std.roughness = xSuitSpec ? 0.24 : 0.38;
-          std.metalness = xSuitSpec ? 0.8 : 0.55;
+          std.emissiveIntensity = xSuitSpec ? 0.16 : 0.0;
+          std.roughness = xSuitSpec ? 0.24 : 0.36;
+          std.metalness = xSuitSpec ? 0.82 : 0.58;
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
-          std.color.setHex(0x0f172a);
+          std.color.setHex(0x0b1220);
           std.emissive.setHex(accentHex);
-          std.emissiveIntensity = 0.16;
+          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.08;
           std.transparent = true;
-          std.opacity = 0.22;
+          std.opacity = 0.26;
           std.depthWrite = false;
-          std.roughness = 0.1;
-          std.metalness = 0.55;
+          std.roughness = 0.08;
+          std.metalness = 0.72;
         } else {
-          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.16);
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, xSuitSpec ? 0.1 : 0.06);
           std.color.copy(_cTmp);
-          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.14 : 0.05;
-          std.roughness = xSuitSpec ? 0.28 : 0.48;
-          std.metalness = xSuitSpec ? 0.72 : 0.34;
+          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : 0x000000);
+          std.emissiveIntensity = xSuitSpec ? 0.14 : 0;
+          std.roughness = xSuitSpec ? 0.28 : 0.64;
+          std.metalness = xSuitSpec ? 0.74 : 0.22;
         }
       } else if (archetype === 'michelle') {
         if (!meshName.includes('skin') && !meshName.includes('face')) {
-          // Soft tint so baked facial skin & features on Woman/Girl outfits stay crisp and clearly visible
-          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.62);
+          _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, xSuitSpec ? 0.2 : 0.14);
           std.color.copy(_cTmp);
-          std.emissive.setHex(primaryHex);
-          std.emissiveIntensity = xSuitSpec ? 0.1 : 0.03;
-          std.roughness = xSuitSpec ? 0.28 : 0.52;
-          std.metalness = xSuitSpec ? 0.55 : 0.14;
+          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : 0x000000);
+          std.emissiveIntensity = xSuitSpec ? 0.12 : 0;
+          std.roughness = xSuitSpec ? 0.28 : 0.68;
+          std.metalness = xSuitSpec ? 0.56 : 0.08;
         } else {
           std.color.setHex(spec.skinToneHex);
           std.emissive.setHex(0x000000);
           std.emissiveIntensity = 0;
+          std.roughness = 0.56;
+          std.metalness = 0.02;
         }
       }
       std.needsUpdate = true;
@@ -1200,8 +1341,11 @@ function applyBoneEmoteAndWeaponPose(
     unarmed: boolean;
     parachuting: boolean;
     freefalling: boolean;
+    diveFactor?: number;
+    steerBank?: number;
     airborne?: boolean;
     landingImpact?: number;
+    landingFlip?: number;
     knocked: boolean;
     dead?: boolean;
     deathProgress?: number;
@@ -1272,16 +1416,126 @@ function applyBoneEmoteAndWeaponPose(
       aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.18, 0.84, 0.50, 1);
       aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.45, 0.52 - groove * 0.28, 0.72, 1);
       aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.18, 0.84, 0.50, 1);
+    } else if (opts.activeEmote === 'penguin_glide') {
+      const flap = Math.sin(et * 12.0);
+      const waddle = Math.sin(et * 8.0);
+      tiltSpineInRootSpace(root, bones.spine, 0.06, waddle * 0.15, waddle * 0.14);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.82, -0.35 + flap * 0.36, 0.32, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.86, -0.25 + flap * 0.42, 0.36, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.82, -0.35 - flap * 0.36, 0.32, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.86, -0.25 - flap * 0.42, 0.36, 1);
+    } else if (opts.activeEmote === 'frost_crown') {
+      const sway = Math.sin(et * 4.5) * 0.08;
+      tiltSpineInRootSpace(root, bones.spine, -0.12, sway, 0);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.36, 0.86, 0.54, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.1, 0.96, 0.36, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.34, -0.22, 0.78, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.28, 0.32, 0.86, 1);
+    } else if (opts.activeEmote === 'snowboard_shred') {
+      const carve = Math.sin(et * 5.8);
+      tiltSpineInRootSpace(root, bones.spine, 0.12, 0.35 + carve * 0.18, -carve * 0.12);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.85, 0.08 + carve * 0.25, 0.38, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.78, 0.18 + carve * 0.2, 0.46, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.85, 0.08 - carve * 0.25, 0.38, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.78, 0.18 - carve * 0.2, 0.46, 1);
+    } else if (opts.activeEmote === 'blizzard_howl') {
+      const beat = Math.sin(et * 10.5);
+      const roar = Math.min(1, Math.max(0, (et - 0.55) * 3.0));
+      tiltSpineInRootSpace(root, bones.spine, -0.24 * roar, beat * 0.1 * (1 - roar), 0);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.58 - roar * 0.28, -0.15 + roar * 0.88, 0.62, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.26 - roar * 0.18, 0.38 + roar * 0.55, 0.76, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.58 + roar * 0.28, -0.15 + roar * 0.88, 0.62, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.26 + roar * 0.18, 0.38 + roar * 0.55, 0.76, 1);
+    } else if (opts.activeEmote === 'blade_katana') {
+      const slash = Math.sin(et * 7.2);
+      tiltSpineInRootSpace(root, bones.spine, 0.1, slash * 0.36, slash * 0.1);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.35 + slash * 0.68, 0.32 - slash * 0.45, 0.76, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, slash * 0.65, 0.38, 0.82, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.34, -0.38, 0.76, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.22, -0.18, 0.9, 1);
+    } else if (opts.activeEmote === 'champion_mvp') {
+      const sway = Math.sin(et * 3.8);
+      tiltSpineInRootSpace(root, bones.spine, -0.12, sway * 0.18, sway * 0.06);
+      aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.42, 0.84, 0.52, 1);
+      aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.15, 0.96, 0.36, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.42, 0.84, 0.52, 1);
+      aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.15, 0.96, 0.36, 1);
+    } else if (opts.activeEmote === 'backflip_gun') {
+      const t = THREE.MathUtils.clamp(et / 2.6, 0, 1);
+      const tucked = t >= 0.14 && t < 0.72;
+      if (tucked) {
+        tiltSpineInRootSpace(root, bones.spine, 0.18, 0, 0);
+        aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.68, 0.78, 0.92);
+        aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.78, -0.66, 0.92);
+        aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.08, -0.72, 0.72, 0.92);
+        aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.78, -0.62, 0.92);
+      } else {
+        tiltSpineInRootSpace(root, bones.spine, -0.08, t >= 0.72 ? -0.16 : 0, 0);
+      }
+      if (!opts.unarmed) {
+        if (t >= 0.72) {
+          aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, 0.68, 0.66, 0.95);
+          aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.1, 0.92, 0.42, 0.95);
+          aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.28, -0.45, 0.82, 0.92);
+          aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.35, 0.35, 0.86, 0.92);
+        } else {
+          aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.2, -0.52, 0.82, 0.94);
+          aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.48, 0.25, 0.84, 0.94);
+          aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.5, 0.82, 0.94);
+          aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.42, 0.28, 0.86, 0.94);
+        }
+      }
     }
     return;
   }
 
-  if (opts.knocked || opts.freefalling || opts.parachuting) {
+  if (opts.knocked) {
     return;
   }
 
-  // Mid-air Jump Tuck & Touchdown Knee-Compression Landing poses (stops running legs mid-air!)
-  if (opts.airborne) {
+  if (opts.freefalling) {
+    // Belly-to-earth X-arch glide -> head-first streamlined dive as diveFactor -> 1
+    const dive = THREE.MathUtils.clamp(opts.diveFactor ?? 0, 0, 1);
+    const flutter = Math.sin(opts.timeSec * (14 + dive * 8)) * 0.08;
+    tiltSpineInRootSpace(root, bones.spine, THREE.MathUtils.lerp(-0.24, -0.08, dive), 0, flutter * 0.45);
+    const armOutX = THREE.MathUtils.lerp(0.85, 0.36, dive);
+    const armBackZ = THREE.MathUtils.lerp(-0.38, -0.78, dive);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, armOutX, 0.28 + flutter, armBackZ, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, armOutX * 0.56, THREE.MathUtils.lerp(0.68, 0.32, dive), armBackZ, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -armOutX, 0.28 - flutter, armBackZ, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -armOutX * 0.56, THREE.MathUtils.lerp(0.68, 0.32, dive), armBackZ, 0.92);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, THREE.MathUtils.lerp(0.26, 0.12, dive), -0.82, -0.34 + flutter, 0.90);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, THREE.MathUtils.lerp(0.14, 0.06, dive), -0.62, THREE.MathUtils.lerp(-0.68, -0.35, dive), 0.88);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -THREE.MathUtils.lerp(0.26, 0.12, dive), -0.82, -0.34 - flutter, 0.90);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -THREE.MathUtils.lerp(0.14, 0.06, dive), -0.62, THREE.MathUtils.lerp(-0.68, -0.35, dive), 0.88);
+    return;
+  }
+
+  if (opts.parachuting) {
+    // Canopy suspension pose: both hands gripping overhead risers, knees tucked naturally
+    const sway = Math.sin(opts.timeSec * 3.2) * 0.06;
+    tiltSpineInRootSpace(root, bones.spine, 0.08, 0, sway * 0.5);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.34, 0.88, 0.18, 0.95);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.12, 0.96, 0.14, 0.95);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.34, 0.88, 0.18, 0.95);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, -0.12, 0.96, 0.14, 0.95);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.78, 0.58 + sway, 0.90);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.88, -0.32, 0.88);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.08, -0.84, 0.44 - sway, 0.90);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.88, -0.32, 0.88);
+    return;
+  }
+
+  // Mid-air Jump Tuck, Touchdown Combat Flip & Knee-Compression Landing poses
+  const lf = THREE.MathUtils.clamp(opts.landingFlip ?? 0, 0, 1);
+  if (lf > 0.01 && lf < 0.99) {
+    const tuck = Math.sin(lf * Math.PI);
+    tiltSpineInRootSpace(root, bones.spine, 0.32 * tuck, 0, 0);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.62, 0.82, 0.94 * tuck);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.78, -0.68, 0.94 * tuck);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.08, -0.62, 0.82, 0.94 * tuck);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.78, -0.68, 0.94 * tuck);
+  } else if (opts.airborne) {
     tiltSpineInRootSpace(root, bones.spine, 0.12, 0, 0);
     aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.68, 0.72, 0.92);
     aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.78, -0.62, 0.92);
@@ -1384,6 +1638,7 @@ function updateWeaponGripTransform(
 export class GlbPetAnimator {
   public readonly root = new THREE.Group();
   private readonly orientPivot = new THREE.Group();
+  private readonly shadowDisc: THREE.Mesh;
   private readonly model: THREE.Object3D;
   private readonly mixer: THREE.AnimationMixer;
   private readonly clips: {
@@ -1397,14 +1652,6 @@ export class GlbPetAnimator {
   private readonly petId: Exclude<PetId, 'none'>;
   private readonly archetype: GlbPetArchetype;
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
-  private readonly eyeRigGroup = new THREE.Group();
-  private readonly eyeRigBase = new THREE.Vector3();
-  private headBone: THREE.Object3D | null = null;
-  private readonly headRestPos = new THREE.Vector3();
-  private readonly headCurPos = new THREE.Vector3();
-  private readonly headRestQuatInv = new THREE.Quaternion();
-  private readonly headOrientQuat = new THREE.Quaternion();
-  private readonly headOrientQuatInv = new THREE.Quaternion();
 
   constructor(
     petId: Exclude<PetId, 'none'>,
@@ -1415,6 +1662,22 @@ export class GlbPetAnimator {
     this.archetype = getPetGlbArchetype(petId);
     this.root.name = 'GlbPetRoot';
     this.root.add(this.orientPivot);
+
+    // Soft radial ground contact shadow so every companion reads planted on terrain & turntable
+    this.shadowDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.76, 0.76),
+      new THREE.MeshBasicMaterial({
+        map: getContactShadowTexture(),
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    this.shadowDisc.rotation.x = -Math.PI / 2;
+    this.shadowDisc.position.y = 0.012;
+    this.root.add(this.shadowDisc);
 
     const tpl = cachedTemplates[this.archetype];
     if (!tpl) {
@@ -1457,23 +1720,33 @@ export class GlbPetAnimator {
 
     this.model.traverse((obj) => {
       obj.frustumCulled = false;
-      if ((obj as THREE.Object3D & { isBone?: boolean }).isBone && /head/i.test(obj.name) && !this.headBone) {
-        this.headBone = obj;
-      }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
+        if (!mesh.geometry.attributes.normal) {
+          mesh.geometry.computeVertexNormals();
+        }
         const orig = mesh.material;
         if (orig) {
           const cloned = Array.isArray(orig) ? orig.map((m) => m.clone()) : [orig.clone()];
           for (const m of cloned) {
             if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const std = m as THREE.MeshStandardMaterial;
-              std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.0);
+              std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.15);
               const lum = 0.299 * std.color.r + 0.587 * std.color.g + 0.114 * std.color.b;
-              const isFeatureMat = /eye|pupil|iris|beak|bill|mouth|nose|visor|hoof|black|dark|claw/i.test(std.name);
-              if (!isFeatureMat && lum >= 0.14) {
+              const isFeatureMat = /eye|pupil|iris|beak|bill|mouth|nose|visor|hoof|black|dark|claw|mane|tail/i.test(std.name);
+              if (this.archetype === 'robot') {
+                std.roughness = isFeatureMat ? 0.14 : 0.34;
+                std.metalness = isFeatureMat ? 0.45 : 0.72;
+              } else if (this.archetype === 'horse') {
+                std.roughness = isFeatureMat ? 0.42 : 0.68;
+                std.metalness = 0.06;
+              } else {
+                std.roughness = isFeatureMat ? 0.28 : 0.62;
+                std.metalness = 0.08;
+              }
+              if (!isFeatureMat && lum >= 0.12) {
                 this.bodyMaterials.push(std);
               }
             }
@@ -1485,124 +1758,6 @@ export class GlbPetAnimator {
 
     this.orientPivot.add(this.model);
     this.orientPivot.updateMatrixWorld(true);
-
-    // Expressive 3D sculpted pet eyes flush on each species head socket
-    const centeredMaxZ = scaledBox.max.z - center.z;
-    const isRobot = this.archetype === 'robot';
-    const eyeR =
-      this.archetype === 'fox'
-        ? 0.015
-        : this.archetype === 'parrot'
-        ? 0.014
-        : this.archetype === 'flamingo' || this.archetype === 'stork'
-        ? 0.013
-        : this.archetype === 'horse'
-        ? 0.018
-        : 0.021;
-    const eyeSpread =
-      this.archetype === 'fox'
-        ? 0.042
-        : this.archetype === 'flamingo'
-        ? 0.022
-        : this.archetype === 'stork'
-        ? 0.03
-        : this.archetype === 'parrot'
-        ? 0.036
-        : this.archetype === 'horse'
-        ? 0.052
-        : 0.052;
-    if (this.headBone) {
-      this.headBone.getWorldPosition(this.headRestPos);
-      this.orientPivot.worldToLocal(this.headRestPos);
-      this.orientPivot.getWorldQuaternion(this.headOrientQuat);
-      this.headOrientQuatInv.copy(this.headOrientQuat).invert();
-      this.headBone.getWorldQuaternion(_tmpQuat);
-      this.headRestQuatInv.copy(_tmpQuat).invert();
-      if (this.archetype === 'fox') {
-        this.eyeRigBase.set(0, this.headRestPos.y - 0.012, this.headRestPos.z + 0.056);
-      } else if (this.archetype === 'horse') {
-        this.eyeRigBase.set(0, this.headRestPos.y + 0.022, this.headRestPos.z + 0.068);
-      } else if (isRobot) {
-        this.eyeRigBase.set(0, this.headRestPos.y + 0.062, this.headRestPos.z + 0.082);
-      } else {
-        this.eyeRigBase.set(0, this.headRestPos.y + 0.018, this.headRestPos.z + 0.042);
-      }
-    } else if (this.archetype === 'parrot') {
-      this.eyeRigBase.set(0, scaledSize.y * 0.55, centeredMaxZ * 0.4);
-    } else if (this.archetype === 'flamingo') {
-      this.eyeRigBase.set(0, scaledSize.y * 0.85, centeredMaxZ * 0.62);
-    } else if (this.archetype === 'stork') {
-      this.eyeRigBase.set(0, scaledSize.y * 0.68, centeredMaxZ * 0.42);
-    } else if (this.archetype === 'horse') {
-      this.eyeRigBase.set(0, scaledSize.y * 0.8, centeredMaxZ * 0.68);
-    } else {
-      this.eyeRigBase.set(0, scaledSize.y * 0.64, centeredMaxZ * 0.56);
-    }
-    this.eyeRigGroup.position.copy(this.eyeRigBase);
-
-    const scleraMat = new THREE.MeshStandardMaterial({
-      color: isRobot ? 0x0f172a : 0xfefefe,
-      roughness: 0.14,
-      metalness: 0.06,
-    });
-    const irisMat = new THREE.MeshStandardMaterial({
-      color: isRobot ? 0x38bdf8 : this.archetype === 'fox' ? 0xf59e0b : 0xfbbf24,
-      emissive: isRobot ? 0x0ea5e9 : 0x78350f,
-      emissiveIntensity: isRobot ? 1.5 : 0.24,
-      roughness: 0.15,
-      metalness: 0.12,
-    });
-    const pupilMat = new THREE.MeshStandardMaterial({
-      color: isRobot ? 0xe0f2fe : 0x05070a,
-      emissive: isRobot ? 0xbae6fd : 0x000000,
-      emissiveIntensity: isRobot ? 0.9 : 0,
-      roughness: 0.08,
-      metalness: 0.25,
-    });
-    const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const scleraGeo = new THREE.SphereGeometry(eyeR, 12, 10);
-    const irisGeo = new THREE.SphereGeometry(eyeR * 0.72, 10, 8);
-    const pupilGeo = new THREE.SphereGeometry(eyeR * 0.46, 8, 8);
-    const sparkleGeo = new THREE.SphereGeometry(eyeR * 0.2, 6, 6);
-
-    const socketYaw =
-      this.archetype === 'parrot'
-        ? 0.55
-        : this.archetype === 'flamingo' || this.archetype === 'stork'
-        ? 0.48
-        : this.archetype === 'fox' || this.archetype === 'horse'
-        ? 0.44
-        : 0.14;
-    for (const side of [-1, 1]) {
-      const eyeSocket = new THREE.Group();
-      eyeSocket.position.set(side * eyeSpread, 0, 0);
-      eyeSocket.rotation.y = side * socketYaw;
-      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
-      sclera.scale.set(0.85, 1.0, 0.46);
-      const iris = new THREE.Mesh(irisGeo, irisMat);
-      iris.scale.set(0.95, 1.0, 0.42);
-      iris.position.z = eyeR * 0.28;
-      const pupil = new THREE.Mesh(pupilGeo, pupilMat);
-      pupil.scale.set(0.88, 1.12, 0.4);
-      pupil.position.z = eyeR * 0.44;
-      const sparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
-      sparkle.position.set(eyeR * 0.2, eyeR * 0.22, eyeR * 0.56);
-      eyeSocket.add(sclera, iris, pupil, sparkle);
-      this.eyeRigGroup.add(eyeSocket);
-    }
-    if (this.archetype === 'fox' || this.archetype === 'horse') {
-      const noseMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(this.archetype === 'fox' ? 0.012 : 0.016, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.2 })
-      );
-      noseMesh.position.set(
-        0,
-        this.archetype === 'fox' ? -0.048 : -0.058,
-        this.archetype === 'fox' ? 0.112 : 0.125
-      );
-      this.eyeRigGroup.add(noseMesh);
-    }
-    this.orientPivot.add(this.eyeRigGroup);
 
     this.setVariant(variantId);
 
@@ -1624,10 +1779,10 @@ export class GlbPetAnimator {
     const spec = PET_CATALOG.find((p) => p.id === this.petId) ?? PET_CATALOG[0];
     const v = spec.variants.find((item) => item.id === variantId) ?? spec.variants[0];
     const blend =
-      this.archetype === 'robot' ? 0.14 : this.archetype === 'parrot' || this.archetype === 'flamingo' ? 0.22 : 0.24;
-    const tint = new THREE.Color(v.bodyHex).lerp(new THREE.Color(0xffffff), blend);
+      this.archetype === 'robot' ? 0.12 : this.archetype === 'parrot' || this.archetype === 'flamingo' ? 0.16 : 0.18;
+    _cTmp.setHex(v.bodyHex).lerp(_WHITE_COLOR, blend);
     for (const mat of this.bodyMaterials) {
-      mat.color.copy(tint);
+      mat.color.copy(_cTmp);
       mat.needsUpdate = true;
     }
   }
@@ -1661,39 +1816,26 @@ export class GlbPetAnimator {
     }
     this.mixer.update(Math.max(0.001, dt));
 
-    if (this.headBone) {
-      this.headBone.updateWorldMatrix(true, false);
-      this.headBone.getWorldPosition(this.headCurPos);
-      this.orientPivot.worldToLocal(this.headCurPos);
-      this.eyeRigGroup.position.set(
-        this.eyeRigBase.x + (this.headCurPos.x - this.headRestPos.x),
-        this.eyeRigBase.y + (this.headCurPos.y - this.headRestPos.y),
-        this.eyeRigBase.z + (this.headCurPos.z - this.headRestPos.z)
-      );
-      this.headBone.getWorldQuaternion(_tmpQuat);
-      this.orientPivot.getWorldQuaternion(this.headOrientQuat);
-      this.headOrientQuatInv.copy(this.headOrientQuat).invert();
-      this.eyeRigGroup.quaternion
-        .copy(this.headOrientQuatInv)
-        .multiply(_tmpQuat)
-        .multiply(this.headRestQuatInv)
-        .multiply(this.headOrientQuat);
-    }
-
     const isBird = this.archetype === 'parrot' || this.archetype === 'flamingo' || this.archetype === 'stork';
     if (anim === 'jump') {
-      this.orientPivot.position.y = (isBird ? 0.22 : 0) + Math.abs(Math.sin(timeSec * 8)) * 0.28;
+      const h = Math.abs(Math.sin(timeSec * 8));
+      this.orientPivot.position.y = (isBird ? 0.22 : 0) + h * 0.28;
       this.orientPivot.rotation.set(0, Math.sin(timeSec * 5) * 0.22, 0);
+      this.shadowDisc.scale.setScalar(0.95 - h * 0.25);
     } else if (anim === 'dance' || anim === 'love') {
-      this.orientPivot.position.y = (isBird ? 0.18 : 0) + Math.abs(Math.sin(timeSec * 9)) * 0.18;
+      const h = Math.abs(Math.sin(timeSec * 9));
+      this.orientPivot.position.y = (isBird ? 0.18 : 0) + h * 0.18;
       this.orientPivot.rotation.set(0, Math.sin(timeSec * 4.5) * 0.65, Math.sin(timeSec * 9) * 0.12);
+      this.shadowDisc.scale.setScalar(0.95 - h * 0.18);
     } else if (isBird) {
       const baseH = this.archetype === 'parrot' ? 0.24 : 0.15;
       this.orientPivot.position.y = baseH + Math.sin(timeSec * 3.5) * 0.08;
       this.orientPivot.rotation.set(0, 0, 0);
+      this.shadowDisc.scale.setScalar(0.76);
     } else {
       this.orientPivot.position.y = 0;
       this.orientPivot.rotation.set(0, 0, 0);
+      this.shadowDisc.scale.setScalar(this.archetype === 'horse' ? 1.18 : 1.0);
     }
   }
 
@@ -1702,7 +1844,8 @@ export class GlbPetAnimator {
     this.mixer.uncacheRoot(this.model);
     this.orientPivot.remove(this.model);
     disposeObjectSubtree(this.model);
-    disposeObjectSubtree(this.eyeRigGroup);
+    this.shadowDisc.geometry.dispose();
+    (this.shadowDisc.material as THREE.Material).dispose();
   }
 }
 
@@ -1724,6 +1867,7 @@ export class GlbBotAnimator {
   private readonly weaponBundle: WeaponVisualBundle;
   private readonly gearBundle: TacticalGearBundle;
   private readonly cosmeticRig: GlbCosmeticRig;
+  private readonly shadowDisc: THREE.Mesh;
   private normScale = 1;
   private currentWeaponId: WeaponId = 'm416lite';
   private lastAppearanceSig = '';
@@ -1737,7 +1881,20 @@ export class GlbBotAnimator {
     this.root.name = 'GlbBotRoot';
     this.root.visible = false;
     this.leanPivot.add(this.orientPivot);
-    this.root.add(this.leanPivot);
+    this.shadowDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.95),
+      new THREE.MeshBasicMaterial({
+        map: getContactShadowTexture(),
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    this.shadowDisc.rotation.x = -Math.PI / 2;
+    this.shadowDisc.position.y = 0.015;
+    this.root.add(this.shadowDisc, this.leanPivot);
 
     this.archetype = getCreatureGlbArchetype(creatureId);
     const template = cachedTemplates[this.archetype] ?? cachedTemplates.soldier;
@@ -1867,6 +2024,8 @@ export class GlbBotAnimator {
       posture: PlayerPosture;
       parachuting: boolean;
       freefalling?: boolean;
+      diveFactor?: number;
+      steerBank?: number;
       peekLean: number;
       isShooting?: boolean;
       activeEmote?: EmoteId | null;
@@ -1913,6 +2072,8 @@ export class GlbBotAnimator {
     const dp = THREE.MathUtils.clamp(opts.deathProgress ?? 1, 0, 1);
     const deathEase = 1 - Math.pow(1 - dp, 3);
 
+    this.shadowDisc.visible = !isDead && !opts.parachuting && !opts.freefalling;
+
     // Outer leanPivot rotates in consistent root (+Z front) space regardless of model flip180!
     if (isDead) {
       this.leanPivot.rotation.set(-deathEase * Math.PI * 0.48, 0, deathEase * 0.16);
@@ -1926,14 +2087,66 @@ export class GlbBotAnimator {
       this.leanPivot.rotation.set(Math.PI * 0.46, 0, opts.peekLean * 0.08);
       this.leanPivot.position.set(0, 0.26, -0.35);
       this.leanPivot.scale.set(1, 1, 1);
+    } else if (opts.freefalling) {
+      const dive = THREE.MathUtils.clamp(opts.diveFactor ?? 0, 0, 1);
+      const steer = THREE.MathUtils.clamp(opts.steerBank ?? 0, -1, 1);
+      // Head-down, feet-up BGMI skydiving pitch
+      const pitchX = Math.PI * (0.72 + dive * 0.16);
+      this.leanPivot.rotation.set(pitchX, 0, -steer * 0.34 + opts.peekLean * 0.14 + Math.sin((opts.timeSec ?? 0) * 8) * 0.04);
+      this.leanPivot.position.set(0, 1.05, 0.12);
+      this.leanPivot.scale.set(1, 1, 1);
     } else if (opts.parachuting) {
-      this.leanPivot.rotation.set(0.08, 0, opts.peekLean * 0.12);
+      const dive = THREE.MathUtils.clamp(opts.diveFactor ?? 0, 0, 1);
+      const steer = THREE.MathUtils.clamp(opts.steerBank ?? 0, -1, 1);
+      this.leanPivot.rotation.set(0.08 + dive * 0.16, 0, -steer * 0.24 + opts.peekLean * 0.12 + Math.sin((opts.timeSec ?? 0) * 3.2) * 0.03);
       this.leanPivot.position.set(0, 0.06, 0);
       this.leanPivot.scale.set(1, 1, 1);
     } else if (opts.posture === 'crouch') {
       this.leanPivot.rotation.set(0.12, 0, opts.peekLean * 0.2);
       this.leanPivot.position.set(-opts.peekLean * 0.06, -0.14, 0);
       this.leanPivot.scale.set(1, 0.78, 1);
+    } else if (opts.activeEmote) {
+      const et = opts.emotePhaseSec ?? 0;
+      if (opts.activeEmote === 'victory_dance') {
+        const extraSpin = this.actions.dance ? 0 : Math.sin(et * 4.25) * 0.35;
+        this.leanPivot.rotation.set(0, extraSpin, Math.sin(et * 7.5) * 0.06);
+        this.leanPivot.position.set(0, this.actions.dance ? 0 : Math.abs(Math.cos(et * 8.5)) * 0.14, 0);
+      } else if (opts.activeEmote === 'pushups') {
+        const pump = (Math.sin(et * 5.2) + 1) * 0.5;
+        this.leanPivot.rotation.set(Math.PI * 0.44, 0, 0);
+        this.leanPivot.position.set(0, 0.28 + pump * 0.18, -0.24);
+      } else if (opts.activeEmote === 'penguin_glide') {
+        const waddle = Math.sin(et * 8.0);
+        this.leanPivot.rotation.set(0.06, waddle * 0.16, waddle * 0.14);
+        this.leanPivot.position.set(0, Math.abs(Math.cos(et * 8.0)) * 0.06, 0);
+      } else if (opts.activeEmote === 'snowboard_shred') {
+        const carve = Math.sin(et * 5.8);
+        this.leanPivot.rotation.set(0.08, -0.72 + carve * 0.22, carve * 0.14);
+        this.leanPivot.position.set(0, Math.abs(carve) * 0.09, 0);
+      } else if (opts.activeEmote === 'champion_mvp') {
+        const hop = Math.abs(Math.sin(et * 6.5));
+        this.leanPivot.rotation.set(-0.04, Math.sin(et * 3.8) * 0.18, 0);
+        this.leanPivot.position.set(0, hop * 0.12, 0);
+      } else if (opts.activeEmote === 'blade_katana') {
+        const slash = Math.sin(et * 7.2);
+        this.leanPivot.rotation.set(0.08, slash * 0.28, slash * 0.08);
+        this.leanPivot.position.set(0, 0, 0);
+      } else if (opts.activeEmote === 'backflip_gun') {
+        const t = THREE.MathUtils.clamp(et / 2.6, 0, 1);
+        const jumpArc = t < 0.72 ? Math.sin((t / 0.72) * Math.PI) : 0;
+        const flipAngle =
+          t < 0.14
+            ? THREE.MathUtils.lerp(0, 0.34, t / 0.14)
+            : t < 0.72
+            ? THREE.MathUtils.lerp(0.34, -Math.PI * 2, (t - 0.14) / 0.58)
+            : 0;
+        this.leanPivot.rotation.set(flipAngle, Math.sin(t * Math.PI * 2) * 0.22, 0);
+        this.leanPivot.position.set(0, 0.88 + jumpArc * 1.38 - (t < 0.14 ? 0.2 : 0), Math.sin(t * Math.PI) * 0.12);
+      } else {
+        this.leanPivot.rotation.set(0, 0, Math.sin(et * 5.5) * 0.03);
+        this.leanPivot.position.set(0, 0, 0);
+      }
+      this.leanPivot.scale.set(1, 1, 1);
     } else {
       this.leanPivot.rotation.set(0, 0, opts.peekLean * 0.22);
       this.leanPivot.position.set(-opts.peekLean * 0.08, 0, 0);
@@ -1951,6 +2164,8 @@ export class GlbBotAnimator {
       unarmed,
       parachuting: opts.parachuting,
       freefalling: Boolean(opts.freefalling),
+      diveFactor: opts.diveFactor ?? 0,
+      steerBank: opts.steerBank ?? 0,
       knocked: opts.knocked,
       dead: isDead,
       deathProgress: deathEase,
@@ -1962,11 +2177,17 @@ export class GlbBotAnimator {
 
     this.cosmeticRig.animate(timeSec);
 
-    const showGun = !isDead && !unarmed && !opts.parachuting && !opts.knocked && !opts.activeEmote;
+    const showGun =
+      !isDead &&
+      !unarmed &&
+      !opts.parachuting &&
+      !opts.freefalling &&
+      !opts.knocked &&
+      (!opts.activeEmote || opts.activeEmote === 'backflip_gun');
     this.weaponBundle.setVisible(showGun);
     if (showGun) {
       updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
-        lobbyStance: Boolean(opts.lobbyStance),
+        lobbyStance: Boolean(opts.lobbyStance) || opts.activeEmote === 'backflip_gun',
         posture: opts.posture,
         shootBlend: this.shootBlend,
         peekLean: opts.peekLean,
@@ -1982,6 +2203,8 @@ export class GlbBotAnimator {
     this.cosmeticRig.dispose();
     this.orientPivot.remove(this.model);
     disposeObjectSubtree(this.model);
+    this.shadowDisc.geometry.dispose();
+    (this.shadowDisc.material as THREE.Material).dispose();
   }
 }
 
@@ -2023,6 +2246,7 @@ export class GlbCharacterController {
   private weaponBundle: WeaponVisualBundle;
   private gearBundle: TacticalGearBundle;
   private cosmeticRig: GlbCosmeticRig;
+  private readonly shadowDisc: THREE.Mesh;
   private loadout: GlbLoadoutConfig = {
     creatureId: 'commando',
     skinId: 'default',
@@ -2063,8 +2287,21 @@ export class GlbCharacterController {
     this.weaponBundle = createWeaponVisualBundle(castShadow, textures);
     this.gearBundle = createTacticalGearBundle(castShadow);
     this.cosmeticRig = createGlbCosmeticRig(castShadow);
+    this.shadowDisc = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.95, 0.95),
+      new THREE.MeshBasicMaterial({
+        map: getContactShadowTexture(),
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      })
+    );
+    this.shadowDisc.rotation.x = -Math.PI / 2;
+    this.shadowDisc.position.y = 0.015;
     this.leanPivot.add(this.orientPivot);
-    this.root.add(this.leanPivot, this.muzzleAnchor, this.weaponBundle.group);
+    this.root.add(this.shadowDisc, this.leanPivot, this.muzzleAnchor, this.weaponBundle.group);
   }
 
   public getState(): GlbAvatarState {
@@ -2548,6 +2785,8 @@ export class GlbCharacterController {
     this.orientPivot.rotation.set(0, this.state.flip180 ? Math.PI : 0, 0);
     this.orientPivot.position.set(0, 0, 0);
 
+    this.shadowDisc.visible = !isDead && !u.airborne && !u.freefalling && !u.parachuting && !u.seated;
+
     const dp = THREE.MathUtils.clamp(u.deathProgress ?? 1, 0, 1);
     const deathEase = 1 - Math.pow(1 - dp, 3);
     const landingCompression = Math.sin(THREE.MathUtils.clamp(u.landingImpact ?? 0, 0, 1) * Math.PI);
@@ -2565,12 +2804,29 @@ export class GlbCharacterController {
       this.leanPivot.position.set(0, 0.26, -0.35);
       this.leanPivot.scale.set(1, 1, 1);
     } else if (u.freefalling) {
-      this.leanPivot.rotation.set(Math.PI * 0.42, 0, u.peekLean * 0.14);
-      this.leanPivot.position.set(0, 0.65, -0.25);
+      const dive = THREE.MathUtils.clamp(u.diveFactor ?? 0, 0, 1);
+      const steer = THREE.MathUtils.clamp(u.steerBank ?? 0, -1, 1);
+      // Head-down, feet-up BGMI skydiving orientation
+      this.leanPivot.rotation.set(
+        Math.PI * (0.72 + dive * 0.16),
+        0,
+        steer * 0.30 + Math.sin(u.timeSec * 8) * 0.04
+      );
+      this.leanPivot.position.set(0, 1.05, 0.12);
       this.leanPivot.scale.set(1, 1, 1);
     } else if (u.parachuting) {
-      this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.12);
+      const dive = THREE.MathUtils.clamp(u.diveFactor ?? 0, 0, 1);
+      const steer = THREE.MathUtils.clamp(u.steerBank ?? 0, -1, 1);
+      this.leanPivot.rotation.set(0.08 + dive * 0.14, 0, steer * 0.18 + Math.sin(u.timeSec * 3.2) * 0.03);
       this.leanPivot.position.set(0, 0.06, 0);
+      this.leanPivot.scale.set(1, 1, 1);
+    } else if ((u.landingFlip ?? 0) > 0.01 && (u.landingFlip ?? 0) < 0.99) {
+      // BGMI combat forward flip/roll on parachute touchdown!
+      const lf = THREE.MathUtils.clamp(u.landingFlip ?? 0, 0, 1);
+      const ease = lf < 0.5 ? 2 * lf * lf : 1 - Math.pow(-2 * lf + 2, 2) * 0.5;
+      const tuckArc = Math.sin(lf * Math.PI);
+      this.leanPivot.rotation.set(ease * Math.PI * 2, 0, 0);
+      this.leanPivot.position.set(0, 0.65 * tuckArc, 0);
       this.leanPivot.scale.set(1, 1, 1);
     } else if (u.airborne) {
       this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.14);
@@ -2591,6 +2847,33 @@ export class GlbCharacterController {
         // +Math.PI * 0.44 around +X pitches head toward +Z front (face-down plank!)
         this.leanPivot.rotation.set(Math.PI * 0.44, 0, 0);
         this.leanPivot.position.set(0, 0.28 + pump * 0.18, -0.24);
+      } else if (u.activeEmote === 'penguin_glide') {
+        const waddle = Math.sin(et * 8.0);
+        this.leanPivot.rotation.set(0.06, waddle * 0.16, waddle * 0.14);
+        this.leanPivot.position.set(0, Math.abs(Math.cos(et * 8.0)) * 0.06, 0);
+      } else if (u.activeEmote === 'snowboard_shred') {
+        const carve = Math.sin(et * 5.8);
+        this.leanPivot.rotation.set(0.08, -0.72 + carve * 0.22, carve * 0.14);
+        this.leanPivot.position.set(0, Math.abs(carve) * 0.09, 0);
+      } else if (u.activeEmote === 'champion_mvp') {
+        const hop = Math.abs(Math.sin(et * 6.5));
+        this.leanPivot.rotation.set(-0.04, Math.sin(et * 3.8) * 0.18, 0);
+        this.leanPivot.position.set(0, hop * 0.12, 0);
+      } else if (u.activeEmote === 'blade_katana') {
+        const slash = Math.sin(et * 7.2);
+        this.leanPivot.rotation.set(0.08, slash * 0.28, slash * 0.08);
+        this.leanPivot.position.set(0, 0, 0);
+      } else if (u.activeEmote === 'backflip_gun') {
+        const t = THREE.MathUtils.clamp(et / 2.6, 0, 1);
+        const jumpArc = t < 0.72 ? Math.sin((t / 0.72) * Math.PI) : 0;
+        const flipAngle =
+          t < 0.14
+            ? THREE.MathUtils.lerp(0, 0.34, t / 0.14)
+            : t < 0.72
+            ? THREE.MathUtils.lerp(0.34, -Math.PI * 2, (t - 0.14) / 0.58)
+            : 0;
+        this.leanPivot.rotation.set(flipAngle, Math.sin(t * Math.PI * 2) * 0.22, 0);
+        this.leanPivot.position.set(0, 0.88 + jumpArc * 1.38 - (t < 0.14 ? 0.2 : 0), Math.sin(t * Math.PI) * 0.12);
       } else if (u.activeEmote === 'salute' || u.activeEmote === 'wave') {
         this.leanPivot.rotation.set(0, 0, Math.sin(et * 5.5) * 0.03);
         this.leanPivot.position.set(0, 0, 0);
@@ -2601,9 +2884,9 @@ export class GlbCharacterController {
       this.leanPivot.scale.set(1, 1, 1);
     } else {
       // Peek-L (-1): rotation.z = -0.25 leans torso toward +rootX (SCREEN-LEFT); Peek-R (+1): toward -rootX (SCREEN-RIGHT)
-      this.leanPivot.rotation.set(landingCompression * 0.14, 0, u.peekLean * 0.25);
-      this.leanPivot.position.set(-u.peekLean * 0.08, -landingCompression * 0.14, 0);
-      this.leanPivot.scale.set(1, 1 - landingCompression * 0.09, 1);
+      this.leanPivot.rotation.set(landingCompression * 0.22, 0, u.peekLean * 0.25);
+      this.leanPivot.position.set(-u.peekLean * 0.08, -landingCompression * 0.16, landingCompression * 0.06);
+      this.leanPivot.scale.set(1, 1 - landingCompression * 0.11, 1);
     }
 
     const unarmed = Boolean(this.loadout.unarmed) || !this.loadout.weaponId;
@@ -2617,6 +2900,9 @@ export class GlbCharacterController {
       freefalling: u.freefalling,
       airborne: Boolean(u.airborne),
       landingImpact: u.landingImpact ?? 0,
+      landingFlip: u.landingFlip ?? 0,
+      diveFactor: u.diveFactor ?? 0,
+      steerBank: u.steerBank ?? 0,
       knocked: u.knocked,
       dead: isDead,
       deathProgress: deathEase,
@@ -2626,20 +2912,20 @@ export class GlbCharacterController {
       hasDanceClip: Boolean(this.actions.dance),
     });
 
-    // Keep real 3D Weapon visible and cleanly gripped in front of torso unless dead / unarmed / airborne / knocked / emoting
+    // Keep real 3D Weapon visible and cleanly gripped in front of torso unless dead / unarmed / airborne / knocked / emoting (except backflip_gun)
     const showGun =
       !isDead &&
       !unarmed &&
       !u.knocked &&
       !u.parachuting &&
       !u.freefalling &&
-      !u.activeEmote &&
+      (!u.activeEmote || u.activeEmote === 'backflip_gun') &&
       !u.seated;
     this.weaponBundle.setVisible(showGun);
 
     if (showGun) {
       updateWeaponGripTransform(this.root, this.bones, this.weaponBundle.group, {
-        lobbyStance: u.lobbyStance,
+        lobbyStance: u.lobbyStance || u.activeEmote === 'backflip_gun',
         posture: u.posture,
         drawDrop: u.drawDrop,
         drawTilt: u.drawTilt,
@@ -2685,5 +2971,7 @@ export class GlbCharacterController {
     this.weaponBundle.dispose();
     this.gearBundle.dispose();
     this.cosmeticRig.dispose();
+    this.shadowDisc.geometry.dispose();
+    (this.shadowDisc.material as THREE.Material).dispose();
   }
 }

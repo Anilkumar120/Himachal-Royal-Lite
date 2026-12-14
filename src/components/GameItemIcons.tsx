@@ -610,6 +610,67 @@ export const EmoteIcon: React.FC<{ emoteId: EmoteId; className?: string }> = ({
 }) => {
   const accent = EMOTE_CATALOG.find((e) => e.id === emoteId)?.accentHex ?? '#f59e0b';
   switch (emoteId) {
+    case 'backflip_gun':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M7 21 A10 10 0 1 1 24 22" fill="none" stroke={accent} strokeWidth="2.1" strokeLinecap="round" strokeDasharray="4 2.2" />
+          <polygon points="5,18 9,23 4,24" fill={accent} />
+          <path d="M11 16 H22 L24 14 H26 M15 16 V20 M19 16 L20.5 19.5" fill="none" stroke="#f8fafc" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="15" cy="11" r="2.2" fill={accent} />
+        </svg>
+      );
+    case 'penguin_glide':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <ellipse cx="16" cy="17" rx="7" ry="9" fill="#0f172a" stroke={accent} strokeWidth="1.5" />
+          <ellipse cx="16" cy="18.5" rx="4.2" ry="6.2" fill="#e2e8f0" />
+          <circle cx="13.8" cy="12.5" r="1.1" fill="#0f172a" />
+          <circle cx="18.2" cy="12.5" r="1.1" fill="#0f172a" />
+          <polygon points="14.2,14.5 17.8,14.5 16,16.8" fill="#f59e0b" />
+          <path d="M9 15 L4 18 M23 15 L28 18" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'frost_crown':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M6 21 L8 10 L13 15 L16 7 L19 15 L24 10 L26 21 Z" fill={accent} fillOpacity="0.35" stroke={accent} strokeWidth="1.8" strokeLinejoin="round" />
+          <rect x="7" y="22" width="18" height="3.5" rx="1.4" fill={accent} />
+          <circle cx="16" cy="14" r="1.6" fill="#e0f2fe" />
+        </svg>
+      );
+    case 'snowboard_shred':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="16" cy="8" r="3" fill="#e2e8f0" stroke={accent} strokeWidth="1.4" />
+          <path d="M8 14 L15 13 L23 11 M16 13 L13 21 M17 14 L20 21" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+          <rect x="5" y="21.5" width="22" height="4" rx="2" transform="rotate(-8 16 23.5)" fill={accent} fillOpacity="0.85" />
+        </svg>
+      );
+    case 'blizzard_howl':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="16" cy="12" r="4.2" fill="#ede9fe" stroke={accent} strokeWidth="1.5" />
+          <path d="M7 11 L11 16 M25 11 L21 16 M11 26 V17 H21 V26" fill="none" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4 7 Q7 5 9 8 M28 7 Q25 5 23 8" fill="none" stroke="#c4b5fd" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'blade_katana':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M6 25 L26 5" stroke="#f8fafc" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M6 25 L11 20" stroke={accent} strokeWidth="3.2" strokeLinecap="round" />
+          <line x1="9" y1="18" x2="14" y2="23" stroke="#fbbf24" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M8 10 Q16 6 24 14" fill="none" stroke={accent} strokeWidth="1.7" strokeDasharray="3 2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'champion_mvp':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M10 7 H22 V13 C22 17 19.5 19.5 16 19.5 C12.5 19.5 10 17 10 13 Z" fill={accent} fillOpacity="0.4" stroke={accent} strokeWidth="1.8" />
+          <path d="M10 9 H6.5 C6.5 13 8 14.5 10 14.5 M22 9 H25.5 C25.5 13 24 14.5 22 14.5" fill="none" stroke={accent} strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M16 19.5 V24 M11 25 H21" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
     case 'salute':
       return (
         <svg viewBox="0 0 32 32" className={className} aria-hidden="true">

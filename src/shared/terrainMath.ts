@@ -64,14 +64,33 @@ interface PlateauSpec {
 }
 
 export const PLANE_FLIGHT_METERS = 1400;
+export const PLANE_CRUISE_Y = 114;
+export const PLANE_APPROACH_FRAC = 0.19;
+export const SKY_DISPLAY_MAX_ALT_M = 1400;
+export const PARACHUTE_AUTO_OPEN_M = 300;
+export const SKY_WORLD_CEILING_AGL = 94;
+export const PARACHUTE_AUTO_OPEN_WORLD_AGL =
+  (PARACHUTE_AUTO_OPEN_M / SKY_DISPLAY_MAX_ALT_M) * SKY_WORLD_CEILING_AGL;
 
-export function createPlaneRoute(): {
+export interface PlaneRouteSpec {
   startX: number;
   startZ: number;
   endX: number;
   endZ: number;
   yaw: number;
-} {
+}
+
+export interface PlaneTransform {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  approachFactor: number;
+}
+
+export function createPlaneRoute(): PlaneRouteSpec {
   // Randomized full 360-degree 1,400m C-130 air corridor every single match
   const angle = Math.random() * Math.PI * 2;
   const halfLen = 260;
@@ -82,6 +101,94 @@ export function createPlaneRoute(): {
   const yaw = Math.atan2(endX - startX, endZ - startZ);
   return { startX, startZ, endX, endZ, yaw };
 }
+
+function wrapAngleRad(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+export function evaluatePlaneTransform(
+  route: PlaneRouteSpec,
+  progress: number
+): PlaneTransform {
+  const p = Math.max(0, Math.min(1, progress));
+  const dxLine = route.endX - route.startX;
+  const dzLine = route.endZ - route.startZ;
+  if (p >= PLANE_APPROACH_FRAC) {
+    return {
+      x: route.startX + dxLine * p,
+      y: PLANE_CRUISE_Y,
+      z: route.startZ + dzLine * p,
+      yaw: route.yaw,
+      pitch: 0,
+      roll: 0,
+      approachFactor: 1,
+    };
+  }
+
+  const u = p / PLANE_APPROACH_FRAC;
+  const p0x = AIRSTRIP_CENTER_X;
+  const p0y = AIRSTRIP_ELEVATION + 2.05 + 32;
+  const p0z = AIRSTRIP_END_Z + 2;
+  const m0x = 0;
+  const m0y = 38;
+  const m0z = 155;
+
+  const p1x = route.startX + dxLine * PLANE_APPROACH_FRAC;
+  const p1y = PLANE_CRUISE_Y;
+  const p1z = route.startZ + dzLine * PLANE_APPROACH_FRAC;
+  const m1x = dxLine * PLANE_APPROACH_FRAC;
+  const m1y = 0;
+  const m1z = dzLine * PLANE_APPROACH_FRAC;
+
+  const sampleAt = (t: number) => {
+    const tc = Math.max(0, Math.min(1, t));
+    const t2 = tc * tc;
+    const t3 = t2 * tc;
+    const h00 = 2 * t3 - 3 * t2 + 1;
+    const h10 = t3 - 2 * t2 + tc;
+    const h01 = -2 * t3 + 3 * t2;
+    const h11 = t3 - t2;
+
+    const dh00 = 6 * t2 - 6 * tc;
+    const dh10 = 3 * t2 - 4 * tc + 1;
+    const dh01 = -6 * t2 + 6 * tc;
+    const dh11 = 3 * t2 - 2 * tc;
+
+    const x = h00 * p0x + h10 * m0x + h01 * p1x + h11 * m1x;
+    const y = h00 * p0y + h10 * m0y + h01 * p1y + h11 * m1y;
+    const z = h00 * p0z + h10 * m0z + h01 * p1z + h11 * m1z;
+
+    const vx = dh00 * p0x + dh10 * m0x + dh01 * p1x + dh11 * m1x;
+    const vy = dh00 * p0y + dh10 * m0y + dh01 * p1y + dh11 * m1y;
+    const vz = dh00 * p0z + dh10 * m0z + dh01 * p1z + dh11 * m1z;
+
+    const horiz = Math.hypot(vx, vz) || 1;
+    const yaw = Math.atan2(vx, vz);
+    const pitch = -Math.atan2(vy, horiz);
+    return { x, y, z, yaw, pitch };
+  };
+
+  const cur = sampleAt(u);
+  const prev = sampleAt(u - 0.02);
+  const next = sampleAt(u + 0.02);
+  const dYaw = wrapAngleRad(next.yaw - prev.yaw);
+  const bankEnvelope = Math.sin(u * Math.PI);
+  const roll = Math.max(-0.36, Math.min(0.36, -dYaw * 4.8 * bankEnvelope));
+
+  return {
+    x: cur.x,
+    y: cur.y,
+    z: cur.z,
+    yaw: cur.yaw,
+    pitch: cur.pitch,
+    roll,
+    approachFactor: u,
+  };
+}
+
 
 const PLATEAUS: PlateauSpec[] = [
   // Shimla Ridge
@@ -116,6 +223,24 @@ const PLATEAUS: PlateauSpec[] = [
   { x: 192, z: 168, targetY: 9.2, innerR: 24, outerR: 52 },
 ];
 
+export const AIRSTRIP_CENTER_X = 78;
+export const AIRSTRIP_PLANE_Z = 18;
+export const AIRSTRIP_END_Z = 132;
+export const AIRSTRIP_ELEVATION = 7.4;
+
+export function isOnAirstripClearance(
+  x: number,
+  z: number,
+  halfWidth = 24,
+  padZ = 16
+): boolean {
+  return (
+    Math.abs(x - AIRSTRIP_CENTER_X) <= halfWidth &&
+    z >= AIRSTRIP_PLANE_Z - 18 - padZ &&
+    z <= AIRSTRIP_END_Z + padZ
+  );
+}
+
 export function groundHeightAt(x: number, z: number): number {
   // Regional North-South elevation tilt (Himalayas high in North, Una plains low in South)
   const northBias = smoothstep(230, -230, z) * 14.5;
@@ -134,6 +259,18 @@ export function groundHeightAt(x: number, z: number): number {
       const w = 1 - smoothstep(p.innerR, p.outerR, d);
       h = h * (1 - w) + p.targetY * w;
     }
+  }
+
+  // Smoothly grade flat Himachal Valley Airfield Runway corridor (clear of hills & river)
+  const dxAir = Math.abs(x - AIRSTRIP_CENTER_X);
+  const zMinAir = AIRSTRIP_PLANE_Z - 20;
+  const zMaxAir = AIRSTRIP_END_Z + 12;
+  const dzAir = z < zMinAir ? zMinAir - z : z > zMaxAir ? z - zMaxAir : 0;
+  if (dxAir < 34 && dzAir < 22) {
+    const wx = 1 - smoothstep(14, 34, dxAir);
+    const wz = 1 - smoothstep(0, 22, dzAir);
+    const wAir = wx * wz;
+    h = h * (1 - wAir) + AIRSTRIP_ELEVATION * wAir;
   }
 
   // Carve Beas tributary river channel

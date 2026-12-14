@@ -9,7 +9,6 @@ import {
 } from 'firebase/auth';
 import {
   doc,
-  enableNetwork,
   getDoc,
   getDocFromServer,
   getFirestore,
@@ -50,21 +49,17 @@ export interface FirestoreErrorInfo {
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
-function initFirestoreDb() {
+export const db = (() => {
   try {
     return initializeFirestore(
       app,
-      {
-        experimentalForceLongPolling: true,
-      },
+      { experimentalForceLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
-}
-
-export const db = initFirestoreDb();
+})();
 
 function isClientOfflineError(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
@@ -107,6 +102,7 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -116,7 +112,7 @@ async function testConnection(): Promise<void> {
   }
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine)) {
   void testConnection();
 }
 
@@ -221,21 +217,10 @@ export async function syncPlayerProfileToCloud(profile: PlayerProfile): Promise<
     existsSnap = snap.exists();
   } catch (error) {
     if (isClientOfflineError(error)) {
-      try {
-        await enableNetwork(db).catch(() => {});
-        await new Promise((resolve) => setTimeout(resolve, 450));
-        const retrySnap = await getDoc(ref);
-        existsSnap = retrySnap.exists();
-      } catch (retryError) {
-        if (isClientOfflineError(retryError)) {
-          scheduleSyncWhenOnline(profile);
-          return;
-        }
-        handleFirestoreError(retryError, OperationType.GET, docPath);
-      }
-    } else {
-      handleFirestoreError(error, OperationType.GET, docPath);
+      scheduleSyncWhenOnline(profile);
+      return;
     }
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
 
   try {

@@ -250,6 +250,57 @@ export const GameHud: React.FC<GameHudProps> = ({
   const useMobileControls =
     settings.controlMode === 'mobile' || (settings.controlMode === 'auto' && isTouchDevice);
 
+  const resetJoyState = () => {
+    joyPointerIdRef.current = null;
+    joyOrigin.current = null;
+    setJoyAnchorPct(null);
+    setJoyOffset({ x: 0, y: 0 });
+    onMobileMove(0, 0);
+  };
+
+  useEffect(() => {
+    if (!useMobileControls || hud.inPlane || hud.matchPhase === 'boarding') {
+      resetJoyState();
+      aimPointerIdRef.current = null;
+      aimLast.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useMobileControls, hud.inPlane, hud.matchPhase]);
+
+  useEffect(() => {
+    const clearAllPointers = () => {
+      if (joyPointerIdRef.current !== null) {
+        resetJoyState();
+      }
+      aimPointerIdRef.current = null;
+      aimLast.current = null;
+    };
+    const onWinPointerEnd = (ev: PointerEvent) => {
+      if (joyPointerIdRef.current === ev.pointerId) {
+        resetJoyState();
+      }
+      if (aimPointerIdRef.current === ev.pointerId) {
+        aimPointerIdRef.current = null;
+        aimLast.current = null;
+      }
+    };
+    const onVisChange = () => {
+      if (document.hidden) clearAllPointers();
+    };
+    window.addEventListener('blur', clearAllPointers);
+    window.addEventListener('pointerup', onWinPointerEnd);
+    window.addEventListener('pointercancel', onWinPointerEnd);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      clearAllPointers();
+      window.removeEventListener('blur', clearAllPointers);
+      window.removeEventListener('pointerup', onWinPointerEnd);
+      window.removeEventListener('pointercancel', onWinPointerEnd);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const updateJoyFromPointer = (clientX: number, clientY: number) => {
     if (!joyOrigin.current) return;
     const rawDx = clientX - joyOrigin.current.x;
@@ -262,21 +313,26 @@ export const GameHud: React.FC<GameHudProps> = ({
     const nx = dx * clamped;
     const ny = dy * clamped;
     setJoyOffset({ x: nx, y: ny });
-    onMobileMove(nx / maxR, ny / maxR);
-  };
-
-  const resetJoyState = () => {
-    joyPointerIdRef.current = null;
-    joyOrigin.current = null;
-    setJoyAnchorPct(null);
-    setJoyOffset({ x: 0, y: 0 });
-    onMobileMove(0, 0);
+    const normDist = Math.min(1, dist / maxR);
+    const deadzone = 0.12;
+    if (normDist <= deadzone) {
+      onMobileMove(0, 0);
+      return;
+    }
+    const scaled = (normDist - deadzone) / (1 - deadzone);
+    const dirX = dist > 0.001 ? nx / dist : 0;
+    const dirY = dist > 0.001 ? ny / dist : 0;
+    onMobileMove(dirX * scaled, dirY * scaled);
   };
 
   const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (joyPointerIdRef.current !== null) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore unsupported capture
+    }
     joyPointerIdRef.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
     joyOrigin.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -298,12 +354,13 @@ export const GameHud: React.FC<GameHudProps> = ({
   // Full-Viewport Touch Controls: Left Half = Dynamic Floating Movement Joystick, Right Half = 360 Camera Look
   const handleViewportTouchDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!useMobileControls) return;
+    if (settings.controlMode === 'auto' && e.pointerType === 'mouse') return;
     const winW = Math.max(1, window.innerWidth);
     const winH = Math.max(1, window.innerHeight);
     const xFrac = isRotatedPortrait ? e.clientY / winH : e.clientX / winW;
     const yFrac = isRotatedPortrait ? (winW - e.clientX) / winW : e.clientY / winH;
 
-    if (!hud.inPlane && xFrac < 0.5 && joyPointerIdRef.current === null) {
+    if (!hud.inPlane && hud.matchPhase !== 'boarding' && xFrac < 0.5 && joyPointerIdRef.current === null) {
       joyPointerIdRef.current = e.pointerId;
       joyOrigin.current = { x: e.clientX, y: e.clientY };
       setJoyAnchorPct({
@@ -312,14 +369,22 @@ export const GameHud: React.FC<GameHudProps> = ({
       });
       setJoyOffset({ x: 0, y: 0 });
       onMobileMove(0, 0);
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported capture
+      }
       return;
     }
 
     if (aimPointerIdRef.current !== null) return;
     aimPointerIdRef.current = e.pointerId;
     aimLast.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore unsupported capture
+    }
   };
 
   const handleViewportTouchMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -446,6 +511,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           onPointerMove={handleViewportTouchMove}
           onPointerUp={handleViewportTouchEnd}
           onPointerCancel={handleViewportTouchEnd}
+          onLostPointerCapture={handleViewportTouchEnd}
           className="pointer-events-auto fixed inset-0 z-0 touch-none bg-transparent"
           aria-label="Touch anywhere to rotate 360 camera"
         />
@@ -1257,10 +1323,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         {emoteMenuOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto grid w-56 grid-cols-2 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
+            className="pointer-events-auto grid w-64 grid-cols-3 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
           >
-            <div className="col-span-2 px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
-              Emotes [J]
+            <div className="col-span-3 flex items-center justify-between px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+              <span>Emotes [J]</span>
+              <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.1 NEW</span>
             </div>
             {EMOTE_CATALOG.map((em) => (
               <button
@@ -1270,14 +1337,19 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPlayEmote(em.id);
                   setEmoteMenuOpen(false);
                 }}
-                className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-left text-[10.5px] font-bold ${
+                className={`flex items-center gap-1 rounded px-1.5 py-1.5 text-left text-[9.5px] font-bold ${
                   hud.activeEmote === em.id
                     ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400'
                     : 'bg-slate-900 text-slate-200 hover:bg-amber-500/20 hover:text-amber-300'
                 }`}
               >
-                <EmoteIcon emoteId={em.id} className="h-5 w-5 shrink-0" />
+                <EmoteIcon emoteId={em.id} className="h-4 w-4 shrink-0" />
                 <span className="truncate">{em.shortLabel}</span>
+                {em.isNew41 && (
+                  <span className="ml-auto rounded bg-sky-500/25 px-0.5 text-[7px] font-black text-sky-300">
+                    4.1
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1324,35 +1396,67 @@ export const GameHud: React.FC<GameHudProps> = ({
         ))}
       </div>
 
-      {/* PARACHUTE / FREEFALL VERTICAL ALTITUDE GAUGE & LANDING ASSIST (Left Side) */}
+      {/* PARACHUTE / FREEFALL VERTICAL ALTITUDE GAUGE (1400m MAX, 300m AUTO-OPEN), AIRSPEED & LANDING ASSIST */}
       {isAirborne && (
         <div className="pointer-events-none fixed left-3 top-1/2 z-10 flex -translate-y-1/2 items-center gap-2.5 sm:left-5">
-          <div className="flex flex-col items-center gap-1 rounded-lg border border-slate-600/80 bg-slate-950/88 px-2 py-2.5 shadow-xl">
+          <div className="flex flex-col items-center gap-1 rounded-lg border border-slate-600/85 bg-slate-950/92 px-2.5 py-2.5 shadow-xl">
             <span className="text-[8px] font-black uppercase tracking-widest text-slate-300">
-              ALTITUDE
+              1400M DROP
             </span>
-            <div className="relative h-36 w-2.5 overflow-hidden rounded-full border border-slate-700 bg-slate-900 sm:h-44">
+            <div className="relative h-40 w-3 overflow-hidden rounded-full border border-slate-700 bg-slate-900 sm:h-48">
               <div
                 className="absolute bottom-0 left-0 right-0 transition-all duration-100"
                 style={{
                   height: `${altPct}%`,
                   background:
-                    'linear-gradient(to top, #ef4444 0%, #f59e0b 35%, #22c55e 70%, #38bdf8 100%)',
+                    'linear-gradient(to top, #ef4444 0%, #f59e0b 22%, #22c55e 55%, #38bdf8 100%)',
                 }}
+              />
+              {/* 300m BGMI Auto-Parachute Threshold Tick (300 / 1400 = 21.43%) */}
+              <div
+                className="absolute left-0 right-0 h-0.5 bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.9)]"
+                style={{ bottom: `${(300 / 1400) * 100}%` }}
               />
             </div>
             <span className="font-mono text-xs font-extrabold tabular-nums text-amber-300">
               {hud.parachuteAltM}m
             </span>
+            <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[7px] font-black uppercase tracking-wider text-amber-300">
+              300m Auto
+            </span>
+            <div className="mt-0.5 flex flex-col items-center border-t border-slate-700/80 pt-1">
+              <span className="font-mono text-[11px] font-black tabular-nums text-sky-300">
+                {hud.skydivingSpeedKmh} <span className="text-[8px] font-bold text-slate-400">km/h</span>
+              </span>
+              <span
+                className={`text-[8px] font-black uppercase tracking-wider ${
+                  hud.skydivingPitchMode === 'dive' || hud.skydivingPitchMode === 'chute_dive'
+                    ? 'text-orange-400'
+                    : hud.skydivingPitchMode === 'flare'
+                    ? 'text-emerald-400'
+                    : 'text-sky-300'
+                }`}
+              >
+                {hud.skydivingPitchMode === 'dive'
+                  ? 'HEAD-DOWN DIVE'
+                  : hud.skydivingPitchMode === 'chute_dive'
+                  ? 'CHUTE DIVE'
+                  : hud.skydivingPitchMode === 'flare'
+                  ? 'FLARE'
+                  : hud.parachuting
+                  ? 'CHUTE GLIDE'
+                  : 'FREEFALL'}
+              </span>
+            </div>
           </div>
 
           {landingAssistActive && (
-            <div className="rounded border-2 border-amber-400 bg-slate-950/92 px-3 py-1.5 shadow-lg">
+            <div className="rounded border-2 border-amber-400 bg-slate-950/94 px-3 py-1.5 shadow-lg">
               <div className="font-display text-sm font-extrabold uppercase tracking-widest text-amber-300">
                 LANDING ASSIST
               </div>
               <div className="text-[9px] font-bold uppercase text-emerald-300">
-                Flare Ready · Sector {hud.district}
+                Touchdown Flip Ready · {hud.district}
               </div>
             </div>
           )}
@@ -2141,6 +2245,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPointerMove={handleJoyMove}
                   onPointerUp={handleJoyEnd}
                   onPointerCancel={handleJoyEnd}
+                  onLostPointerCapture={handleJoyEnd}
                   style={{
                     left: `${activeXPct}%`,
                     top: `${activeYPct}%`,
