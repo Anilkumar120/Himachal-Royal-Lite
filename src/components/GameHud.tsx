@@ -259,13 +259,18 @@ export const GameHud: React.FC<GameHudProps> = ({
   };
 
   useEffect(() => {
-    if (!useMobileControls || hud.inPlane || hud.matchPhase === 'boarding') {
+    if (
+      !useMobileControls ||
+      hud.inPlane ||
+      hud.matchPhase === 'boarding' ||
+      hud.matchPhase === 'warmup'
+    ) {
       resetJoyState();
       aimPointerIdRef.current = null;
       aimLast.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useMobileControls, hud.inPlane, hud.matchPhase]);
+  }, [useMobileControls, isRotatedPortrait, hud.inPlane, hud.matchPhase]);
 
   useEffect(() => {
     const clearAllPointers = () => {
@@ -579,24 +584,28 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 rounded border border-slate-700/85 bg-slate-950/90 px-2 py-1 shadow-lg">
-            <div className="flex items-baseline gap-1">
-              <span className="text-[9px] font-bold uppercase text-slate-400">Alive</span>
-              <span className="font-mono text-xs font-black tabular-nums text-amber-300">
+          <div className="flex items-stretch overflow-hidden rounded border border-slate-600/80 bg-slate-950/90 shadow-lg">
+            <div className="flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 text-slate-950">
+              <span className="font-mono text-xs font-black tabular-nums leading-none">
                 {hud.aliveCount}
               </span>
-            </div>
-            <div className="h-3 w-px bg-slate-700" />
-            <div className="flex items-baseline gap-1">
-              <span className="text-[9px] font-bold uppercase text-slate-400">Killed</span>
-              <span className="font-mono text-xs font-black tabular-nums text-emerald-400">
-                {hud.kills}
+              <span className="text-[8px] font-black uppercase tracking-wider text-slate-700">
+                Alive
               </span>
             </div>
-            <div className="h-3 w-px bg-slate-700" />
-            <span className="font-mono text-[10px] font-bold tabular-nums text-sky-300">
-              {mins}:{secs}
-            </span>
+            <div className="flex items-center gap-1 border-l border-slate-700 px-1.5 py-0.5">
+              <span className="font-mono text-xs font-black tabular-nums leading-none text-amber-300">
+                {hud.kills}
+              </span>
+              <span className="text-[8px] font-bold uppercase tracking-wider text-slate-300">
+                Killed
+              </span>
+            </div>
+            <div className="flex items-center border-l border-slate-700 px-1.5 py-0.5">
+              <span className="font-mono text-[10px] font-bold tabular-nums text-sky-300">
+                {mins}:{secs}
+              </span>
+            </div>
           </div>
         )}
 
@@ -681,10 +690,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* TOP-CENTER: Sleek Illuminated Tick-Marked Tactical Compass */}
+      {/* TOP-CENTER: BGMI Tactical Compass with Center Pointer */}
       {settings.hudExtras.compassEnabled && (
-        <div className="pointer-events-none fixed left-1/2 top-2 z-10 flex -translate-x-1/2 flex-col items-center">
-          <div className="flex items-center gap-2 rounded border border-slate-600/50 bg-slate-950/75 px-3 py-0.5 font-mono text-[10px] font-bold text-slate-300 shadow">
+        <div className="pointer-events-none fixed left-1/2 top-1.5 z-10 flex -translate-x-1/2 flex-col items-center">
+          <div className="h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-amber-400" />
+          <div className="flex items-center gap-2.5 rounded border border-slate-600/50 bg-slate-950/75 px-3 py-0.5 font-mono text-[10px] font-bold text-slate-300 shadow">
             {compassOffsets.map((off) => {
               const deg = Math.round(((compassDeg + off) % 360 + 360) % 360);
               const isCenter = off === 0;
@@ -692,7 +702,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <div
                   key={off}
                   className={`flex flex-col items-center leading-none ${
-                    isCenter ? 'text-amber-300 font-black' : 'text-slate-400'
+                    isCenter ? 'font-black text-amber-300' : 'text-slate-400'
                   }`}
                 >
                   <span className={`h-1.5 w-px ${isCenter ? 'bg-amber-400' : 'bg-slate-500/70'}`} />
@@ -1327,7 +1337,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           >
             <div className="col-span-3 flex items-center justify-between px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
               <span>Emotes [J]</span>
-              <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.1 NEW</span>
+              <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.4 NEW</span>
             </div>
             {EMOTE_CATALOG.map((em) => (
               <button
@@ -1347,7 +1357,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="truncate">{em.shortLabel}</span>
                 {em.isNew41 && (
                   <span className="ml-auto rounded bg-sky-500/25 px-0.5 text-[7px] font-black text-sky-300">
-                    4.1
+                    4.4
                   </span>
                 )}
               </button>
@@ -1794,6 +1804,18 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           <span>{useMobileControls ? 'Vault Through Window' : 'Vault Through Window [Space]'}</span>
         </button>
+      ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.canClimbWall ? (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onJump();
+          }}
+          onClick={(e) => e.currentTarget.blur()}
+          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-200 shadow-lg active:scale-95"
+        >
+          <span>{useMobileControls ? 'Climb Wall' : 'Climb Wall [Space]'}</span>
+        </button>
       ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.nearbyVehicle ? (
         <button
           type="button"
@@ -2130,19 +2152,27 @@ export const GameHud: React.FC<GameHudProps> = ({
                 )}
               </div>
 
-              {/* Boost + Health Bar */}
+              {/* 4-Stage Segmented BGMI Boost + Crisp Health Bar */}
               <div className="flex items-center gap-1.5">
                 <div className="flex flex-1 flex-col gap-0.5">
                   <div
-                    className="h-0.5 w-full overflow-hidden rounded-sm bg-slate-800"
+                    className="grid w-28 grid-cols-4 gap-0.5 sm:w-40"
                     title={`Boost ${hud.boost}%`}
                   >
-                    <div
-                      className="h-full bg-amber-400 transition-all duration-150"
-                      style={{ width: `${Math.max(0, Math.min(100, hud.boost))}%` }}
-                    />
+                    {[20, 40, 30, 10].map((segCap, segIdx) => {
+                      const prevStart = segIdx === 0 ? 0 : segIdx === 1 ? 20 : segIdx === 2 ? 60 : 90;
+                      const fillPct = Math.max(0, Math.min(100, ((hud.boost - prevStart) / segCap) * 100));
+                      return (
+                        <div key={segIdx} className="h-1 overflow-hidden rounded-sm bg-slate-800">
+                          <div
+                            className="h-full bg-gradient-to-r from-amber-400 to-orange-400 transition-all duration-150"
+                            style={{ width: `${fillPct}%` }}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="h-2 w-28 overflow-hidden rounded-sm bg-slate-800 sm:w-40">
+                  <div className="h-2 w-28 overflow-hidden rounded-sm border border-slate-700/80 bg-slate-900 sm:w-40">
                     <div
                       className={`h-full transition-all duration-150 ${
                         hud.hp > 50
@@ -2472,6 +2502,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <button
                     type="button"
                     onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
                       e.stopPropagation();
                       onToggleAutoSprint();
                     }}

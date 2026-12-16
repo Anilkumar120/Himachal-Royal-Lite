@@ -14,7 +14,12 @@ import {
   buildWorldCollisionData,
   FUEL_STATIONS,
   getFloorPadHeightAt,
+  getRockOutcrops,
+  ROCK_BASE_RADIUS,
+  rockLobeFactor,
+  rockTopHeightFromU,
   type ColliderBox,
+  type RockVariant,
   type WalkableFloorPad,
 } from '../shared/worldColliders.ts';
 import type { IndoorSpot } from '../shared/types.ts';
@@ -47,89 +52,144 @@ export interface WorldDecorations {
   dispose: () => void;
 }
 
-function createSculptedGraniteRockGeometry(variant: 'main' | 'outcrop' = 'main'): THREE.BufferGeometry {
-  const baseGeo = new THREE.IcosahedronGeometry(variant === 'main' ? 1.62 : 0.92, 2);
-  const pos = baseGeo.attributes.position;
-  // Angular rock cleavage planes to break spherical silhouette into sharp BGMI granite slabs
-  const cutPlanes: Array<[number, number, number, number]> =
-    variant === 'main'
-      ? [
-          [0.72, 0.58, 0.38, 1.38],
-          [-0.68, 0.62, -0.39, 1.34],
-          [0.24, 0.78, -0.58, 1.42],
-          [-0.45, 0.44, 0.77, 1.36],
-          [0.82, -0.22, -0.52, 1.46],
-        ]
-      : [
-          [0.76, 0.55, 0.34, 0.78],
-          [-0.66, 0.65, -0.37, 0.74],
-          [0.18, 0.74, -0.65, 0.80],
-        ];
+function createSculptedGraniteRockGeometry(variant: RockVariant = 'main'): THREE.BufferGeometry {
+  const segs = variant === 'main' ? 8 : 6;
+  const rawBox = new THREE.BoxGeometry(2, 2, 2, segs, segs, segs);
+  rawBox.deleteAttribute('normal');
+  rawBox.deleteAttribute('uv');
+  const welded = mergeVertices(rawBox, 1e-4);
+  rawBox.dispose();
+
+  const pos = welded.attributes.position;
+  const { rx: baseRx, rz: baseRz, maxH } = ROCK_BASE_RADIUS[variant];
+  const skirtDepth = variant === 'main' ? 1.15 : 0.72;
 
   for (let i = 0; i < pos.count; i++) {
-    let vx = pos.getX(i);
-    let vy = pos.getY(i);
-    let vz = pos.getZ(i);
+    const bx = pos.getX(i);
+    const by = pos.getY(i);
+    const bz = pos.getZ(i);
 
-    const len = Math.hypot(vx, vy, vz) || 1;
-    const nx = vx / len;
-    const ny = vy / len;
-    const nz = vz / len;
+    // Spherified-cube projection for uniform isotropic triangles with zero pinched poles
+    const x2 = bx * bx;
+    const y2 = by * by;
+    const z2 = bz * bz;
+    let ux = bx * Math.sqrt(Math.max(0, 1 - y2 * 0.5 - z2 * 0.5 + (y2 * z2) / 3));
+    let uy = by * Math.sqrt(Math.max(0, 1 - z2 * 0.5 - x2 * 0.5 + (z2 * x2) / 3));
+    let uz = bz * Math.sqrt(Math.max(0, 1 - x2 * 0.5 - y2 * 0.5 + (x2 * y2) / 3));
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    ux /= uLen;
+    uy /= uLen;
+    uz /= uLen;
 
-    // Multi-frequency rocky crag + horizontal sedimentary terrace steps
-    const crag =
-      Math.sin(nx * 3.7 + nz * 2.4) * Math.cos(ny * 2.9) * 0.24 +
-      Math.cos(nx * 6.5 - ny * 4.8 + nz * 5.2) * 0.13;
-    const terrace = Math.sin(ny * 10.5 + nx * 2.1) * 0.055;
-    const disp = 1.0 + crag + terrace;
-    vx *= disp;
-    vy *= disp;
-    vz *= disp;
+    const ang = Math.atan2(uz, ux);
+    const lobe = rockLobeFactor(ang, variant);
+    const rx = baseRx * lobe;
+    const rz = baseRz * lobe;
 
-    // Apply planar rock fracture cuts
-    for (let p = 0; p < cutPlanes.length; p++) {
-      const [px, py, pz, dist] = cutPlanes[p];
-      const dot = vx * px + vy * py + vz * pz;
-      if (dot > dist) {
-        const excess = dot - dist;
-        vx -= px * excess * 0.82;
-        vy -= py * excess * 0.82;
-        vz -= pz * excess * 0.82;
+    if (uy >= 0) {
+      const rHoriz = Math.hypot(ux, uz);
+      const lx = ux * rx;
+      const lz = uz * rz;
+      const ly = rockTopHeightFromU(rHoriz, lx, lz, variant);
+      pos.setXYZ(i, lx, ly, lz);
+    } else {
+      const flare = 1.0 + (-uy) * 0.14;
+      const lx = ux * rx * flare;
+      const lz = uz * rz * flare;
+      const ly = uy * skirtDepth;
+      pos.setXYZ(i, lx, ly, lz);
+    }
+  }
+
+  // Compute smooth welded normals BEFORE expanding triangles so zero flat-facet 3D edge lines appear
+  pos.needsUpdate = true;
+  welded.computeVertexNormals();
+
+  const geo = welded.toNonIndexed();
+  welded.dispose();
+
+  // Assign per-triangle box-projected UVs using each triangle's average normal (zero UV seam lines)
+  const gPos = geo.attributes.position;
+  const gNorm = geo.attributes.normal;
+  const uvs = new Float32Array(gPos.count * 2);
+  const uvScale = 0.34;
+  for (let i = 0; i < gPos.count; i += 3) {
+    const nx = Math.abs(gNorm.getX(i) + gNorm.getX(i + 1) + gNorm.getX(i + 2));
+    const ny = Math.abs(gNorm.getY(i) + gNorm.getY(i + 1) + gNorm.getY(i + 2));
+    const nz = Math.abs(gNorm.getZ(i) + gNorm.getZ(i + 1) + gNorm.getZ(i + 2));
+    for (let k = 0; k < 3; k++) {
+      const vi = i + k;
+      const px = gPos.getX(vi);
+      const py = gPos.getY(vi);
+      const pz = gPos.getZ(vi);
+      if (ny >= nx && ny >= nz) {
+        uvs[vi * 2] = px * uvScale;
+        uvs[vi * 2 + 1] = pz * uvScale;
+      } else if (nx >= nz) {
+        uvs[vi * 2] = pz * uvScale;
+        uvs[vi * 2 + 1] = py * uvScale;
+      } else {
+        uvs[vi * 2] = px * uvScale;
+        uvs[vi * 2 + 1] = py * uvScale;
       }
     }
-
-    // Broad, anchored skirt at base so boulders sit heavily into terrain without floating
-    const baseExpand = vy < 0 ? 1.0 + Math.min(0.28, (-vy / 1.6) * 0.28) : 1.0;
-    const flatY = vy < -0.45 ? -0.45 + (vy + 0.45) * 0.24 : vy * 0.92;
-    pos.setXYZ(
-      i,
-      vx * baseExpand * (variant === 'main' ? 1.12 : 1.24),
-      flatY + (variant === 'main' ? 0.68 : 0.36),
-      vz * baseExpand * (variant === 'main' ? 1.0 : 1.12)
-    );
   }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 
-  // Convert to non-indexed for crisp faceted granite lighting & compute normals
-  const faceted = baseGeo.toNonIndexed();
-  baseGeo.dispose();
-  faceted.computeVertexNormals();
-
-  // Ambient-occlusion vertex colors: darker mossy earth base -> crisp sunlit granite crests
-  const fPos = faceted.attributes.position;
-  const fNorm = faceted.attributes.normal;
-  const colors = new Float32Array(fPos.count * 3);
-  for (let i = 0; i < fPos.count; i++) {
-    const py = fPos.getY(i);
-    const ny = fNorm.getY(i);
-    const hNorm = THREE.MathUtils.clamp((py - 0.1) / (variant === 'main' ? 1.9 : 1.05), 0, 1);
-    const baseShade = 0.56 + hNorm * 0.42 + Math.max(0, ny) * 0.12;
-    const mossTint = hNorm < 0.24 ? (0.24 - hNorm) * 0.28 : 0;
-    colors[i * 3] = THREE.MathUtils.clamp(baseShade - mossTint * 0.5, 0.35, 1.04);
-    colors[i * 3 + 1] = THREE.MathUtils.clamp(baseShade + mossTint * 0.25, 0.36, 1.05);
-    colors[i * 3 + 2] = THREE.MathUtils.clamp(baseShade - mossTint * 0.7, 0.34, 1.04);
+  // Smooth grounded vertex AO: darker mossy skirt -> weathered granite sides -> sunlit walkable top
+  const colors = new Float32Array(gPos.count * 3);
+  for (let i = 0; i < gPos.count; i++) {
+    const px = gPos.getX(i);
+    const py = gPos.getY(i);
+    const pz = gPos.getZ(i);
+    const ny = gNorm.getY(i);
+    const hNorm = THREE.MathUtils.clamp((py + 0.08) / (maxH + 0.12), 0, 1);
+    const ao = 0.60 + hNorm * 0.30 + Math.max(0, ny) * 0.12;
+    const mossMask =
+      (hNorm < 0.28 ? (0.28 - hNorm) * 0.42 : 0) +
+      (ny > 0.72 ? (ny - 0.72) * (0.22 + 0.18 * Math.sin(px * 1.9 + pz * 2.1)) : 0);
+    const moss = THREE.MathUtils.clamp(mossMask, 0, 0.24);
+    colors[i * 3] = THREE.MathUtils.clamp(ao - moss * 0.32, 0.42, 1.0);
+    colors[i * 3 + 1] = THREE.MathUtils.clamp(ao + moss * 0.16, 0.44, 1.0);
+    colors[i * 3 + 2] = THREE.MathUtils.clamp(ao - moss * 0.45, 0.40, 1.0);
   }
-  faceted.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return faceted;
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function applyBoxProjectedUvs(
+  geo: THREE.BufferGeometry,
+  scaleX: number,
+  scaleY: number,
+  scaleZ: number
+): void {
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i += 3) {
+    const nx = Math.abs(norm.getX(i) + norm.getX(i + 1) + norm.getX(i + 2));
+    const ny = Math.abs(norm.getY(i) + norm.getY(i + 1) + norm.getY(i + 2));
+    const nz = Math.abs(norm.getZ(i) + norm.getZ(i + 1) + norm.getZ(i + 2));
+    for (let k = 0; k < 3; k++) {
+      const vi = i + k;
+      const px = pos.getX(vi) + 0.5;
+      const py = pos.getY(vi);
+      const pz = pos.getZ(vi) + 0.5;
+      if (ny >= nx && ny >= nz) {
+        uvs[vi * 2] = px * scaleX;
+        uvs[vi * 2 + 1] = pz * scaleZ;
+      } else if (nx >= nz) {
+        uvs[vi * 2] = pz * scaleZ;
+        uvs[vi * 2 + 1] = py * scaleY;
+      } else {
+        uvs[vi * 2] = px * scaleX;
+        uvs[vi * 2 + 1] = py * scaleY;
+      }
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
 }
 
 function createJerseyBarrierGeometry(): THREE.BufferGeometry {
@@ -148,28 +208,17 @@ function createJerseyBarrierGeometry(): THREE.BufferGeometry {
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 1.0,
     bevelEnabled: true,
-    bevelThickness: 0.025,
-    bevelSize: 0.02,
+    bevelThickness: 0.02,
+    bevelSize: 0.018,
     bevelSegments: 2,
   });
   geo.translate(0, 0, -0.5);
   geo.rotateY(Math.PI / 2);
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * 0.55, uv.getY(i) * 0.92);
-  }
   geo.computeVertexNormals();
-  const indexed = mergeVertices(geo, 1e-4);
-  geo.dispose();
-  if (
-    indexed.index &&
-    indexed.attributes.position &&
-    indexed.attributes.normal &&
-    indexed.attributes.uv
-  ) {
-    indexed.computeTangents();
-  }
-  return indexed;
+  applyBoxProjectedUvs(geo, 1.0, 1.0, 0.6);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 function createCompoundWallGeometry(): THREE.BufferGeometry {
@@ -192,28 +241,17 @@ function createCompoundWallGeometry(): THREE.BufferGeometry {
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 1.0,
     bevelEnabled: true,
-    bevelThickness: 0.015,
-    bevelSize: 0.015,
+    bevelThickness: 0.014,
+    bevelSize: 0.014,
     bevelSegments: 1,
   });
   geo.translate(0, 0, -0.5);
   geo.rotateY(Math.PI / 2);
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) {
-    uv.setXY(i, uv.getX(i) * 0.6, uv.getY(i) * 0.85);
-  }
   geo.computeVertexNormals();
-  const indexed = mergeVertices(geo, 1e-4);
-  geo.dispose();
-  if (
-    indexed.index &&
-    indexed.attributes.position &&
-    indexed.attributes.normal &&
-    indexed.attributes.uv
-  ) {
-    indexed.computeTangents();
-  }
-  return indexed;
+  applyBoxProjectedUvs(geo, 1.0, 1.0, 0.5);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 function createLayeredBoughGeometry(
@@ -255,12 +293,17 @@ function createLayeredBoughGeometry(
       const hw = halfW * wScale;
       const base = positions.length / 3;
 
+      const nLen = Math.hypot(cosA * 0.30, 0.91, sinA * 0.30);
+      const nx = (cosA * 0.30) / nLen;
+      const ny = 0.91 / nLen;
+      const nz = (sinA * 0.30) / nLen;
+
       const pushVert = (rad: number, side: number, y: number, u: number, v: number) => {
         const vx = cosA * rad + perpX * side * hw;
         const vz = sinA * rad + perpZ * side * hw;
         const vy = y + Math.abs(side) * tiltY + side * roll;
         positions.push(vx, vy, vz);
-        normals.push(cosA * 0.28, 0.92, sinA * 0.28);
+        normals.push(nx, ny, nz);
         uvs.push(u, v);
       };
 
@@ -278,12 +321,35 @@ function createLayeredBoughGeometry(
     }
   }
 
+  // Upright top-crown leader foliage cluster so bare trunk apex is naturally cloaked
+  if (radius < 1.95) {
+    const leaderCount = 3;
+    const crownW = radius * 0.62;
+    const crownBaseY = yOffset - 0.25;
+    const crownTopY = yOffset + 2.35;
+    for (let k = 0; k < leaderCount; k++) {
+      const ang = (k / leaderCount) * Math.PI + 0.18;
+      const lx = Math.cos(ang) * crownW;
+      const lz = Math.sin(ang) * crownW;
+      const base = positions.length / 3;
+      positions.push(
+        -lx, crownBaseY, -lz,
+        lx, crownBaseY, lz,
+        lx * 0.32, crownTopY, lz * 0.32,
+        -lx * 0.32, crownTopY, -lz * 0.32
+      );
+      normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+      uvs.push(0.05, 1.0, 0.95, 1.0, 0.85, 0.0, 0.15, 0.0);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
   return geo;
 }
 
@@ -331,7 +397,7 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({
       map: textures.stoneMasonry,
       normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.32, 0.32),
       roughness: 0.92,
       metalness: 0.04,
     })
@@ -339,27 +405,27 @@ export function buildHimachalLandmarks(
   const slateMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.slateRoof,
-      normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughness: 0.78,
-      metalness: 0.14,
+      bumpMap: textures.slateRoof,
+      bumpScale: 0.015,
+      roughness: 0.8,
+      metalness: 0.12,
     })
   );
   const cedarMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.cedarTimber,
       normalMap: textures.cedarNormal,
-      normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 0.84,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.86,
       metalness: 0.03,
     })
   );
   const pahadiHouseMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.pahadiWall,
-      normalMap: textures.stoneNormal,
-      normalScale: new THREE.Vector2(0.54, 0.54),
-      roughness: 0.86,
+      bumpMap: textures.pahadiWall,
+      bumpScale: 0.018,
+      roughness: 0.88,
       metalness: 0.04,
     })
   );
@@ -370,9 +436,9 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({
       map: textures.snowSurface,
       normalMap: textures.snowNormal,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughness: 0.74,
-      metalness: 0.05,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughness: 0.76,
+      metalness: 0.04,
     })
   );
   const windowGlassMat = trackMat(
@@ -423,13 +489,19 @@ export function buildHimachalLandmarks(
       p2.receiveShadow = true;
       parent.add(p1, p2);
     }
-    // Sill (0 .. 1.05m)
-    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.06, 1.05, wallT)), wallMat);
+    // Sill (0 .. 1.05m) - slightly inset from pillars to prevent coplanar Z-fighting seams
+    const sill = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.max(0.2, winW - 0.004), 1.05, Math.max(0.08, wallT - 0.004))),
+      wallMat
+    );
     sill.position.set(centerX, baseY + 1.05 / 2, localZ);
     sill.receiveShadow = true;
     // Lintel / header (2.38m .. floorH)
     const hdrH = Math.max(0.3, floorH - 2.38);
-    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.06, hdrH, wallT)), wallMat);
+    const header = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.max(0.2, winW - 0.004), hdrH, Math.max(0.08, wallT - 0.004))),
+      wallMat
+    );
     header.position.set(centerX, baseY + 2.38 + hdrH / 2, localZ);
     // Window frame trim sill + side jambs + slender top corner glass accent (center remains wide open for vaulting & firing)
     const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(winW + 0.14, 0.11, wallT + 0.14)), trimMat);
@@ -470,11 +542,17 @@ export function buildHimachalLandmarks(
       p2.receiveShadow = true;
       parent.add(p1, p2);
     }
-    const sill = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, 1.05, winD + 0.06)), wallMat);
+    const sill = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.max(0.08, wallT - 0.004), 1.05, Math.max(0.2, winD - 0.004))),
+      wallMat
+    );
     sill.position.set(localX, baseY + 1.05 / 2, centerZ);
     sill.receiveShadow = true;
     const hdrH = Math.max(0.3, floorH - 2.38);
-    const header = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT, hdrH, winD + 0.06)), wallMat);
+    const header = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(Math.max(0.08, wallT - 0.004), hdrH, Math.max(0.2, winD - 0.004))),
+      wallMat
+    );
     header.position.set(localX, baseY + 2.38 + hdrH / 2, centerZ);
     const sillTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(wallT + 0.14, 0.11, winD + 0.14)), trimMat);
     sillTrim.position.set(localX, baseY + 1.05, centerZ);
@@ -1466,13 +1544,13 @@ export function buildHimachalLandmarks(
   // 8. REALISTIC BOTANICAL DEODAR PINE TREES (Branch-Fan Alpha Cutout Clusters + Wind Sway)
   // =========================================================================
   const treeCount = trees.length;
-  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.76, 10.6, 10));
-  trunkGeo.translate(0, 5.3, 0);
+  const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.10, 0.72, 10.4, 10));
+  trunkGeo.translate(0, 5.2, 0);
   const trunkMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.pineBark,
       normalMap: textures.pineBarkNormal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
+      normalScale: new THREE.Vector2(0.34, 0.34),
       roughness: 0.94,
       metalness: 0.02,
     })
@@ -1480,15 +1558,15 @@ export function buildHimachalLandmarks(
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
 
   const boughCards = isLite ? 5 : 8;
-  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.5, 2.2, 4.7, boughCards));
-  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.6, 1.8, 7.1, boughCards));
-  const bough3Geo = trackGeo(createLayeredBoughGeometry(1.6, 1.3, 9.5, boughCards));
+  const bough1Geo = trackGeo(createLayeredBoughGeometry(3.75, 2.25, 4.35, boughCards));
+  const bough2Geo = trackGeo(createLayeredBoughGeometry(2.85, 1.85, 6.75, boughCards));
+  const bough3Geo = trackGeo(createLayeredBoughGeometry(1.82, 1.32, 9.05, boughCards));
 
   const windUniforms = { uWindTime: { value: 0 } };
   const foliageMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.pineBranchAlpha,
-      alphaTest: 0.34,
+      alphaTest: 0.38,
       side: THREE.DoubleSide,
       color: 0xffffff,
       roughness: 0.88,
@@ -1564,16 +1642,65 @@ export function buildHimachalLandmarks(
     if (allAppleTrees.length > 0) {
       const appleTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 2.6, 8));
       appleTrunkGeo.translate(0, 1.3, 0);
-      const appleCrownGeo = trackGeo(new THREE.IcosahedronGeometry(1.85, 1));
-      appleCrownGeo.scale(1.12, 0.86, 1.08);
+      const ws = 16;
+      const hs = 12;
+      const appleCrownGeo = trackGeo(new THREE.SphereGeometry(1.72, ws, hs));
+      const acPos = appleCrownGeo.attributes.position;
+      for (let i = 0; i < acPos.count; i++) {
+        const vx = acPos.getX(i);
+        const vy = acPos.getY(i);
+        const vz = acPos.getZ(i);
+        const lobe =
+          1 +
+          0.13 * Math.sin(vx * 1.65) * Math.cos(vz * 1.65) +
+          0.08 * Math.cos(vy * 2.15 + vx * 0.95) -
+          0.05 * Math.sin(vz * 2.35);
+        acPos.setXYZ(i, vx * lobe * 1.14, vy * lobe * 0.84, vz * lobe * 1.10);
+      }
+      acPos.needsUpdate = true;
+      appleCrownGeo.computeVertexNormals();
+      // Weld normals across sphere longitude seam so zero vertical shading line appears
+      const acNorm = appleCrownGeo.attributes.normal;
+      for (let iy = 0; iy <= hs; iy++) {
+        const a = iy * (ws + 1);
+        const b = a + ws;
+        if (iy === 0 || iy === hs) {
+          const py = iy === 0 ? 1 : -1;
+          for (let ix = 0; ix <= ws; ix++) {
+            acNorm.setXYZ(a + ix, 0, py, 0);
+          }
+        } else {
+          let sx = acNorm.getX(a) + acNorm.getX(b);
+          let sy = acNorm.getY(a) + acNorm.getY(b);
+          let sz = acNorm.getZ(a) + acNorm.getZ(b);
+          const sl = Math.hypot(sx, sy, sz) || 1;
+          sx /= sl;
+          sy /= sl;
+          sz /= sl;
+          acNorm.setXYZ(a, sx, sy, sz);
+          acNorm.setXYZ(b, sx, sy, sz);
+        }
+      }
+      acNorm.needsUpdate = true;
+      const acCols = new Float32Array(acPos.count * 3);
+      for (let i = 0; i < acPos.count; i++) {
+        const ny = acNorm.getY(i);
+        const ao = THREE.MathUtils.clamp(0.76 + ny * 0.24, 0.58, 1.04);
+        acCols[i * 3] = ao;
+        acCols[i * 3 + 1] = ao;
+        acCols[i * 3 + 2] = ao;
+      }
+      appleCrownGeo.setAttribute('color', new THREE.BufferAttribute(acCols, 3));
       appleCrownGeo.translate(0, 3.25, 0);
+      appleCrownGeo.computeBoundingSphere();
       const appleFruitGeo = trackGeo(new THREE.SphereGeometry(0.14, 7, 6));
 
       const appleCrownMat = trackMat(
         new THREE.MeshStandardMaterial({
           map: textures.appleCanopy,
-          roughness: 0.86,
-          metalness: 0.02,
+          vertexColors: true,
+          roughness: 0.88,
+          metalness: 0.01,
         })
       );
       const appleFruitMat = trackMat(
@@ -1666,8 +1793,12 @@ export function buildHimachalLandmarks(
       const nx = -Math.sin(ang);
       const nz = Math.cos(ang);
       const base = p * 4;
+      const gnLen = Math.hypot(nx * 0.16, 0.985, nz * 0.16);
+      const gnx = (nx * 0.16) / gnLen;
+      const gny = 0.985 / gnLen;
+      const gnz = (nz * 0.16) / gnLen;
       positions.push(-cx, 0, -cz, cx, 0, cz, cx, h, cz, -cx, h, -cz);
-      normals.push(nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz, nx, 0.35, nz);
+      normals.push(gnx, gny, gnz, gnx, gny, gnz, gnx, gny, gnz, gnx, gny, gnz);
       uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     });
@@ -1676,7 +1807,7 @@ export function buildHimachalLandmarks(
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
-    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
     return geo;
   };
 
@@ -1749,11 +1880,12 @@ export function buildHimachalLandmarks(
     new THREE.MeshStandardMaterial({
       map: textures.graniteRock,
       normalMap: textures.rockNormal,
-      normalScale: new THREE.Vector2(1.35, 1.35),
+      normalScale: new THREE.Vector2(0.32, 0.32),
       vertexColors: true,
       color: 0xffffff,
-      roughness: 0.90,
-      metalness: 0.08,
+      roughness: 0.92,
+      metalness: 0.04,
+      flatShading: false,
     })
   );
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
@@ -1768,29 +1900,25 @@ export function buildHimachalLandmarks(
   for (let i = 0; i < rocks.length; i++) {
     const rk = rocks[i];
     dummy.position.set(rk.x, rk.y, rk.z);
-    dummy.rotation.set(((rk.seed % 5) - 2) * 0.04, rk.rotY, ((rk.seed % 3) - 1) * 0.04);
-    dummy.scale.set(rk.scale * 1.12, rk.scale * 0.94, rk.scale);
+    dummy.rotation.set(0, rk.rotY, 0);
+    dummy.scale.setScalar(rk.scale);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
 
-    tint.setHSL(0.08, 0.08, 0.76 + (rk.seed % 5) * 0.05);
+    tint.setHSL(0.08, 0.06, 0.80 + (rk.seed % 5) * 0.045);
     rockInst.setColorAt(i, tint);
 
-    // Anchor two complementary wedge outcrops inside the boulder's collider perimeter for organic BGMI silhouette
-    for (let k = 0; k < 2; k++) {
+    // Two deterministic stepping-stone outcrops matching worldColliders 1:1
+    const outcrops = getRockOutcrops(rk);
+    for (let k = 0; k < outcrops.length; k++) {
+      const oc = outcrops[k];
       const idx = i * 2 + k;
-      const ang = rk.rotY + k * 2.35 + (rk.seed % 7) * 0.25;
-      const rad = rk.scale * (0.95 + k * 0.16);
-      const ox = rk.x + Math.cos(ang) * rad;
-      const oz = rk.z + Math.sin(ang) * rad;
-      const oy = groundHeightAt(ox, oz) - 0.18;
-      dummy.position.set(ox, oy, oz);
-      dummy.rotation.set(0.12 * (k === 0 ? 1 : -1), ang + 0.9, 0.10);
-      const oScale = rk.scale * (0.62 - k * 0.10);
-      dummy.scale.set(oScale * 1.18, oScale * 0.78, oScale);
+      dummy.position.set(oc.x, oc.y, oc.z);
+      dummy.rotation.set(0, oc.rotY, 0);
+      dummy.scale.setScalar(oc.scale);
       dummy.updateMatrix();
       outcropInst.setMatrixAt(idx, dummy.matrix);
-      tint.setHSL(0.08, 0.08, 0.68 + ((rk.seed + k) % 4) * 0.05);
+      tint.setHSL(0.08, 0.07, 0.72 + ((rk.seed + k) % 4) * 0.05);
       outcropInst.setColorAt(idx, tint);
     }
   }
@@ -1815,7 +1943,7 @@ export function buildHimachalLandmarks(
       new THREE.MeshStandardMaterial({
         map: textures.concreteBarrier,
         normalMap: textures.concreteNormal,
-        normalScale: new THREE.Vector2(0.85, 0.85),
+        normalScale: new THREE.Vector2(0.30, 0.30),
         roughness: 0.88,
         metalness: 0.08,
       })

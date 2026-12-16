@@ -284,7 +284,20 @@ class TacticalAudio {
       osc.stop(now + delay + dur + 0.02);
     };
 
-    if (emoteId === 'backflip_gun') {
+    if (emoteId === 'fire_attitude') {
+      playTone(130, 58, 0, 0.28, 'sawtooth', 0.14);
+      playTone(880, 1320, 0.16, 0.08, 'triangle', 0.11);
+      playTone(180, 72, 0.45, 0.24, 'sawtooth', 0.13);
+      playTone(540, 820, 0.72, 0.18, 'triangle', 0.12);
+    } else if (emoteId === 'disco_groove' || emoteId === 'victory_dance') {
+      const notes = [261.6, 329.6, 392.0, 523.2, 392.0, 659.2];
+      notes.forEach((n, idx) => {
+        playTone(n, n * 1.03, idx * 0.14, 0.12, idx % 2 === 0 ? 'triangle' : 'sine', 0.11);
+      });
+      playTone(110, 65, 0, 0.16, 'sine', 0.15);
+      playTone(110, 65, 0.28, 0.16, 'sine', 0.15);
+      playTone(110, 65, 0.56, 0.16, 'sine', 0.15);
+    } else if (emoteId === 'backflip_gun') {
       playTone(280, 740, 0, 0.24, 'triangle', 0.13);
       playTone(1080, 1420, 0.26, 0.08, 'square', 0.08);
       playTone(620, 980, 0.42, 0.16, 'sine', 0.11);

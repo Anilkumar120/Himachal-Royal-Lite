@@ -33,14 +33,19 @@ const OFFLINE_ASSETS = [
 export const PWAUpdateBanner: React.FC = () => {
   const [updateReady, setUpdateReady] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    const onRefresh = () => setUpdateReady(true);
+    const onRefresh = () => {
+      if (!dismissed) {
+        setUpdateReady(true);
+      }
+    };
     window.addEventListener('pwa-need-refresh', onRefresh);
     return () => window.removeEventListener('pwa-need-refresh', onRefresh);
-  }, []);
+  }, [dismissed]);
 
-  if (!updateReady) return null;
+  if (!updateReady || dismissed) return null;
 
   const applyUpdate = async () => {
     setUpdating(true);
@@ -57,8 +62,16 @@ export const PWAUpdateBanner: React.FC = () => {
     }
   };
 
+  const dismissBanner = () => {
+    setDismissed(true);
+    setUpdateReady(false);
+    import('../main.tsx')
+      .then((m) => m.dismissPendingUpdateBanner?.())
+      .catch(() => {});
+  };
+
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex max-w-xs items-center gap-3 rounded-xl border border-amber-400/80 bg-slate-950/95 px-3.5 py-2.5 text-xs text-slate-100 shadow-2xl sm:max-w-sm">
+    <div className="fixed bottom-4 right-4 z-[60] flex max-w-xs items-center gap-2.5 rounded-xl border border-amber-400/80 bg-slate-950/95 px-3 py-2 text-xs text-slate-100 shadow-2xl sm:max-w-sm">
       <RefreshCw className={`h-4 w-4 shrink-0 text-amber-400 ${updating ? 'animate-spin' : ''}`} />
       <div className="min-w-0 flex-1">
         <div className="font-extrabold uppercase tracking-wider text-amber-300">
@@ -75,6 +88,14 @@ export const PWAUpdateBanner: React.FC = () => {
         className="shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400 disabled:opacity-60"
       >
         {updating ? 'Updating...' : 'Update Now'}
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss update banner"
+        onClick={dismissBanner}
+        className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+      >
+        <X className="h-3.5 w-3.5" />
       </button>
     </div>
   );
@@ -191,8 +212,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
       </button>
 
       {showStoreModal && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/92 p-3 sm:p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="fixed inset-0 z-[75] flex items-center justify-center overflow-y-auto bg-slate-950/92 p-3 sm:p-4">
+          <div className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
             {/* Store-style App Banner */}
             <div className="flex items-start justify-between gap-3 border-b border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/35 p-4">
               <div className="flex items-center gap-3">
@@ -204,7 +225,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                     Himachal Royale Lite
                   </h3>
                   <div className="text-[11px] font-bold text-emerald-400">
-                    Pahadi Battlegrounds · Verified Web App
+                    Pahadi Battlegrounds · Standalone Mobile App
                   </div>
                   <div className="mt-1 flex items-center gap-3 text-[10px] font-bold text-slate-300">
                     <span className="flex items-center gap-0.5 text-amber-300">
@@ -216,7 +237,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                     <span>·</span>
                     <span className="flex items-center gap-0.5 text-emerald-300">
                       <ShieldCheck className="h-3 w-3" />
-                      v2.2.0
+                      v4.4
                     </span>
                   </div>
                 </div>
@@ -230,7 +251,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               </button>
             </div>
 
-            <div className="space-y-3.5 p-4 text-xs">
+            <div className="max-h-[75vh] space-y-3 overflow-y-auto p-4 text-xs">
               {/* Primary 1-Tap Install if browser supports it directly */}
               {isInstallable && (
                 <button
@@ -242,7 +263,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 text-sm font-black uppercase tracking-wider text-slate-950 shadow-lg hover:bg-emerald-400"
                 >
                   <Download className="h-4 w-4" />
-                  Install Directly Now
+                  Install Directly Now (Full-Screen App)
                 </button>
               )}
 
@@ -296,11 +317,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               {inIframe && (
                 <div className="rounded-xl border border-sky-500/45 bg-sky-950/40 p-3">
                   <div className="font-black uppercase tracking-wider text-sky-300">
-                    Step 1 · Open Standalone Full-Screen Tab
+                    Step 1 · Open Standalone App Link
                   </div>
                   <p className="mt-1 text-[11px] leading-snug text-slate-300">
-                    Browsers block app installation inside preview frames. Open in your mobile
-                    browser tab to unlock the 1-tap Play Store-style Install popup:
+                    Installing inside a preview frame saves a browser shortcut instead of an app.
+                    Open directly in mobile Chrome / Safari first:
                   </p>
                   <div className="mt-2.5 flex gap-2">
                     <a
@@ -328,26 +349,46 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </div>
               )}
 
-              {/* Android & iOS Home-Screen Install Steps */}
+              {/* Fix Chrome Browser Redirect + Play Store Android TWA Connection */}
               <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                 <div className="font-black uppercase tracking-wider text-slate-200">
-                  {isIOS ? 'iPhone / iPad (App Icon Setup)' : 'Android & Desktop App Icon Setup'}
+                  {isIOS
+                    ? 'iPhone / iPad Full-Screen App Setup'
+                    : 'Stop Opening in Browser · Full-Screen Android App'}
                 </div>
                 {isIOS ? (
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    1. Open the game link in <strong>Safari</strong>.<br />
-                    2. Tap the <strong>Share</strong> icon and choose{' '}
-                    <strong>Add to Home Screen</strong>.<br />
-                    3. Launch from your Home Screen just like an App Store game!
+                    1. Open the standalone link in <strong>Safari</strong>.<br />
+                    2. Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.<br />
+                    3. Launch from the icon to run full-screen without Safari bars.
                   </p>
                 ) : (
                   <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                    1. Open the standalone tab in <strong>Chrome / Edge</strong>.<br />
-                    2. Tap menu (<strong>⋮</strong>) → <strong>Install App</strong> /{' '}
-                    <strong>Add to Home Screen</strong>.<br />
-                    3. Creates a full-screen launcher icon on Android &amp; Desktop with auto-updates!
+                    1. If your home-screen icon opens Chrome with an address bar, remove that old shortcut.<br />
+                    2. Open this standalone URL in <strong>Chrome</strong>, tap menu (<strong>⋮</strong>) →{' '}
+                    <strong>Add to Home screen</strong> → choose <strong>Install</strong> (not &quot;Create shortcut&quot;).<br />
+                    3. Chrome installs a standalone Android app package with no browser bar.
                   </p>
                 )}
+              </div>
+
+              {/* Google Play Store (Android TWA) Connection Status */}
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-950/25 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-black uppercase tracking-wider text-emerald-300">
+                    Google Play Store Connection (TWA)
+                  </div>
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-300">
+                    assetlinks Ready
+                  </span>
+                </div>
+                <p className="mt-1 text-[10.5px] leading-relaxed text-slate-300">
+                  To publish on <strong>Google Play Store</strong>, package your live HTTPS URL (
+                  <span className="font-mono text-amber-300">{appUrl}</span>) using{' '}
+                  <strong>PWABuilder / Bubblewrap</strong> (Android TWA) and add your Play signing{' '}
+                  <span className="font-mono text-slate-200">ANDROID_SHA256_CERT_FINGERPRINTS</span>{' '}
+                  for full-screen verified Play Store launch.
+                </p>
               </div>
             </div>
           </div>

@@ -610,6 +610,21 @@ export const EmoteIcon: React.FC<{ emoteId: EmoteId; className?: string }> = ({
 }) => {
   const accent = EMOTE_CATALOG.find((e) => e.id === emoteId)?.accentHex ?? '#f59e0b';
   switch (emoteId) {
+    case 'fire_attitude':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <path d="M16 4 C20 9 23 13 21.5 18.5 C23.5 16.5 24 14 23.5 12 C26.5 16 26 24 16 27 C7 24 6.5 16 10.5 11.5 C10 14 11 16 12.5 17 C11.5 12 13.5 8 16 4 Z" fill={accent} fillOpacity="0.35" stroke={accent} strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M16 13 C18 16 18.5 19 16 22 C13.5 19 14 16 16 13 Z" fill="#fef08a" />
+        </svg>
+      );
+    case 'disco_groove':
+      return (
+        <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
+          <circle cx="16" cy="8" r="2.8" fill="#fdf2f8" stroke={accent} strokeWidth="1.5" />
+          <path d="M9 12 L15 14 L24 8 M16 14 L12 22 L9 27 M16 16 L21 21 L23 27" fill="none" stroke={accent} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="24" cy="8" r="2" fill="#f472b6" />
+        </svg>
+      );
     case 'backflip_gun':
       return (
         <svg viewBox="0 0 32 32" className={className} aria-hidden="true">

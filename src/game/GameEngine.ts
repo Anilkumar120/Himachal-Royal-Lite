@@ -3,7 +3,9 @@ import gsap from 'gsap';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AIRSTRIP_CENTER_X,
@@ -109,6 +111,7 @@ import {
   type PetRig,
 } from './characters.ts';
 import {
+  getCreatureGlbArchetype,
   GlbBotAnimator,
   GlbCharacterController,
   GlbPetAnimator,
@@ -128,7 +131,11 @@ import {
   type WorldDecorations,
 } from './landmarks.ts';
 import {
+  findClimbableWallAhead,
+  findOpenRescuePosition,
   findVaultableWindowAhead,
+  getClimbableSurfaceHeightAt,
+  getRockSurfaceHeightAt,
   hasLineOfSight as sharedHasLineOfSight,
   moveWithCollisions as sharedMoveWithCollisions,
   raycastWorldObstacle as sharedRaycastWorldObstacle,
@@ -212,6 +219,7 @@ export interface HudSnapshot {
   nearbyVehicle: VehicleState | null;
   nearbyDoor: { id: string; open: boolean } | null;
   canVaultWindow: boolean;
+  canClimbWall: boolean;
   vehicleSpeedKmh: number;
   vehicleGear: 'R' | 'N' | '1' | '2' | '3' | '4' | '5';
   vehicleSeatIndex: number;
@@ -312,6 +320,7 @@ interface DustPuff {
   maxLife: number;
   baseScale: number;
   maxOpacity: number;
+  active: boolean;
 }
 
 interface ActiveGrenade {
@@ -357,6 +366,9 @@ interface LocalBotState extends RemoteActorState {
   lastAttackerWeapon?: string;
   lastAttackerIsPlayer?: boolean;
   lastAttackerBot?: LocalBotState;
+  cachedEnemyId?: string | null;
+  cachedHasLos?: boolean;
+  cachedPlayerLos?: boolean;
 }
 
 interface PooledRigSlot {
@@ -364,6 +376,7 @@ interface PooledRigSlot {
   glbBot?: GlbBotAnimator | null;
   glbCreatureId?: CreatureId;
   glbOutfitSkin?: string;
+  lastGlbAppKey?: string;
   assignedActorId: string | null;
   curX: number;
   curY: number;
@@ -433,10 +446,124 @@ function isSoftwareRendererContext(gl: WebGLRenderingContext | WebGL2RenderingCo
   }
 }
 
+const BGMI_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uResolution: { value: new THREE.Vector2(1280, 720) },
+    uStyle: { value: 0 }, // 0=classic, 1=colorful, 2=realistic, 3=soft, 4=movie
+    uColorblind: { value: 0 }, // 0=normal, 1=deutan, 2=protan, 3=tritan
+    uBrightness: { value: 1.0 },
+    uVignette: { value: 0.1 },
+    uSharpen: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uResolution;
+    uniform float uStyle;
+    uniform float uColorblind;
+    uniform float uBrightness;
+    uniform float uVignette;
+    uniform float uSharpen;
+    varying vec2 vUv;
+
+    vec3 applyColorblind(vec3 c, float mode) {
+      if (mode < 0.5) return c;
+      if (mode < 1.5) {
+        // Deuteranopia-friendly contrast shift
+        return vec3(
+          c.r * 0.80 + c.g * 0.20,
+          c.r * 0.26 + c.g * 0.74,
+          c.b * 0.94 + c.g * 0.06
+        );
+      }
+      if (mode < 2.5) {
+        // Protanopia-friendly shift
+        return vec3(
+          c.r * 0.62 + c.g * 0.38,
+          c.r * 0.34 + c.g * 0.66,
+          c.b * 0.90 + c.r * 0.10
+        );
+      }
+      // Tritanopia-friendly shift
+      return vec3(
+        c.r * 0.95 + c.g * 0.05,
+        c.g * 0.62 + c.b * 0.38,
+        c.g * 0.34 + c.b * 0.66
+      );
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+
+      if (uSharpen > 0.001) {
+        vec2 px = 1.0 / max(uResolution, vec2(1.0));
+        vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+        vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
+        vec3 w = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+        vec3 blur = (n + s + e + w) * 0.25;
+        col = max(vec3(0.0), col + (col - blur) * uSharpen);
+      }
+
+      col *= uBrightness;
+
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      if (uStyle > 0.5 && uStyle < 1.5) {
+        // Colorful: BGMI vivid greens & skies
+        col = mix(vec3(luma), col, 1.24);
+        col = (col - 0.5) * 1.06 + 0.5;
+      } else if (uStyle >= 1.5 && uStyle < 2.5) {
+        // Realistic: grounded contrast + subtle cool shadow depth
+        col = mix(vec3(luma), col, 1.04);
+        col = col * col * (3.0 - 2.0 * col) * 0.22 + col * 0.78;
+        col += vec3(-0.008, 0.0, 0.012) * (1.0 - clamp(luma * 1.4, 0.0, 1.0));
+      } else if (uStyle >= 2.5 && uStyle < 3.5) {
+        // Soft: smooth highlight rolloff
+        col = mix(vec3(luma), col, 0.92);
+        col = (col - 0.5) * 0.94 + 0.505;
+      } else if (uStyle >= 3.5) {
+        // Movie: dramatic filmic split-tone
+        col = mix(vec3(luma), col, 1.08);
+        col = (col - 0.5) * 1.12 + 0.5;
+        col += mix(vec3(-0.012, 0.004, 0.018), vec3(0.022, 0.010, -0.008), clamp(luma, 0.0, 1.0));
+      } else {
+        // Classic: crisp tactical visibility
+        col = mix(vec3(luma), col, 1.07);
+        col = (col - 0.5) * 1.03 + 0.5;
+      }
+
+      col = applyColorblind(clamp(col, 0.0, 1.5), uColorblind);
+
+      if (uVignette > 0.001) {
+        vec2 dv = vUv - 0.5;
+        float vig = smoothstep(0.32, 0.95, dot(dv, dv));
+        col *= 1.0 - vig * uVignette;
+      }
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `,
+};
+
 export class GameEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private isSoftwareGl = false;
+  private isMobileDevice = false;
+  private adaptiveRenderScale = 1;
+  private adaptiveDisableBloom = false;
+  private lowFpsAccumSec = 0;
+  private highFpsAccumSec = 0;
+  private shadowFrameCounter = 0;
+  private lastWeatherKey = '';
   private contextLost = false;
   private loopTickFn: (() => void) | null = null;
   private settings: GameSettings;
@@ -444,7 +571,10 @@ export class GameEngine {
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
   private composerEnabled = false;
+  private currentShadowSize = 1536;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private textures!: ProceduralTextureSet;
@@ -475,6 +605,14 @@ export class GameEngine {
   private boardingStairTreads: THREE.Mesh[] = [];
   private lastBoardingAudioStage: 'none' | 'boarding' | 'takeoff' | 'jump_zone' = 'none';
   private skyDomeMesh: THREE.Mesh | null = null;
+  private distantMountainMesh: THREE.Mesh | null = null;
+  private distantMountainUniforms: {
+    uSunDir: { value: THREE.Vector3 };
+    uFogColor: { value: THREE.Color };
+    uNightMix: { value: number };
+    uOvercast: { value: number };
+    uTwilight: { value: number };
+  } | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private terrainMesh!: THREE.Mesh;
   private terrainHeights: Float32Array | null = null;
@@ -606,8 +744,16 @@ export class GameEngine {
   private elapsedSec = 0;
   private matchElapsedSec = 0;
   private suddenDeathTimerSec = 0;
+  private zoneClockSec = 0;
+  private zeroZoneTimerSec = 0;
+  private lastAliveCountTrack = 100;
+  private lastElimElapsedSec = 0;
+  private botAiTick = 0;
+  private radarSyncAccum = 0;
   private hudSyncAccum = 0;
   private netSyncAccum = 0;
+  private actorSepAccum = 0;
+  private dustPoolCursor = 0;
   private hitstopSec = 0;
   private cameraShake = 0;
   private outsideZoneAccum = 0;
@@ -830,13 +976,19 @@ export class GameEngine {
   private lastDoorToggleMs = 0;
   private pendingDoorLocks = new Map<string, { open: boolean; untilMs: number }>();
   private vaultState: {
+    kind?: 'window' | 'wall';
     startX: number;
     startY: number;
     startZ: number;
-    peakY: number;
+    entryX: number;
+    entryZ: number;
+    midExitX: number;
+    midExitZ: number;
+    sillCrossY: number;
     endX: number;
     endY: number;
     endZ: number;
+    isHighDrop: boolean;
     t: number;
     dur: number;
   } | null = null;
@@ -902,14 +1054,19 @@ export class GameEngine {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     const isWebDriver = typeof navigator !== 'undefined' && Boolean(navigator.webdriver);
+    this.isMobileDevice =
+      typeof window !== 'undefined' &&
+      (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
     const preferLite = this.settings.quality === 'lite' || isWebDriver;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !preferLite,
+      antialias: !preferLite && !this.isMobileDevice,
       powerPreference: isWebDriver ? 'default' : 'high-performance',
     });
     this.isSoftwareGl = isSoftwareRendererContext(this.renderer.getContext());
     const isLite = preferLite || this.isSoftwareGl;
+    const isCompactGpu = isLite || this.isMobileDevice;
     this.renderer.debug.onShaderError = (gl, program, vertexShader, fragmentShader) => {
       if (gl.isContextLost()) {
         this.contextLost = true;
@@ -937,14 +1094,19 @@ export class GameEngine {
     const initialMist = this.liveWeather.isNight ? 0x0b1526 : 0xb8cad8;
     const mistColor = new THREE.Color(initialMist);
     this.fogColorCur.copy(mistColor);
-    this.fogDensityCur = isLite ? 0.0014 : 0.00095;
+    this.fogDensityCur = isCompactGpu ? 0.00145 : 0.00095;
     this.scene.background = mistColor;
     this.scene.fog = new THREE.FogExp2(initialMist, this.fogDensityCur);
 
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, isLite ? 420 : 620);
+    const camFar = isCompactGpu ? 580 : 920;
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.25, camFar);
 
     // Atmospheric Sky Dome (Day/Night IST cycle, Stars, Moon, Golden Hour & Dynamic Weather Clouds)
-    const skyGeo = new THREE.SphereGeometry(520, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(
+      520,
+      isCompactGpu ? 20 : 32,
+      isCompactGpu ? 12 : 20
+    );
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -1084,6 +1246,8 @@ export class GameEngine {
     });
     this.skyDomeMesh = new THREE.Mesh(skyGeo, skyMat);
     this.skyDomeMesh.frustumCulled = false;
+    this.skyDomeMesh.renderOrder = -2;
+    this.skyDomeMesh.scale.setScalar((camFar * 0.94) / 520);
     this.scene.add(this.skyDomeMesh);
 
     // Studio-Grade PBR RoomEnvironment PMREM IBL on hardware WebGL (crisp reflections on cars, guns, X-Suits)
@@ -1102,26 +1266,27 @@ export class GameEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff0d6, 1.55);
     this.sunLight.position.set(120, 175, 95);
     this.sunLight.castShadow = !isLite && this.settings.shadowsEnabled;
-    const shadowSize = isLite ? 1024 : 1536;
+    const shadowSize = isCompactGpu ? 1024 : 1536;
+    this.currentShadowSize = shadowSize;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
-    this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 360;
-    const d = 68;
+    const d = this.isMobileDevice ? 52 : 68;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.syncSunShadowBias();
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    if (!isLite) {
+    if (!isCompactGpu) {
       this.muzzlePointLight = new THREE.PointLight(0xffb44c, 0, 16, 2);
       this.scene.add(this.muzzlePointLight);
     }
 
-    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+    this.textures = createProceduralTextures(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      isCompactGpu
+    );
     this.buildTerrain(isLite);
     this.decorations = buildHimachalLandmarks(
       this.scene,
@@ -1203,7 +1368,7 @@ export class GameEngine {
     );
     this.localRig.root.add(this.glbController.root);
     this.syncGlbLoadout();
-    void preloadAllGlbTemplates();
+    void preloadAllGlbTemplates(getCreatureGlbArchetype(this.localCreature));
     this.unsubGlbReady = onGlbTemplatesReady(() => {
       if (this.disposed) return;
       this.syncGlbLoadout();
@@ -1268,37 +1433,26 @@ export class GameEngine {
     innerEdge.rotation.x = -Math.PI / 2;
     innerEdge.position.y = 0.107;
 
-    // Mythic X-Suit Orbital Aura Ring + Rising VFX Particles
+    // Clean Titanium Pedestal Trim Accent (no glowing fire particles at feet)
     const auraMat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      color: 0x38bdf8,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.24,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const auraRing = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.18, 40), auraMat);
+    const auraRing = new THREE.Mesh(new THREE.RingGeometry(1.52, 1.56, 48), auraMat);
     auraRing.rotation.x = -Math.PI / 2;
-    auraRing.position.y = 0.11;
+    auraRing.position.y = 0.106;
     auraRing.visible = false;
 
-    const orbCount = 36;
-    const orbPos = new Float32Array(orbCount * 3);
-    for (let i = 0; i < orbCount; i++) {
-      const ang = (i / orbCount) * Math.PI * 2;
-      const rad = 0.75 + (i % 4) * 0.2;
-      orbPos[i * 3] = Math.cos(ang) * rad;
-      orbPos[i * 3 + 1] = 0.2 + ((i * 0.29) % 1.75);
-      orbPos[i * 3 + 2] = Math.sin(ang) * rad;
-    }
     const orbGeo = new THREE.BufferGeometry();
-    orbGeo.setAttribute('position', new THREE.BufferAttribute(orbPos, 3));
+    orbGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, -10, 0]), 3));
     const orbMat = new THREE.PointsMaterial({
-      color: 0xfef08a,
-      map: this.textures.vfxGlow,
-      size: 0.18,
+      color: 0x38bdf8,
+      size: 0.06,
       transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
+      opacity: 0,
       depthWrite: false,
     });
     const auraOrbs = new THREE.Points(orbGeo, orbMat);
@@ -1325,20 +1479,38 @@ export class GameEngine {
       color: 0xd1d5db,
       map: this.textures.graniteRock,
       normalMap: this.textures.rockNormal,
-      normalScale: new THREE.Vector2(1.1, 1.1),
+      normalScale: new THREE.Vector2(0.32, 0.32),
       roughness: 0.9,
       metalness: 0.06,
     });
-    const campStoneGeo = new THREE.IcosahedronGeometry(0.19, 1);
+    const campStoneWs = 10;
+    const campStoneHs = 8;
+    const campStoneGeo = new THREE.SphereGeometry(0.19, campStoneWs, campStoneHs);
     const campStonePos = campStoneGeo.attributes.position;
     for (let si = 0; si < campStonePos.count; si++) {
       const sx = campStonePos.getX(si);
       const sy = campStonePos.getY(si);
       const sz = campStonePos.getZ(si);
-      const crag = 1 + Math.sin(sx * 18 + sz * 14) * 0.16;
+      const crag = 1 + Math.sin(sx * 16 + sz * 12) * 0.12 + Math.cos(sy * 14 - sx * 10) * 0.06;
       campStonePos.setXYZ(si, sx * crag, (sy < -0.05 ? -0.05 + (sy + 0.05) * 0.25 : sy) * crag, sz * crag);
     }
+    campStonePos.needsUpdate = true;
     campStoneGeo.computeVertexNormals();
+    const csNorm = campStoneGeo.attributes.normal;
+    for (let iy = 1; iy < campStoneHs; iy++) {
+      const a = iy * (campStoneWs + 1);
+      const b = a + campStoneWs;
+      let nx = csNorm.getX(a) + csNorm.getX(b);
+      let ny = csNorm.getY(a) + csNorm.getY(b);
+      let nz = csNorm.getZ(a) + csNorm.getZ(b);
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+      csNorm.setXYZ(a, nx, ny, nz);
+      csNorm.setXYZ(b, nx, ny, nz);
+    }
+    csNorm.needsUpdate = true;
 
     // 1. Tactical Olive Mountain Ridge Tent (set back clear of right-side Missions UI)
     const tentGroup = new THREE.Group();
@@ -1362,9 +1534,9 @@ export class GameEngine {
     lantern.position.set(0.25, 1.28, 1.32);
     tentGroup.add(tentBody, tentPoleF, tentPoleB, lantern);
 
-    // 2. Stone-ringed Himalayan Campfire Pit + Flickering Warm Glow
+    // 2. Stone-ringed Himalayan Campfire Pit (positioned clear of squadmates on right flank)
     const fireGroup = new THREE.Group();
-    fireGroup.position.set(4.25, -0.04, 2.15);
+    fireGroup.position.set(5.4, -0.04, 3.1);
     for (let i = 0; i < 9; i++) {
       const a = (i / 9) * Math.PI * 2;
       const stone = new THREE.Mesh(campStoneGeo, campStoneMat);
@@ -1524,29 +1696,56 @@ export class GameEngine {
     }
 
     if (!this.isSoftwareGl) {
-      this.initPostProcessing(width, height);
-      // Pre-compile scene shaders once to eliminate runtime frame hitching
-      this.renderer.compile(this.scene, this.camera);
+      this.applyQualitySettings();
+      if (this.isMobileDevice) {
+        // Defer full shader pre-compile on mobile so the first lobby frame paints immediately
+        window.setTimeout(() => {
+          if (!this.disposed && !this.contextLost && !this.renderer.getContext().isContextLost()) {
+            try {
+              this.renderer.compile(this.scene, this.camera);
+            } catch {
+              // ignore deferred compile hiccup
+            }
+          }
+        }, 160);
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
     }
   }
 
   private initPostProcessing(width: number, height: number): void {
-    if (this.isSoftwareGl) return;
+    if (this.isSoftwareGl || this.composer) return;
     const composer = new EffectComposer(this.renderer);
-    composer.setPixelRatio(this.renderer.getPixelRatio());
+    const dpr = this.renderer.getPixelRatio();
+    composer.setPixelRatio(dpr);
     composer.setSize(width, height);
     composer.addPass(new RenderPass(this.scene, this.camera));
+
+    // Half-resolution bloom with high threshold (1.12) keeps boots/snow glow-free and cuts GPU fill-rate 4x
     const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      0.16,
-      0.3,
-      1.25
+      new THREE.Vector2(Math.max(1, width >> 1), Math.max(1, height >> 1)),
+      0.14,
+      0.32,
+      1.12
     );
     composer.addPass(bloomPass);
+
+    const gradePass = new ShaderPass(BGMI_GRADE_SHADER);
+    gradePass.uniforms.uResolution.value.set(width * dpr, height * dpr);
+    composer.addPass(gradePass);
+
     composer.addPass(new OutputPass());
+
+    const fxaaPass = new ShaderPass(FXAAShader);
+    fxaaPass.uniforms['resolution'].value.set(1 / Math.max(1, width * dpr), 1 / Math.max(1, height * dpr));
+    composer.addPass(fxaaPass);
+
     this.composer = composer;
     this.bloomPass = bloomPass;
-    this.composerEnabled = this.settings.quality === 'hd';
+    this.gradePass = gradePass;
+    this.fxaaPass = fxaaPass;
+    this.composerEnabled = true;
   }
 
   private initSnowSystem(isLite: boolean): void {
@@ -1754,6 +1953,13 @@ export class GameEngine {
       u.uCloudCoverage.value = THREE.MathUtils.clamp(w.cloudCoverPct / 100, isCloudy ? 0.58 : 0.16, 0.98);
       u.uTwilight.value = THREE.MathUtils.damp(u.uTwilight.value, targetTwilight, 1.8, dt);
       u.uLightning.value = this.lightningFlash;
+      if (this.distantMountainUniforms) {
+        this.distantMountainUniforms.uSunDir.value.copy(this.skyDirVec);
+        this.distantMountainUniforms.uFogColor.value.copy(this.fogColorCur);
+        this.distantMountainUniforms.uNightMix.value = this.nightMixCur;
+        this.distantMountainUniforms.uOvercast.value = this.overcastCur;
+        this.distantMountainUniforms.uTwilight.value = u.uTwilight.value;
+      }
     }
   }
 
@@ -1783,7 +1989,7 @@ export class GameEngine {
   }
 
   private buildTerrain(isLite: boolean): void {
-    const segs = isLite ? 96 : 156;
+    const segs = isLite ? 128 : 208;
     const size = this.terrainSize;
     this.terrainSegs = segs;
     const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -1792,6 +1998,12 @@ export class GameEngine {
     const pos = geo.attributes.position;
     this.terrainHeights = new Float32Array(pos.count);
     const colors = new Float32Array(pos.count * 3);
+    const cBank = new THREE.Color(0.36, 0.34, 0.29);
+    const cSouthMeadow = new THREE.Color(0.25, 0.34, 0.17);
+    const cCentralGrass = new THREE.Color(0.20, 0.31, 0.16);
+    const cNorthPine = new THREE.Color(0.16, 0.26, 0.15);
+    const cAlpineRock = new THREE.Color(0.34, 0.35, 0.36);
+    const cSnow = new THREE.Color(0.86, 0.89, 0.93);
     const col = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
@@ -1801,19 +2013,22 @@ export class GameEngine {
       pos.setY(i, y);
       this.terrainHeights[i] = y;
 
-      if (y < 0.85) {
-        col.setRGB(0.36, 0.34, 0.29);
-      } else if (y > 27 || (z < -115 && y > 18.2)) {
-        col.setRGB(0.84, 0.88, 0.92);
-      } else if (y > 22) {
-        col.setRGB(0.32, 0.33, 0.35);
-      } else if (z > 135 && y < 6) {
-        col.setRGB(0.24, 0.33, 0.18);
-      } else if (z < -80) {
-        col.setRGB(0.16, 0.27, 0.15);
-      } else {
-        col.setRGB(0.2, 0.31, 0.16);
-      }
+      // Smooth biome transitions with zero hard triangle-band color edges
+      const southT = THREE.MathUtils.smoothstep(z, 90, 175) * (1 - THREE.MathUtils.smoothstep(y, 3.5, 9.5));
+      const northT = THREE.MathUtils.smoothstep(-z, 45, 145);
+      col.copy(cCentralGrass).lerp(cSouthMeadow, southT).lerp(cNorthPine, northT);
+
+      const bankT = 1 - THREE.MathUtils.smoothstep(y, 0.2, 1.75);
+      col.lerp(cBank, bankT);
+
+      const rockStart = THREE.MathUtils.lerp(20.0, 14.5, northT);
+      const rockT = THREE.MathUtils.smoothstep(y, rockStart, rockStart + 5.5);
+      col.lerp(cAlpineRock, rockT);
+
+      const snowStart = THREE.MathUtils.lerp(25.0, 16.5, northT);
+      const snowT = THREE.MathUtils.smoothstep(y, snowStart, snowStart + 5.8);
+      col.lerp(cSnow, snowT);
+
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
       colors[i * 3 + 2] = col.b;
@@ -1826,11 +2041,11 @@ export class GameEngine {
       vertexColors: true,
       map: this.textures.terrainDetail,
       normalMap: this.textures.terrainNormal,
-      normalScale: new THREE.Vector2(0.72, 0.72),
-      roughness: 0.94,
-      metalness: 0.02,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.95,
+      metalness: 0.01,
     });
-    mat.customProgramCacheKey = () => 'himachal_terrain_v3';
+    mat.customProgramCacheKey = () => 'himachal_terrain_v4';
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = `varying vec3 vTerPos;\nvarying vec3 vTerNorm;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
@@ -1847,23 +2062,171 @@ export class GameEngine {
       ${shader.fragmentShader}`.replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        float macroA = terNoise(vTerPos.xz * 0.055);
-        float microGrit = terNoise(vTerPos.xz * 0.42);
-        float strata = terNoise(vec2(vTerPos.y * 1.6, (vTerPos.x + vTerPos.z) * 0.22));
-        vec3 soilTone = mix(vec3(0.78, 0.74, 0.66), vec3(1.06, 1.04, 0.96), macroA * 0.62 + microGrit * 0.22 + strata * 0.16);
-        diffuseColor.rgb *= soilTone;
-        // Wet darkened shoreline pebbles/silt near Beas river waterline
-        float wetBank = 1.0 - smoothstep(-0.2, 0.95, vTerPos.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.17, 0.15) * (0.85 + 0.3 * microGrit), wetBank * 0.68);
-        // Exposed granite cliff faces on steep slopes with natural strata
-        float slopeRock = smoothstep(0.84, 0.54, vTerNorm.y);
-        vec3 cliffCol = mix(vec3(0.22, 0.21, 0.20), vec3(0.39, 0.37, 0.35), strata * 0.65 + microGrit * 0.35);
-        diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeRock * 0.9);`
+        vec2 wp = vTerPos.xz;
+        mat2 rotT = mat2(0.8, 0.6, -0.6, 0.8);
+        float nBroad = terNoise(wp * 0.018);
+        float nMid = terNoise(rotT * wp * 0.065 + vec2(nBroad * 1.4, -nBroad * 1.1));
+        float nMicro = terNoise(rotT * wp * 0.34 + vec2(7.3, 2.9));
+        float fbmVal = nBroad * 0.52 + nMid * 0.32 + nMicro * 0.16;
+        vec3 warmSoil = vec3(0.84, 0.80, 0.72);
+        vec3 lushPatch = vec3(1.08, 1.07, 0.98);
+        diffuseColor.rgb *= mix(warmSoil, lushPatch, fbmVal);
+        // Subtle sunlit moss/clover modulation to erase tile repetition across wide fields
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.98, 0.84), smoothstep(0.60, 0.88, nBroad) * 0.35);
+        // Wet darkened shoreline pebbles & silt near Beas river waterline
+        float wetBank = 1.0 - smoothstep(-0.2, 1.05, vTerPos.y + (nMid - 0.5) * 0.45);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.19, 0.17) * (0.86 + 0.28 * nMicro), wetBank * 0.72);
+        // Smooth organic granite cliff faces on steep slopes (domain-warped, zero straight stripes)
+        float nY = normalize(vTerNorm).y;
+        float slopeRock = 1.0 - smoothstep(0.56, 0.86, nY + (nMid - 0.5) * 0.08);
+        float cliffTex = terNoise(vec2(vTerPos.y * 0.72 + nBroad * 2.8, (wp.x * 0.16 - wp.y * 0.13) + nMid * 2.1));
+        vec3 cliffCol = mix(vec3(0.24, 0.24, 0.25), vec3(0.42, 0.40, 0.38), cliffTex * 0.68 + nMicro * 0.32);
+        diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, slopeRock * 0.88);
+        // Natural snow ledges accumulating on high peaks and flatter north-facing alpine shoulders
+        float northPush = (1.0 - smoothstep(-145.0, 40.0, vTerPos.z)) * 6.8;
+        float snowLine = smoothstep(22.5, 30.2, vTerPos.y + (fbmVal - 0.5) * 6.2 + northPush);
+        float snowSlope = smoothstep(0.44, 0.80, nY);
+        vec3 snowCol = mix(vec3(0.84, 0.88, 0.93), vec3(0.96, 0.98, 1.0), nMicro);
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowLine * snowSlope * 0.88);`
       );
     };
     this.terrainMesh = new THREE.Mesh(geo, mat);
+    this.terrainMesh.castShadow = false;
     this.terrainMesh.receiveShadow = true;
     this.scene.add(this.terrainMesh);
+
+    // 360-degree seamless 2-layer snow-capped Himalayan panorama (per-pixel ridged FBM, zero polygon lines)
+    const mtnRadius = this.camera.far * 0.82;
+    const mtnHeight = mtnRadius * 1.1;
+    const mtnGeo = new THREE.CylinderGeometry(mtnRadius, mtnRadius, mtnHeight, isLite ? 72 : 120, 1, true);
+    this.distantMountainUniforms = {
+      uSunDir: { value: this.skyDirVec.clone() },
+      uFogColor: { value: this.fogColorCur.clone() },
+      uNightMix: { value: this.nightMixCur },
+      uOvercast: { value: this.overcastCur },
+      uTwilight: { value: 0.0 },
+    };
+    const mtnMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+      uniforms: this.distantMountainUniforms,
+      vertexShader: `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform vec3 uFogColor;
+        uniform float uNightMix;
+        uniform float uOvercast;
+        uniform float uTwilight;
+        varying vec3 vLocalPos;
+
+        float mHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float mNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mHash(i), mHash(i + vec2(1.0, 0.0)), f.x),
+            mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float ridgedFbm(vec2 p) {
+          float sum = 0.0;
+          float amp = 0.52;
+          float weight = 1.0;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            float n = 1.0 - abs(mNoise(p) * 2.0 - 1.0);
+            n = n * n * weight;
+            weight = clamp(n * 1.65, 0.25, 1.0);
+            sum += n * amp;
+            p = rot * p * 2.08 + vec2(5.2, 3.7);
+            amp *= 0.48;
+          }
+          return sum;
+        }
+        float farProfile(vec2 dXZ) {
+          float north = 1.0 - smoothstep(-0.78, 0.65, dXZ.y);
+          float base = 0.072 + north * 0.118;
+          float ridge = ridgedFbm(dXZ * 2.15 + vec2(3.1, 1.7));
+          return base + ridge * (0.105 + north * 0.095);
+        }
+        float midProfile(vec2 dXZ) {
+          float north = 1.0 - smoothstep(-0.78, 0.65, dXZ.y);
+          float base = 0.036 + north * 0.056;
+          float ridge = ridgedFbm(dXZ * 3.55 + vec2(-4.8, 6.2));
+          return base + ridge * (0.064 + north * 0.044);
+        }
+        void main() {
+          float rXZ = max(length(vLocalPos.xz), 0.001);
+          vec2 dXZ = vLocalPos.xz / rXZ;
+          float elev = (vLocalPos.y + rXZ * 0.28) / rXZ;
+
+          float farH = farProfile(dXZ);
+          float midH = midProfile(dXZ);
+          float topH = max(farH, midH);
+          if (elev > topH + 0.01) discard;
+
+          vec2 tanXZ = vec2(-dXZ.y, dXZ.x);
+          vec2 dEps = normalize(dXZ + tanXZ * 0.009);
+          float north = 1.0 - smoothstep(-0.78, 0.65, dXZ.y);
+          float dayScale = mix(1.0, 0.26, uNightMix);
+          vec3 sunTint = mix(vec3(1.0, 0.95, 0.86), vec3(1.0, 0.68, 0.44), uTwilight * (1.0 - uOvercast * 0.7));
+          sunTint = mix(sunTint, vec3(0.56, 0.68, 0.88), uNightMix);
+          vec3 shadowTint = mix(vec3(0.28, 0.37, 0.50), vec3(0.08, 0.12, 0.21), uNightMix);
+
+          // Far snow-capped Dhauladhar / Pir Panjal peaks
+          float farSlope = (farProfile(dEps) - farH) / 0.009;
+          vec3 nFar = normalize(vec3(-dXZ.x * 0.52 - tanXZ.x * farSlope * 0.85, 0.68, -dXZ.y * 0.52 - tanXZ.y * farSlope * 0.85));
+          float farLit = clamp(dot(nFar, normalize(uSunDir)) * 0.65 + 0.42, 0.0, 1.0) * (1.0 - uOvercast * 0.52);
+          float farDetail = mNoise(dXZ * 18.0 + vec2(elev * 24.0, 1.9));
+          vec3 farRock = mix(vec3(0.24, 0.27, 0.32), vec3(0.40, 0.42, 0.45), farDetail);
+          float snowMask = smoothstep(farH - 0.085 - north * 0.055, farH - 0.012, elev + (farDetail - 0.5) * 0.028);
+          snowMask = clamp(snowMask + smoothstep(0.55, 0.92, farDetail) * smoothstep(farH - 0.14, farH - 0.04, elev) * 0.42, 0.0, 1.0);
+          vec3 farAlbedo = mix(farRock, vec3(0.92, 0.95, 0.99), snowMask);
+          vec3 farCol = farAlbedo * mix(shadowTint, sunTint * dayScale, farLit);
+          float farValleyMist = 1.0 - smoothstep(0.02, farH * 0.72, elev);
+          farCol = mix(farCol, uFogColor, clamp(0.42 + farValleyMist * 0.36 + uOvercast * 0.16, 0.0, 0.92));
+
+          // Mid conifer-forested Himalayan foothills
+          float midSlope = (midProfile(dEps) - midH) / 0.009;
+          vec3 nMid = normalize(vec3(-dXZ.x * 0.56 - tanXZ.x * midSlope * 0.75, 0.72, -dXZ.y * 0.56 - tanXZ.y * midSlope * 0.75));
+          float midLit = clamp(dot(nMid, normalize(uSunDir)) * 0.62 + 0.40, 0.0, 1.0) * (1.0 - uOvercast * 0.55);
+          float midDetail = mNoise(dXZ * 26.0 + vec2(elev * 30.0, -3.4));
+          vec3 pineCol = mix(vec3(0.11, 0.18, 0.13), vec3(0.19, 0.27, 0.18), midDetail);
+          vec3 midRock = vec3(0.26, 0.28, 0.29);
+          vec3 midAlbedo = mix(pineCol, midRock, smoothstep(midH - 0.045, midH - 0.008, elev + (midDetail - 0.5) * 0.015) * (0.4 + north * 0.45));
+          float midSnow = smoothstep(midH - 0.024, midH - 0.002, elev + (midDetail - 0.5) * 0.012) * north * 0.65;
+          midAlbedo = mix(midAlbedo, vec3(0.86, 0.90, 0.95), midSnow);
+          vec3 midCol = midAlbedo * mix(shadowTint, sunTint * dayScale, midLit);
+          float midBaseMist = 1.0 - smoothstep(-0.01, 0.075, elev);
+          midCol = mix(midCol, uFogColor, clamp(0.24 + midBaseMist * 0.48 + uOvercast * 0.18, 0.0, 0.88));
+
+          float farAlpha = 1.0 - smoothstep(farH - 0.0025, farH + 0.0025, elev);
+          float midAlpha = 1.0 - smoothstep(midH - 0.0025, midH + 0.0025, elev);
+          vec3 col = mix(farCol, midCol, midAlpha);
+          float alpha = max(farAlpha, midAlpha);
+          col = mix(uFogColor, col, smoothstep(-0.08, 0.02, elev));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    this.distantMountainMesh = new THREE.Mesh(mtnGeo, mtnMat);
+    this.distantMountainMesh.frustumCulled = false;
+    this.distantMountainMesh.renderOrder = -1;
+    this.distantMountainMesh.position.set(0, mtnRadius * 0.27, 0);
+    this.scene.add(this.distantMountainMesh);
 
     const waterGeo = new THREE.PlaneGeometry(700, 700, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
@@ -1904,10 +2267,6 @@ export class GameEngine {
     gameAudio.voiceScale = Math.max(0, Math.min(1, next.audio.voiceVolume / 100));
     this.perspective = next.hudExtras.viewPerspective;
     this.activeScope = next.hudExtras.activeScope;
-    if (this.renderer) {
-      const bright = THREE.MathUtils.clamp(next.graphics.brightness / 100, 0.5, 1.5);
-      this.renderer.toneMappingExposure = 0.78 + bright * 0.22;
-    }
     this.applyQualitySettings();
     if (!this.settings.peekEnabled) {
       this.targetPeekLean = 0;
@@ -1919,18 +2278,68 @@ export class GameEngine {
     this.applyQualitySettings();
   }
 
+  public usesGpuPostProcessing(): boolean {
+    return !this.isSoftwareGl && this.composer !== null;
+  }
+
+  private syncSunShadowBias(): void {
+    if (!this.sunLight) return;
+    const half = this.sunLight.shadow.camera.right || 68;
+    const texelSize = (half * 2) / Math.max(256, this.currentShadowSize);
+    this.sunLight.shadow.camera.near = 35;
+    this.sunLight.shadow.camera.far = 310;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = Math.max(0.10, texelSize * 1.45);
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+  }
+
   private applyQualitySettings(): void {
-    const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
+    const tier =
+      this.settings.graphics?.tier ??
+      (this.settings.quality === 'lite'
+        ? 'smooth'
+        : this.settings.quality === 'balanced'
+        ? 'balanced'
+        : 'hd');
+    const style = this.settings.graphics?.style ?? 'classic';
+    const cbMode = this.settings.graphics?.colorblindMode ?? 'normal';
+    const aaMode = this.settings.graphics?.antiAliasing ?? '2x';
+    const bright = THREE.MathUtils.clamp((this.settings.graphics?.brightness ?? 100) / 100, 0.65, 1.5);
+    const isLite = tier === 'smooth' || this.settings.quality === 'lite' || this.isSoftwareGl;
     const renderMult = THREE.MathUtils.clamp((this.settings.graphics?.renderScale ?? 100) / 100, 0.65, 1);
-    const baseDpr = isLite
-      ? 1
-      : this.settings.quality === 'balanced'
-      ? Math.min(window.devicePixelRatio, 1.25)
-      : Math.min(window.devicePixelRatio, 1.75);
-    this.renderer.setPixelRatio(Math.max(0.75, baseDpr * renderMult));
+
+    const maxDpr = this.isMobileDevice
+      ? tier === 'uhd'
+        ? 1.6
+        : tier === 'hdr'
+        ? 1.45
+        : tier === 'hd'
+        ? 1.3
+        : tier === 'balanced'
+        ? 1.15
+        : 1.0
+      : tier === 'uhd'
+      ? 2.0
+      : tier === 'hdr'
+      ? 1.75
+      : tier === 'hd'
+      ? 1.5
+      : tier === 'balanced'
+      ? 1.25
+      : 1.0;
+    const baseDpr = isLite ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr);
+    const dpr = Math.max(0.7, baseDpr * renderMult * this.adaptiveRenderScale);
+    this.renderer.setPixelRatio(dpr);
+
     const shadowsOn = !isLite && this.settings.shadowsEnabled;
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Update shadow map every 2nd frame on mobile to halve GPU shadow pass cost
+    this.renderer.shadowMap.autoUpdate = !(this.isMobileDevice && shadowsOn);
+    if (shadowsOn) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
     if (this.scene) {
       if (this.scene.fog instanceof THREE.FogExp2) {
         this.scene.fog.color.copy(this.fogColorCur);
@@ -1938,18 +2347,117 @@ export class GameEngine {
       } else {
         this.scene.fog = new THREE.FogExp2(this.fogColorCur.getHex(), this.fogDensityCur);
       }
+      this.scene.environmentIntensity =
+        tier === 'uhd'
+          ? 1.25
+          : tier === 'hdr'
+          ? 1.15
+          : tier === 'hd'
+          ? 1.0
+          : tier === 'balanced'
+          ? 0.85
+          : 0.68;
     }
+
     if (this.sunLight) {
       this.sunLight.castShadow = shadowsOn;
+      const desiredShadowSize = isLite
+        ? 1024
+        : this.isMobileDevice
+        ? tier === 'uhd' || tier === 'hdr'
+          ? 1536
+          : 1024
+        : tier === 'uhd' || tier === 'hdr'
+        ? 2048
+        : tier === 'hd'
+        ? 1536
+        : 1024;
+      if (this.currentShadowSize !== desiredShadowSize) {
+        this.currentShadowSize = desiredShadowSize;
+        this.sunLight.shadow.mapSize.set(desiredShadowSize, desiredShadowSize);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
+      this.syncSunShadowBias();
     }
+
     this.glbController?.setCastShadow(shadowsOn);
-    this.composerEnabled = this.settings.quality === 'hd' && !this.isSoftwareGl && this.composer !== null;
+
+    const wantsComposer =
+      !this.isSoftwareGl &&
+      (this.isMobileDevice
+        ? tier === 'hd' || tier === 'hdr' || tier === 'uhd' || style !== 'classic' || cbMode !== 'normal'
+        : tier !== 'smooth' || style !== 'classic' || cbMode !== 'normal' || aaMode !== 'close');
+    if (wantsComposer && !this.composer && this.scene && this.camera && this.container) {
+      this.initPostProcessing(
+        Math.max(1, this.container.clientWidth),
+        Math.max(1, this.container.clientHeight)
+      );
+    }
+    const needsComposer = wantsComposer && this.composer !== null;
+    this.composerEnabled = needsComposer;
+
+    // Avoid double-applying brightness when GPU GradePass is active
+    this.renderer.toneMappingExposure = needsComposer
+      ? tier === 'uhd' || tier === 'hdr'
+        ? 1.04
+        : 0.98
+      : 0.78 + bright * 0.22;
+
+    if (this.bloomPass) {
+      this.bloomPass.enabled =
+        !isLite &&
+        !this.adaptiveDisableBloom &&
+        (tier === 'hd' || tier === 'hdr' || tier === 'uhd');
+      this.bloomPass.strength = tier === 'uhd' ? 0.2 : tier === 'hdr' ? 0.16 : 0.12;
+      this.bloomPass.radius = tier === 'uhd' ? 0.36 : 0.3;
+      this.bloomPass.threshold = 1.12;
+    }
+
+    if (this.gradePass) {
+      const styleIdx =
+        style === 'colorful'
+          ? 1
+          : style === 'realistic'
+          ? 2
+          : style === 'soft'
+          ? 3
+          : style === 'movie'
+          ? 4
+          : 0;
+      const cbIdx =
+        cbMode === 'deuteranopia'
+          ? 1
+          : cbMode === 'protanopia'
+          ? 2
+          : cbMode === 'tritanopia'
+          ? 3
+          : 0;
+      this.gradePass.uniforms.uStyle.value = styleIdx;
+      this.gradePass.uniforms.uColorblind.value = cbIdx;
+      this.gradePass.uniforms.uBrightness.value = bright;
+      this.gradePass.uniforms.uVignette.value =
+        style === 'movie' ? 0.2 : tier === 'hdr' || tier === 'uhd' ? 0.11 : 0.06;
+      this.gradePass.uniforms.uSharpen.value = 0.0;
+    }
+
+    if (this.fxaaPass) {
+      this.fxaaPass.enabled = !isLite && !this.adaptiveDisableBloom && aaMode !== 'close';
+    }
+
     if (this.composer && this.container) {
       const cw = Math.max(1, this.container.clientWidth);
       const ch = Math.max(1, this.container.clientHeight);
-      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setPixelRatio(dpr);
       this.composer.setSize(cw, ch);
-      this.bloomPass?.resolution.set(cw, ch);
+      this.bloomPass?.resolution.set(Math.max(1, cw >> 1), Math.max(1, ch >> 1));
+      this.gradePass?.uniforms.uResolution.value.set(cw * dpr, ch * dpr);
+      this.fxaaPass?.uniforms['resolution'].value.set(
+        1 / Math.max(1, cw * dpr),
+        1 / Math.max(1, ch * dpr)
+      );
     }
   }
 
@@ -2446,15 +2954,14 @@ export class GameEngine {
         : undefined;
     const outfitSpec = ALL_SKIN_CATALOG.find((s) => s.id === eq.outfit);
     const showAura = Boolean(xSpec) || outfitSpec?.rarity === 'Mythic' || outfitSpec?.rarity === 'Conqueror';
-    const auraColor = xSpec?.auraHex ?? outfitSpec?.accentHex ?? 0xfbbf24;
+    const auraColor = xSpec?.accentHex ?? outfitSpec?.accentHex ?? 0x38bdf8;
 
     if (this.lobbyAuraRing && this.lobbyAuraMat) {
       this.lobbyAuraRing.visible = showAura;
       this.lobbyAuraMat.color.setHex(auraColor);
     }
     if (this.lobbyAuraOrbs && this.lobbyAuraOrbsMat) {
-      this.lobbyAuraOrbs.visible = Boolean(xSpec);
-      this.lobbyAuraOrbsMat.color.setHex(auraColor);
+      this.lobbyAuraOrbs.visible = false;
     }
     if (this.lobbyGoldEdgeMat && showAura) {
       this.lobbyGoldEdgeMat.emissive.setHex(auraColor);
@@ -2618,9 +3125,14 @@ export class GameEngine {
   }
 
   private walkSurfaceHeightAt(x: number, z: number, currentY?: number): number {
-    const base = Math.max(this.getRenderedTerrainHeightAt(x, z), 0.1);
+    let y = Math.max(this.getRenderedTerrainHeightAt(x, z), 0.1);
     const padY = getFloorPadHeightAt(x, z, this.floorPads, currentY);
-    return padY !== null ? Math.max(base, padY) : base;
+    if (padY !== null && padY > y) y = padY;
+    const rockY = getRockSurfaceHeightAt(this.colliders, x, z, currentY);
+    if (rockY !== null && rockY > y) y = rockY;
+    const wallY = getClimbableSurfaceHeightAt(this.colliders, x, z, currentY);
+    if (wallY !== null && wallY > y) y = wallY;
+    return y;
   }
 
   public startMatch(params: {
@@ -2932,6 +3444,12 @@ export class GameEngine {
     this.lastLocalHealMs = 0;
     this.matchElapsedSec = 0;
     this.suddenDeathTimerSec = 0;
+    this.zoneClockSec = 0;
+    this.zeroZoneTimerSec = 0;
+    this.lastAliveCountTrack = isTdm ? 8 : 100;
+    this.lastElimElapsedSec = 0;
+    this.botAiTick = 0;
+    this.radarSyncAccum = 0;
     this.autoOpenedDoors.clear();
 
     for (const door of this.doors) {
@@ -2966,10 +3484,9 @@ export class GameEngine {
     this.activeEffects.forEach((e) => this.disposeGroupResources(e.group));
     this.activeEffects = [];
     this.dustPuffs.forEach((p) => {
-      this.scene.remove(p.sprite);
-      (p.sprite.material as THREE.Material).dispose();
+      p.active = false;
+      p.sprite.visible = false;
     });
-    this.dustPuffs = [];
     this.killWaves.forEach((w) => this.disposeGroupResources(w.group));
     this.killWaves = [];
     this.bloodPools.forEach((bp) => {
@@ -3033,12 +3550,16 @@ export class GameEngine {
       params.initialVehicles?.forEach((v) => this.upsertVehicle(v));
     }
 
+    this.resetMovementInputs(true);
+    this.vy = 0;
+    this.horizVx = 0;
+    this.horizVz = 0;
     this.mode = 'playing';
     this.syncGlbLoadout();
     this.emitHudNow();
   }
 
-  private resetMovementInputs(clearAutoSprint = true): void {
+  public resetMovementInputs(clearAutoSprint = true): void {
     this.heldKeys.clear();
     this.mouseDownLeft = false;
     this.mobileFiring = false;
@@ -3136,10 +3657,22 @@ export class GameEngine {
       entry = { rig, state: { ...v }, speed: 0, steer: 0, flyAltVel: 0 };
       this.vehicleMeshes.set(v.id, entry);
     } else if (v.id !== this.activeVehicleId) {
-      if (v.skinId && v.skinId !== entry.state.skinId) {
+      const cur = entry.state;
+      if (v.skinId && v.skinId !== cur.skinId) {
         entry.rig.setSkin(v.skinId);
       }
-      entry.state = { ...v };
+      if (
+        cur.x !== v.x ||
+        cur.y !== v.y ||
+        cur.z !== v.z ||
+        cur.yaw !== v.yaw ||
+        cur.hp !== v.hp ||
+        cur.fuel !== v.fuel ||
+        cur.driverId !== v.driverId ||
+        cur.skinId !== v.skinId
+      ) {
+        Object.assign(cur, v);
+      }
     }
   }
 
@@ -3649,6 +4182,7 @@ export class GameEngine {
   public syncDoorFromServer(doorId: string, open: boolean): void {
     const door = this.doorMap.get(doorId);
     if (!door) return;
+    if (door.open === open && !this.pendingDoorLocks.has(doorId)) return;
     const now = performance.now();
     const lock = this.pendingDoorLocks.get(doorId);
     if (lock) {
@@ -4134,8 +4668,25 @@ export class GameEngine {
     if (typeof snapshot.tdmRedScore === 'number') this.tdmRedScore = snapshot.tdmRedScore;
     if (snapshot.matchTierName) this.matchTierName = snapshot.matchTierName;
     this.matchPhase = snapshot.matchPhase;
-    this.phaseTimerSec = snapshot.phaseCountdownSec;
-    this.planeProgress = snapshot.planeProgress;
+    const phaseChanged = prevPhase !== snapshot.matchPhase;
+    if (phaseChanged) {
+      this.phaseTimerSec = snapshot.phaseCountdownSec;
+    } else if (this.matchPhase === 'boarding' || this.matchPhase === 'plane') {
+      const timerDiff = snapshot.phaseCountdownSec - this.phaseTimerSec;
+      if (Math.abs(timerDiff) > 0.35) {
+        this.phaseTimerSec += timerDiff * 0.25;
+      }
+    } else {
+      this.phaseTimerSec = snapshot.phaseCountdownSec;
+    }
+    if (phaseChanged || this.matchPhase !== 'plane') {
+      this.planeProgress = snapshot.planeProgress;
+    } else {
+      const progDiff = snapshot.planeProgress - this.planeProgress;
+      if (Math.abs(progDiff) > 0.01) {
+        this.planeProgress += progDiff * 0.22;
+      }
+    }
     this.planeStartX = snapshot.planeStartX;
     this.planeStartZ = snapshot.planeStartZ;
     this.planeEndX = snapshot.planeEndX;
@@ -4147,10 +4698,18 @@ export class GameEngine {
       endZ: snapshot.planeEndZ,
       yaw: snapshot.planeYaw,
     };
-    const netPlaneTr = evaluatePlaneTransform(this.planeRouteSpec, snapshot.planeProgress);
-    this.planeX = snapshot.planeX;
-    this.planeY = snapshot.planeY;
-    this.planeZ = snapshot.planeZ;
+    const netPlaneTr = evaluatePlaneTransform(this.planeRouteSpec, this.planeProgress);
+    if (phaseChanged) {
+      this.planeX = snapshot.planeX;
+      this.planeY = snapshot.planeY;
+      this.planeZ = snapshot.planeZ;
+      this.planeRenderX = snapshot.planeX;
+      this.planeRenderZ = snapshot.planeZ;
+    } else if (this.matchPhase !== 'boarding' && this.matchPhase !== 'plane') {
+      this.planeX = snapshot.planeX;
+      this.planeY = snapshot.planeY;
+      this.planeZ = snapshot.planeZ;
+    }
     this.planeYaw = snapshot.planeYaw;
     this.planePitch = netPlaneTr.pitch;
     this.planeRoll = netPlaneTr.roll;
@@ -4177,7 +4736,16 @@ export class GameEngine {
       this.syncAirDropsFromServer(snapshot.airdrops);
     }
     if (snapshot.weather) {
-      this.setWeather(snapshot.weather);
+      const w = snapshot.weather;
+      const wk = `${w.condition}|${w.isNight}|${w.temperatureC}|${w.district}|${w.istHour}|${w.istMinute}`;
+      if (
+        wk !== this.lastWeatherKey ||
+        this.liveWeather.district !== w.district ||
+        this.liveWeather.condition !== w.condition
+      ) {
+        this.lastWeatherKey = wk;
+        this.setWeather(w);
+      }
     }
     this.matchElapsedSec = snapshot.elapsedSec;
     this.aliveCount = snapshot.aliveCount;
@@ -4185,24 +4753,29 @@ export class GameEngine {
     this.remoteActors = snapshot.actors;
 
     snapshot.vehicles?.forEach((v) => this.upsertVehicle(v));
-    snapshot.doors?.forEach((ds) => this.syncDoorFromServer(ds.id, ds.open));
+    if (snapshot.doors && snapshot.doors.length > 0) {
+      for (let di = 0; di < snapshot.doors.length; di++) {
+        const ds = snapshot.doors[di];
+        this.syncDoorFromServer(ds.id, ds.open);
+      }
+    }
 
     const isTdmMode = this.modeVariant.startsWith('tdm_');
     const me = snapshot.actors.find((a) => a.id === this.localPlayerId);
-    if (!me && this.alive) {
-      if (isTdmMode && snapshot.phase !== 'ended') {
+    if (!me && this.alive && snapshot.phase !== 'ended') {
+      if (isTdmMode) {
         this.hp = 0;
         this.alive = false;
         this.knocked = false;
         this.tdmRespawnSec = 3.0;
-      } else if (!isTdmMode) {
+      } else {
         this.hp = 0;
         this.alive = false;
         this.mode = 'ended';
         this.callbacks.onMatchEnd(
           this.buildMatchEndResult(
             false,
-            snapshot.aliveCount + 1,
+            Math.max(2, snapshot.aliveCount + 1),
             snapshot.winnerName ?? 'Himachal Survivor',
             false,
             snapshot
@@ -4275,6 +4848,9 @@ export class GameEngine {
 
       if (snapshot.matchPhase === 'warmup') {
         this.localJumpedFromPlane = false;
+        if (prevPhase !== 'warmup') {
+          this.resetMovementInputs(true);
+        }
       }
       if (prevPhase !== 'plane' && snapshot.matchPhase === 'plane' && !this.localJumpedFromPlane && me.inPlane) {
         this.inPlane = true;
@@ -4319,21 +4895,32 @@ export class GameEngine {
 
     if (snapshot.phase === 'ended' && this.mode === 'playing') {
       const winner = snapshot.actors.find((a) => a.id === snapshot.winnerId);
+      const inWinningTeam = Boolean(
+        snapshot.winningTeam?.some((m) => m.id === this.localPlayerId)
+      );
       const teamWon = isTdmMode
         ? (this.localTeamId === 'team_player' ? this.tdmBlueScore >= this.tdmRedScore : this.tdmRedScore > this.tdmBlueScore)
         : winner
         ? winner.teamId === this.localTeamId
-        : false;
+        : inWinningTeam || (Boolean(me) && snapshot.aliveCount <= 1);
+      if (!me) {
+        this.hp = 0;
+        this.alive = false;
+      }
       this.mode = 'ended';
       const res = this.buildMatchEndResult(
         teamWon,
-        teamWon ? 1 : isTdmMode ? 2 : snapshot.aliveCount + 1,
+        teamWon ? 1 : isTdmMode ? 2 : Math.max(2, snapshot.aliveCount + (me ? 0 : 1)),
         snapshot.winnerName ?? this.localName,
         isTdmMode,
         snapshot
       );
       if (teamWon) {
-        this.showVictoryPodium(res.winningTeam ?? []);
+        try {
+          this.showVictoryPodium(res.winningTeam ?? []);
+        } catch (err) {
+          console.error('Victory podium skipped:', err);
+        }
       }
       this.callbacks.onMatchEnd(res);
     }
@@ -4435,35 +5022,53 @@ export class GameEngine {
     vy = 0.8,
     vz = 0
   ): void {
-    if (this.dustPuffs.length >= 72) {
-      const oldest = this.dustPuffs.shift();
-      if (oldest) {
-        this.scene.remove(oldest.sprite);
-        (oldest.sprite.material as THREE.Material).dispose();
-      }
+    const MAX_DUST_POOL = 48;
+    let slot: DustPuff | undefined = this.dustPuffs.find((d) => !d.active);
+    if (!slot && this.dustPuffs.length < MAX_DUST_POOL) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.textures.vfxSmoke,
+        color: tint,
+        transparent: true,
+        opacity: maxOpacity * 0.4,
+        depthWrite: false,
+        rotation: Math.random() * Math.PI * 2,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      this.scene.add(sprite);
+      slot = {
+        sprite,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        baseScale: 1,
+        maxOpacity: 0.4,
+        active: false,
+      };
+      this.dustPuffs.push(slot);
     }
-    const mat = new THREE.SpriteMaterial({
-      map: this.textures.vfxSmoke,
-      color: tint,
-      transparent: true,
-      opacity: maxOpacity * 0.4,
-      depthWrite: false,
-      rotation: Math.random() * Math.PI * 2,
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.position.set(x, y, z);
-    sprite.scale.set(baseScale * 0.45, baseScale * 0.45, 1);
-    this.scene.add(sprite);
-    this.dustPuffs.push({
-      sprite,
-      vx,
-      vy,
-      vz,
-      life,
-      maxLife: life,
-      baseScale,
-      maxOpacity,
-    });
+    if (!slot) {
+      slot = this.dustPuffs[this.dustPoolCursor % this.dustPuffs.length];
+      this.dustPoolCursor = (this.dustPoolCursor + 1) % this.dustPuffs.length;
+    }
+    const mat = slot.sprite.material as THREE.SpriteMaterial;
+    mat.blending = THREE.NormalBlending;
+    mat.color.setHex(tint);
+    mat.opacity = maxOpacity * 0.4;
+    mat.rotation = Math.random() * Math.PI * 2;
+    slot.sprite.position.set(x, y, z);
+    slot.sprite.scale.set(baseScale * 0.45, baseScale * 0.45, 1);
+    slot.sprite.visible = true;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.life = life;
+    slot.maxLife = life;
+    slot.baseScale = baseScale;
+    slot.maxOpacity = maxOpacity;
+    slot.active = true;
   }
 
   private spawnExplosionEffect(
@@ -4711,28 +5316,30 @@ export class GameEngine {
     this.killWaves.push({ group, core, ring, life: 0.55, maxLife: 0.55 });
   }
 
-  private spawnEmoteVfx(accentHex: string, x: number, y: number, z: number): void {
-    const colHex = Number.parseInt(accentHex.replace('#', ''), 16) || 0xf59e0b;
+  private spawnEmoteVfx(accentHex: string, x: number, y: number, z: number, emoteId?: EmoteId): void {
+    const rawHex = Number.parseInt(accentHex.replace('#', ''), 16) || 0x38bdf8;
+    const colHex = emoteId === 'fire_attitude' ? 0xfbbf24 : rawHex;
     const group = new THREE.Group();
-    group.position.set(x, y + 0.12, z);
+    group.position.set(x, y + 0.04, z);
     const core = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.textures.vfxGlow,
         color: colHex,
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.35,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    core.scale.set(1.2, 1.2, 1);
+    // Elevate chest-level emote flourish well above shoes so feet never look like they are on fire
+    core.position.y = 1.38;
+    core.scale.set(0.65, 0.65, 1);
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.28, 0.58, 24),
+      new THREE.RingGeometry(0.62, 0.69, 28),
       new THREE.MeshBasicMaterial({
         color: colHex,
         transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.28,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -4740,20 +5347,29 @@ export class GameEngine {
     ring.rotation.x = -Math.PI / 2;
     group.add(core, ring);
     this.scene.add(group);
-    this.killWaves.push({ group, core, ring, life: 0.65, maxLife: 0.65 });
+    this.killWaves.push({ group, core, ring, life: 0.55, maxLife: 0.55 });
 
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
+    const burstCount = emoteId === 'fire_attitude' || emoteId === 'disco_groove' ? 6 : 4;
+    for (let i = 0; i < burstCount; i++) {
+      const ang = (i / burstCount) * Math.PI * 2;
+      const puffTint =
+        emoteId === 'fire_attitude'
+          ? 0xfde047
+          : emoteId === 'disco_groove'
+          ? i % 2 === 0
+            ? 0xec4899
+            : 0x38bdf8
+          : colHex;
       this.spawnDustPuff(
-        x + Math.cos(ang) * 0.42,
-        y + 0.35 + (i % 2) * 0.35,
-        z + Math.sin(ang) * 0.42,
-        0.55,
-        0.75,
-        0.52,
-        colHex,
+        x + Math.cos(ang) * 0.52,
+        y + 1.28 + (i % 2) * 0.24,
+        z + Math.sin(ang) * 0.52,
+        0.26,
+        0.44,
+        0.34,
+        puffTint,
         Math.cos(ang) * 0.45,
-        1.15 + Math.random() * 0.45,
+        0.85 + Math.random() * 0.4,
         Math.sin(ang) * 0.45
       );
     }
@@ -4794,7 +5410,7 @@ export class GameEngine {
   public setMobileMove(x: number, z: number): void {
     const nx = Math.abs(x) < 0.05 ? 0 : THREE.MathUtils.clamp(x, -1, 1);
     const nz = Math.abs(z) < 0.05 ? 0 : THREE.MathUtils.clamp(z, -1, 1);
-    if (this.autoSprinting && (nz > 0.25 || Math.hypot(nx, nz) > 0.35)) {
+    if (this.autoSprinting && (nz > 0.12 || Math.hypot(nx, nz) > 0.22)) {
       this.autoSprinting = false;
     }
     this.mobileMoveX = nx;
@@ -4881,6 +5497,16 @@ export class GameEngine {
   }
 
   public toggleAutoSprint(): void {
+    if (
+      this.mode !== 'playing' ||
+      !this.alive ||
+      this.inPlane ||
+      this.matchPhase === 'boarding' ||
+      this.knocked
+    ) {
+      this.autoSprinting = false;
+      return;
+    }
     this.autoSprinting = !this.autoSprinting;
     gameAudio.playUiClick();
   }
@@ -4991,6 +5617,7 @@ export class GameEngine {
       this.reloadTimerMs = 0;
       this.scoped = false;
       this.syncGlbLoadout();
+      this.syncOnlineStateNow();
       gameAudio.playUiClick();
       this.emitHudNow();
       return;
@@ -5002,6 +5629,7 @@ export class GameEngine {
       this.reloadTimerMs = 0;
       this.scoped = false;
       this.syncGlbLoadout();
+      this.syncOnlineStateNow();
       this.emitHudNow();
       return;
     }
@@ -5017,6 +5645,7 @@ export class GameEngine {
       { drawDrop: 0, drawTilt: 0, duration: 0.28, ease: 'back.out(1.7)', overwrite: 'auto' }
     );
     this.syncGlbLoadout();
+    this.syncOnlineStateNow();
     gameAudio.playUiClick();
     this.emitHudNow();
   }
@@ -5286,8 +5915,10 @@ export class GameEngine {
     }
     const dirX = -Math.sin(this.yaw);
     const dirZ = -Math.cos(this.yaw);
-    let vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
-    if (!vaultTarget) {
+    let mvX = 0;
+    let mvZ = 0;
+    let hasMoveDir = false;
+    {
       let mf =
         (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp') ? 1 : 0) -
         (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown') ? 1 : 0);
@@ -5302,25 +5933,72 @@ export class GameEngine {
       if (mLen > 0.1) {
         const sinY = Math.sin(this.yaw);
         const cosY = Math.cos(this.yaw);
-        const mvX = (-sinY * mf + cosY * ms) / mLen;
-        const mvZ = (-cosY * mf - sinY * ms) / mLen;
-        vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, mvX, mvZ);
+        mvX = (-sinY * mf + cosY * ms) / mLen;
+        mvZ = (-cosY * mf - sinY * ms) / mLen;
+        hasMoveDir = true;
       }
+    }
+    let vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
+    if (!vaultTarget && hasMoveDir) {
+      vaultTarget = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, mvX, mvZ);
     }
     if (vaultTarget) {
       const endY = this.walkSurfaceHeightAt(vaultTarget.crossX, vaultTarget.crossZ, vaultTarget.crossY);
+      // Clear the visual wooden sill trim (sillY + 0.055) cleanly while keeping crouched head under the upper header (sillY + 1.255)
+      const sillCrossY = Math.max(vaultTarget.sillY + 0.15, Math.min(this.py + 0.35, vaultTarget.sillY + 0.24));
+      const climbDelta = sillCrossY - this.py;
+      const isHighDrop = vaultTarget.sillY - endY > 2.2;
       this.vaultState = {
+        kind: 'window',
         startX: this.px,
         startY: this.py,
         startZ: this.pz,
-        peakY: Math.max(this.py + 0.68, vaultTarget.crossY + 0.24),
+        entryX: vaultTarget.entryX,
+        entryZ: vaultTarget.entryZ,
+        midExitX: vaultTarget.midExitX,
+        midExitZ: vaultTarget.midExitZ,
+        sillCrossY,
         endX: vaultTarget.crossX,
         endY,
         endZ: vaultTarget.crossZ,
+        isHighDrop,
         t: 0,
-        dur: 0.38,
+        dur: climbDelta > 1.35 ? 0.54 : 0.46,
       };
       this.vy = 0;
+      this.slideTimerSec = 0;
+      this.syncOnlineStateNow();
+      gameAudio.playUiClick();
+      return;
+    }
+    let wallTarget = findClimbableWallAhead(this.colliders, this.px, this.py, this.pz, dirX, dirZ);
+    if (!wallTarget && hasMoveDir) {
+      wallTarget = findClimbableWallAhead(this.colliders, this.px, this.py, this.pz, mvX, mvZ);
+    }
+    if (wallTarget) {
+      const climbH = wallTarget.wallTopY - this.py;
+      this.vaultState = {
+        kind: 'wall',
+        startX: this.px,
+        startY: this.py,
+        startZ: this.pz,
+        entryX: wallTarget.entryX,
+        entryZ: wallTarget.entryZ,
+        midExitX: wallTarget.standX,
+        midExitZ: wallTarget.standZ,
+        sillCrossY: wallTarget.wallTopY + 0.14,
+        endX: wallTarget.standX,
+        endY: wallTarget.standY,
+        endZ: wallTarget.standZ,
+        isHighDrop: false,
+        t: 0,
+        dur: climbH > 1.65 ? 0.50 : climbH > 1.15 ? 0.42 : 0.34,
+      };
+      this.vy = 0;
+      this.groundVx = 0;
+      this.groundVz = 0;
+      this.slideTimerSec = 0;
+      this.syncOnlineStateNow();
       gameAudio.playUiClick();
       return;
     }
@@ -5416,18 +6094,19 @@ export class GameEngine {
     gameAudio.playEmote(spec.id);
     if (this.mode === 'title' && this.lobbyShowcaseGroup) {
       const sp = this.lobbyShowcaseGroup.position;
-      this.spawnEmoteVfx(spec.accentHex, sp.x, sp.y + 0.095, sp.z);
+      this.spawnEmoteVfx(spec.accentHex, sp.x, sp.y + 0.095, sp.z, spec.id);
     } else if (this.mode === 'playing') {
-      this.spawnEmoteVfx(spec.accentHex, this.px, this.py, this.pz);
+      this.spawnEmoteVfx(spec.accentHex, this.px, this.py, this.pz, spec.id);
     }
     if (this.mode === 'title' && this.lobbyPetRig) {
       this.lobbyPetAction =
         spec.id === 'victory_dance' ||
+        spec.id === 'disco_groove' ||
         spec.id === 'penguin_glide' ||
         spec.id === 'snowboard_shred' ||
         spec.id === 'champion_mvp'
           ? 'dance'
-          : spec.id === 'frost_crown'
+          : spec.id === 'frost_crown' || spec.id === 'fire_attitude'
           ? 'love'
           : 'jump';
       this.lobbyPetAnimUntil = this.elapsedSec + Math.min(2.6, spec.durationSec);
@@ -5982,7 +6661,7 @@ export class GameEngine {
     // Melee Attack: Fists (unarmed) or Knife
     if (!armed || armed === 'knife') {
       const meleeDmg = armed === 'knife' ? 65 : 28;
-      const meleeRange = armed === 'knife' ? 3.1 : 2.8;
+      const meleeRange = armed === 'knife' ? 3.2 : 2.9;
       const meleeLabel = armed === 'knife' ? 'Pahadi Knife' : 'Fists';
       this.fireCooldownMs = armed === 'knife' ? 390 : 420;
       this.triggerHaptic(24, 'shooting');
@@ -5995,17 +6674,33 @@ export class GameEngine {
       let bestDist = meleeRange;
       for (const a of enemyList) {
         if (!a.alive || a.inPlane || a.inVehicleId || a.teamId === this.localTeamId) continue;
-        const dist = Math.hypot(a.x - this.px, a.z - this.pz);
+        const visSlot = this.rigPool.find((s) => s.assignedActorId === a.id);
+        const ax = visSlot ? visSlot.curX : a.x;
+        const ay = visSlot ? visSlot.curY : a.y;
+        const az = visSlot ? visSlot.curZ : a.z;
+        const distRaw = Math.hypot(a.x - this.px, a.z - this.pz);
+        const distVis = Math.hypot(ax - this.px, az - this.pz);
+        const dist = Math.min(distRaw, distVis);
+        const dy = Math.abs(ay - this.py);
         if (
           dist <= bestDist &&
-          this.hasLineOfSight(
+          dy <= 2.4 &&
+          (this.hasLineOfSight(
             this.px,
             this.py + 1.25,
             this.pz,
-            a.x,
-            a.y + (a.knocked || a.posture === 'prone' ? 0.52 : 1.15),
-            a.z
-          )
+            ax,
+            ay + (a.knocked || a.posture === 'prone' ? 0.52 : 1.15),
+            az
+          ) ||
+            this.hasLineOfSight(
+              this.px,
+              this.py + 1.25,
+              this.pz,
+              a.x,
+              a.y + (a.knocked || a.posture === 'prone' ? 0.52 : 1.15),
+              a.z
+            ))
         ) {
           bestDist = dist;
           bestId = a.id;
@@ -6022,7 +6717,13 @@ export class GameEngine {
             this.damageOfflineBot(bot, meleeDmg, meleeLabel, false, true);
           }
         } else {
-          this.callbacks.sendWsMessage?.({ type: 'hit', targetId: bestId, headshot: false });
+          this.callbacks.sendWsMessage?.({
+            type: 'hit',
+            targetId: bestId,
+            headshot: false,
+            weapon: armed ?? 'knife',
+            melee: !armed,
+          });
         }
       }
       return;
@@ -6092,11 +6793,23 @@ export class GameEngine {
     let centerEnemyDist = centerObsDist;
     for (const a of enemyList) {
       if (!a.alive || a.inPlane || a.inVehicleId || a.teamId === this.localTeamId) continue;
-      _v3.set(a.x, a.y + (a.posture === 'prone' || a.knocked ? 0.38 : a.posture === 'crouch' ? 0.92 : 1.28), a.z);
-      const toT = _v1.copy(_v3).sub(_rayOrig);
-      const proj = toT.dot(_rayDir);
-      if (proj > obstacleMinT && proj < centerEnemyDist && toT.lengthSq() - proj * proj < 0.78 * 0.78) {
-        centerEnemyDist = proj;
+      const visSlot = this.rigPool.find((s) => s.assignedActorId === a.id);
+      const ax = visSlot ? visSlot.curX : a.x;
+      const ay = visSlot ? visSlot.curY : a.y;
+      const az = visSlot ? visSlot.curZ : a.z;
+      const testHeights =
+        a.posture === 'prone' || a.knocked
+          ? [0.35, 0.58]
+          : a.posture === 'crouch'
+          ? [0.55, 0.92, 1.24]
+          : [0.5, 0.95, 1.32, 1.64];
+      for (const hOff of testHeights) {
+        _v3.set(ax, ay + hOff, az);
+        const toT = _v1.copy(_v3).sub(_rayOrig);
+        const proj = toT.dot(_rayDir);
+        if (proj > obstacleMinT && proj < centerEnemyDist + 0.35 && toT.lengthSq() - proj * proj < 0.85 * 0.85) {
+          centerEnemyDist = proj;
+        }
       }
     }
     const aimPointX = _rayOrig.x + _rayDir.x * centerEnemyDist;
@@ -6145,13 +6858,19 @@ export class GameEngine {
       let isHeadshot = false;
       let hitDummy = false;
 
-      const bodyRadius = this.settings.basic.aimAssist ? 0.84 : 0.68;
-      const headRadius = this.settings.basic.aimAssist ? 0.5 : 0.4;
+      const bodyRadius = this.settings.basic.aimAssist ? 0.92 : 0.74;
+      const headRadius = this.settings.basic.aimAssist ? 0.56 : 0.44;
       const bodyConeSq = bodyRadius * bodyRadius;
       const headConeSq = headRadius * headRadius;
 
       for (const a of enemyList) {
         if (!a.alive || a.inPlane || a.inVehicleId || a.teamId === this.localTeamId) continue;
+        const visSlot = this.rigPool.find((s) => s.assignedActorId === a.id);
+        const visX = visSlot ? visSlot.curX : a.x;
+        const visY = visSlot ? visSlot.curY : a.y;
+        const visZ = visSlot ? visSlot.curZ : a.z;
+        const hasVisDelta = Math.hypot(visX - a.x, visY - a.y, visZ - a.z) > 0.06;
+
         const sphereHeights: Array<{ h: number; isHead: boolean }> =
           a.knocked || a.posture === 'prone'
             ? [
@@ -6171,27 +6890,41 @@ export class GameEngine {
                 { h: 1.64, isHead: true },
               ];
 
-        for (const sh of sphereHeights) {
-          _v3.set(a.x, a.y + sh.h, a.z);
-          const toTarget = _v1.copy(_v3).sub(_rayOrig);
-          const proj = toTarget.dot(_rayDir);
-          if (proj < targetMinT || proj > hitDist) continue;
-          const closestSq = toTarget.lengthSq() - proj * proj;
-          const maxSq = sh.isHead ? headConeSq : bodyConeSq;
-          if (closestSq < maxSq) {
-            const candX = _rayOrig.x + _rayDir.x * proj;
-            const candY = _rayOrig.y + _rayDir.y * proj;
-            const candZ = _rayOrig.z + _rayDir.z * proj;
-            const hasEyeLos =
-              this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, a.x, a.y + sh.h, a.z) ||
-              this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, candX, candY, candZ);
-            if (!hasEyeLos) {
-              continue;
+        const posCount = hasVisDelta ? 2 : 1;
+        for (let pi = 0; pi < posCount; pi++) {
+          const tx = pi === 0 ? visX : a.x;
+          const ty = pi === 0 ? visY : a.y;
+          const tz = pi === 0 ? visZ : a.z;
+          for (const sh of sphereHeights) {
+            _v3.set(tx, ty + sh.h, tz);
+            const toTarget = _v1.copy(_v3).sub(_rayOrig);
+            const proj = toTarget.dot(_rayDir);
+            if (proj < targetMinT || proj > hitDist + 0.35) continue;
+            const closestSq = toTarget.lengthSq() - proj * proj;
+            const maxSq = sh.isHead ? headConeSq : bodyConeSq;
+            if (closestSq < maxSq) {
+              const candX = _rayOrig.x + _rayDir.x * proj;
+              const candY = _rayOrig.y + _rayDir.y * proj;
+              const candZ = _rayOrig.z + _rayDir.z * proj;
+              const hasEyeLos =
+                this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, tx, ty + sh.h, tz) ||
+                this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, candX, candY, candZ) ||
+                this.hasLineOfSight(
+                  playerEyeX,
+                  playerEyeY,
+                  playerEyeZ,
+                  tx,
+                  ty + (a.knocked || a.posture === 'prone' ? 0.6 : 1.66),
+                  tz
+                );
+              if (!hasEyeLos) {
+                continue;
+              }
+              hitDist = proj;
+              hitId = a.id;
+              hitPoint.set(candX, candY, candZ);
+              isHeadshot = sh.isHead;
             }
-            hitDist = proj;
-            hitId = a.id;
-            hitPoint.set(candX, candY, candZ);
-            isHeadshot = sh.isHead;
           }
         }
       }
@@ -6330,11 +7063,33 @@ export class GameEngine {
               targetId: hitId,
               headshot: isHeadshot,
               distanceM: Math.round(targetDist),
+              weapon: armed,
             });
           }
         }
       }
     }
+  }
+
+  private syncOnlineStateNow(): void {
+    if (this.isOffline) return;
+    this.netSyncAccum = 0;
+    this.callbacks.sendWsMessage?.({
+      type: 'state',
+      x: this.px,
+      y: this.py,
+      z: this.pz,
+      yaw: this.yaw + Math.PI,
+      peekLean: this.peekLean,
+      freefalling: this.freefalling,
+      parachuting: this.parachuting,
+      inPlane: this.inPlane,
+      posture: this.posture,
+      vaulting: this.vaultState !== null,
+      inVehicleId: this.activeVehicleId,
+      weapon: this.getArmedWeapon() ?? 'knife',
+      activeEmote: this.activeEmote,
+    });
   }
 
   private syncOnlineGear(): void {
@@ -6463,9 +7218,10 @@ export class GameEngine {
     }
 
     if (!this.modeVariant.startsWith('tdm_')) {
-      const anyStandingInTeam = this.offlineBots.some(
-        (m) => m.alive && !m.knocked && m.teamId === bot.teamId
-      );
+      const localStanding = bot.teamId === this.localTeamId && this.alive && !this.knocked;
+      const anyStandingInTeam =
+        localStanding ||
+        this.offlineBots.some((m) => m.alive && !m.knocked && m.teamId === bot.teamId);
       if (!anyStandingInTeam) {
         this.offlineBots.forEach((m) => {
           if (m.alive && m.teamId === bot.teamId && m.knocked) {
@@ -6474,6 +7230,19 @@ export class GameEngine {
             this.spawnOfflineDeathBox(m);
           }
         });
+        if (bot.teamId === this.localTeamId && this.alive && this.knocked) {
+          this.alive = false;
+          this.knocked = false;
+          this.hp = 0;
+          if (this.mode === 'playing') {
+            this.mode = 'ended';
+            const remainingAlive = this.offlineBots.filter((m) => m.alive).length + 1;
+            this.callbacks.onMatchEnd(
+              this.buildMatchEndResult(false, Math.max(2, remainingAlive), attackerBot?.name ?? weaponName, false)
+            );
+            return;
+          }
+        }
       }
     }
 
@@ -6798,35 +7567,46 @@ export class GameEngine {
           }
         }
       }
-      for (let i = 0; i < n; i++) {
-        const a = bots[i];
-        if (!a.alive || a.inPlane || a.freefalling || a.parachuting || a.inVehicleId) continue;
-        for (let j = i + 1; j < n; j++) {
-          const b = bots[j];
-          if (!b.alive || b.inPlane || b.freefalling || b.parachuting || b.inVehicleId) continue;
-          if (Math.abs(a.y - b.y) > 1.7) continue;
-          let dx = a.x - b.x;
-          let dz = a.z - b.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq >= minDistSq) continue;
-          const d = Math.sqrt(dSq);
-          if (d < 0.001) {
-            dx = Math.cos((i + j) * 1.3);
-            dz = Math.sin((i + j) * 1.3);
-          } else {
-            dx /= d;
-            dz /= d;
+      this.actorSepAccum += 0.016;
+      const runBotVsBot = this.actorSepAccum >= 0.1;
+      if (runBotVsBot) {
+        this.actorSepAccum = 0;
+      }
+      if (runBotVsBot) {
+        for (let i = 0; i < n; i++) {
+          const a = bots[i];
+          if (!a.alive || a.inPlane || a.freefalling || a.parachuting || a.inVehicleId) continue;
+          for (let j = i + 1; j < n; j++) {
+            const b = bots[j];
+            if (!b.alive || b.inPlane || b.freefalling || b.parachuting || b.inVehicleId) continue;
+            if (Math.abs(a.y - b.y) > 1.7) continue;
+            let dx = a.x - b.x;
+            let dz = a.z - b.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq >= minDistSq) continue;
+            const d = Math.sqrt(dSq);
+            if (d < 0.001) {
+              dx = Math.cos((i + j) * 1.3);
+              dz = Math.sin((i + j) * 1.3);
+            } else {
+              dx /= d;
+              dz /= d;
+            }
+            const push = (minDist - d) * 0.5;
+            const aSafe = this.resolveEntityCollisions(a.x + dx * push, a.z + dz * push, a.y, 0.54);
+            a.x = aSafe.x;
+            a.z = aSafe.z;
+            const bSafe = this.resolveEntityCollisions(b.x - dx * push, b.z - dz * push, b.y, 0.54);
+            b.x = bSafe.x;
+            b.z = bSafe.z;
           }
-          const push = (minDist - d) * 0.5;
-          const aSafe = this.resolveEntityCollisions(a.x + dx * push, a.z + dz * push, a.y, 0.54);
-          a.x = aSafe.x;
-          a.z = aSafe.z;
-          const bSafe = this.resolveEntityCollisions(b.x - dx * push, b.z - dz * push, b.y, 0.54);
-          b.x = bSafe.x;
-          b.z = bSafe.z;
         }
       }
     } else if (playerStanding) {
+      const playerIdleNow =
+        this.matchPhase === 'warmup' ||
+        Math.hypot(this.groundVx, this.groundVz) < 0.35;
+      if (playerIdleNow) return;
       for (let i = 0; i < this.remoteActors.length; i++) {
         const ra = this.remoteActors[i];
         if (!ra.alive || ra.inPlane || ra.freefalling || ra.parachuting || ra.inVehicleId) continue;
@@ -6856,6 +7636,7 @@ export class GameEngine {
       this.aliveCount = this.offlineBots.filter((b) => b.alive).length + (this.alive ? 1 : 0);
       return;
     }
+    if (this.mode !== 'playing') return;
     const livingBots = this.offlineBots.filter((b) => b.alive);
     this.aliveCount = livingBots.length + (this.alive ? 1 : 0);
     const livingTeams = new Set(livingBots.map((b) => b.teamId));
@@ -6864,33 +7645,49 @@ export class GameEngine {
     if (this.alive && livingTeams.size <= 1) {
       this.mode = 'ended';
       const res = this.buildMatchEndResult(true, 1, this.localName, false);
-      this.showVictoryPodium(res.winningTeam ?? []);
+      try {
+        this.showVictoryPodium(res.winningTeam ?? []);
+      } catch (err) {
+        console.error('Victory podium skipped:', err);
+      }
       this.callbacks.onMatchEnd(res);
       return;
     }
 
-    // Hard Sudden-Death Finale Guarantee: if clock exceeds 840s + 12s grace, deterministically resolve by survival score
-    if (this.suddenDeathTimerSec >= 12 && this.mode === 'playing') {
+    if (!this.alive) {
+      this.mode = 'ended';
+      const survivor = livingBots[0];
+      const placement = Math.max(2, this.aliveCount + 1);
+      this.callbacks.onMatchEnd(
+        this.buildMatchEndResult(false, placement, survivor?.name ?? 'Himachal Survivor', false)
+      );
+      return;
+    }
+
+    // Hard Sudden-Death Finale Guarantee: resolve cleanly after 0m final storm (14s) or max duration (852s)
+    if (this.suddenDeathTimerSec >= 12 || this.zeroZoneTimerSec >= 14) {
       const candidates = livingBots.map((b) => ({
         teamId: b.teamId,
         name: b.name,
         score: (b.knocked ? 0 : 1000) + b.hp * 2 + b.kills * 120 - Math.hypot(b.x - this.zoneX, b.z - this.zoneZ),
       }));
-      if (this.alive) {
-        candidates.push({
-          teamId: this.localTeamId,
-          name: this.localName,
-          score: (this.knocked ? 0 : 1000) + this.hp * 2 + this.kills * 120 - Math.hypot(this.px - this.zoneX, this.pz - this.zoneZ),
-        });
-      }
+      candidates.push({
+        teamId: this.localTeamId,
+        name: this.localName,
+        score: (this.knocked ? 0 : 1000) + this.hp * 2 + this.kills * 120 - Math.hypot(this.px - this.zoneX, this.pz - this.zoneZ),
+      });
       candidates.sort((a, b) => b.score - a.score);
       const best = candidates[0];
-      const won = Boolean(this.alive && (!best || best.teamId === this.localTeamId));
+      const won = Boolean(!best || best.teamId === this.localTeamId);
       const placement = won ? 1 : Math.max(2, Math.min(this.aliveCount, livingTeams.size));
       this.mode = 'ended';
       const res = this.buildMatchEndResult(won, placement, best?.name ?? this.localName, false);
       if (won) {
-        this.showVictoryPodium(res.winningTeam ?? []);
+        try {
+          this.showVictoryPodium(res.winningTeam ?? []);
+        } catch (err) {
+          console.error('Victory podium skipped:', err);
+        }
       }
       this.callbacks.onMatchEnd(res);
     }
@@ -7370,9 +8167,24 @@ export class GameEngine {
     }
 
     this._nearestSortBuf.sort((a, b) => a.distSq - b.distSq);
-    const limit = Math.min(MAX_ACTIVE_RIGS, this._nearestSortBuf.length);
+    const rigCap = this.isMobileDevice
+      ? this.settings.quality === 'lite' || this.isSoftwareGl
+        ? 8
+        : this.settings.quality === 'balanced'
+        ? 10
+        : 14
+      : this.settings.quality === 'lite' || this.isSoftwareGl
+      ? 10
+      : this.settings.quality === 'balanced'
+      ? 14
+      : Math.min(18, MAX_ACTIVE_RIGS);
+    const glbBotCap = this.isMobileDevice ? 6 : 12;
+    const maxVisDist = this.aliveCount <= 12 ? 380 : this.isMobileDevice ? 165 : 220;
+    const maxVisDistSq = maxVisDist * maxVisDist;
+    const limit = Math.min(rigCap, this._nearestSortBuf.length);
     this._activeRigIdsNow.clear();
     for (let i = 0; i < limit; i++) {
+      if (this._nearestSortBuf[i].distSq > maxVisDistSq) break;
       this._activeRigIdsNow.add(this._nearestSortBuf[i].actor.id);
     }
 
@@ -7383,12 +8195,14 @@ export class GameEngine {
       }
     }
 
+    let glbSpawnBudget = 1;
     for (let i = 0; i < limit; i++) {
+      if (this._nearestSortBuf[i].distSq > maxVisDistSq) break;
       const actor = this._nearestSortBuf[i].actor;
       let slot = this.rigPool.find((s) => s.assignedActorId === actor.id);
       if (!slot) {
         slot = this.rigPool.find((s) => !s.assignedActorId);
-        if (!slot && this.rigPool.length < MAX_ACTIVE_RIGS) {
+        if (!slot && this.rigPool.length < rigCap) {
           const rig = createOperatorRig(actor.skinId, actor.creatureId, this.textures, false);
           rig.root.visible = false;
           this.scene.add(rig.root);
@@ -7448,15 +8262,19 @@ export class GameEngine {
           ? Math.min(0.45, (moveDist / Math.max(dt, 0.001)) * 0.14)
           : Math.min(1, (moveDist / Math.max(dt, 0.001)) / 6.5);
 
-      const useGlbBot = hasCachedSampleGltfTemplate();
+      const useGlbBot = i < glbBotCap && hasCachedSampleGltfTemplate();
       const targetCreature: CreatureId = actor.creatureId ?? 'commando';
       const targetOutfit = actor.equippedSkins?.outfit ?? '';
-      if (useGlbBot && (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit)) {
+      const needsGlbBuild =
+        useGlbBot &&
+        (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit);
+      if (needsGlbBuild && glbSpawnBudget > 0) {
+        glbSpawnBudget -= 1;
         if (slot.glbBot) {
           slot.rig.root.remove(slot.glbBot.root);
           slot.glbBot.dispose();
         }
-        const isLiteBot = this.settings.quality === 'lite' || this.isSoftwareGl;
+        const isLiteBot = this.settings.quality === 'lite' || this.isSoftwareGl || this.isMobileDevice;
         slot.glbBot = new GlbBotAnimator(
           !isLiteBot && this.settings.shadowsEnabled,
           targetCreature,
@@ -7465,18 +8283,23 @@ export class GameEngine {
         );
         slot.glbCreatureId = targetCreature;
         slot.glbOutfitSkin = targetOutfit;
+        slot.lastGlbAppKey = '';
         slot.rig.root.add(slot.glbBot.root);
       }
-      if (slot.glbBot && useGlbBot) {
+      if (slot.glbBot && useGlbBot && slot.glbCreatureId === targetCreature && slot.glbOutfitSkin === targetOutfit) {
         slot.rig.setProceduralBodyVisible?.(false);
-        slot.glbBot.setAppearance(
-          targetCreature,
-          actor.equippedSkins,
-          actor.weapon,
-          actor.vestLevel ?? 0,
-          actor.helmetLevel ?? 0,
-          actor.teamId === this.localTeamId ? 1 : 0
-        );
+        const appKey = `${targetCreature}|${targetOutfit}|${actor.weapon}|${actor.vestLevel ?? 0}|${actor.helmetLevel ?? 0}|${actor.teamId === this.localTeamId ? 1 : 0}`;
+        if (slot.lastGlbAppKey !== appKey) {
+          slot.lastGlbAppKey = appKey;
+          slot.glbBot.setAppearance(
+            targetCreature,
+            actor.equippedSkins,
+            actor.weapon,
+            actor.vestLevel ?? 0,
+            actor.helmetLevel ?? 0,
+            actor.teamId === this.localTeamId ? 1 : 0
+          );
+        }
         const recentGunPing = this.gunfirePings.find(
           (gp) => gp.id === actor.id && gp.expiresAt - this.elapsedSec > 1.2
         );
@@ -7508,6 +8331,15 @@ export class GameEngine {
     if (this.skyDomeMesh) {
       this.skyDomeMesh.position.set(this.camera.position.x, 0, this.camera.position.z);
       (this.skyDomeMesh.material as THREE.ShaderMaterial).uniforms.uTime.value = this.elapsedSec;
+    }
+    if (this.distantMountainMesh) {
+      const mtnRadius = this.camera.far * 0.82;
+      const baseY = Math.max(0, (this.camera.position.y - 10) * 0.35);
+      this.distantMountainMesh.position.set(
+        this.camera.position.x,
+        baseY + mtnRadius * 0.27,
+        this.camera.position.z
+      );
     }
     this.updateSnowAndWildlife(dt);
     this.updateDoorsAnimation(dt);
@@ -7640,13 +8472,10 @@ export class GameEngine {
           });
         }
         if (this.lobbyAuraRing && this.lobbyAuraRing.visible && this.lobbyAuraMat) {
-          const pulse = 1 + Math.sin(this.elapsedSec * 2.8) * 0.04;
-          this.lobbyAuraRing.scale.setScalar(pulse);
-          this.lobbyAuraMat.opacity = 0.52 + Math.sin(this.elapsedSec * 3.4) * 0.22;
+          this.lobbyAuraMat.opacity = 0.22 + Math.sin(this.elapsedSec * 2.4) * 0.06;
         }
-        if (this.lobbyAuraOrbs && this.lobbyAuraOrbs.visible) {
-          this.lobbyAuraOrbs.rotation.y = this.elapsedSec * 0.65;
-          this.lobbyAuraOrbs.position.y = Math.sin(this.elapsedSec * 1.8) * 0.08;
+        if (this.lobbyAuraOrbs) {
+          this.lobbyAuraOrbs.visible = false;
         }
         if (this.lobbyRimLight) {
           this.lobbyRimLight.intensity = cs.rimIntensity;
@@ -8007,9 +8836,9 @@ export class GameEngine {
             const autoDeployEnd = this.planeProgress >= 0.995;
             b.freefalling = !autoDeployEnd;
             b.parachuting = autoDeployEnd;
-            b.x = this.planeX + (Math.random() - 0.5) * 8;
+            b.x = THREE.MathUtils.clamp(this.planeX + (Math.random() - 0.5) * 8, -252, 252);
             b.y = this.planeY - 4;
-            b.z = this.planeZ + (Math.random() - 0.5) * 8;
+            b.z = THREE.MathUtils.clamp(this.planeZ + (Math.random() - 0.5) * 8, -252, 252);
             const dz = HIMACHAL_DROP_ZONES.find((d) => d.id === b.district) ?? HIMACHAL_DROP_ZONES[0];
             b.targetX = dz.x + (Math.random() - 0.5) * 48;
             b.targetZ = dz.z + (Math.random() - 0.5) * 48;
@@ -8029,6 +8858,7 @@ export class GameEngine {
       }
     } else {
       if (this.matchPhase === 'boarding') {
+        this.phaseTimerSec = Math.max(0, this.phaseTimerSec - dt);
         const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
         const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
         for (const tread of this.boardingStairTreads) {
@@ -8082,9 +8912,9 @@ export class GameEngine {
           this.planeRenderX = this.planeX;
           this.planeRenderZ = this.planeZ;
           this.cargoPlaneGroup.visible = true;
-          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeZ);
+          this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
           this.cargoPlaneGroup.rotation.set(this.planePitch, 0, 0);
-          if (runT < 0.66 && Math.random() < dt * 18) {
+          if (runT < 0.66 && Math.random() < dt * 14) {
             this.spawnDustPuff(
               AIRSTRIP_CENTER_X + (Math.random() - 0.5) * 3.6,
               runwayY + 0.35,
@@ -8102,6 +8932,7 @@ export class GameEngine {
       } else {
         if (this.matchPhase === 'plane' && this.planeProgress < 1) {
           this.planeProgress = Math.min(1, this.planeProgress + dt / PLANE_SEC);
+          this.phaseTimerSec = Math.max(0, (1 - this.planeProgress) * PLANE_SEC);
           const tr = evaluatePlaneTransform(this.planeRouteSpec, this.planeProgress);
           this.planeX = tr.x;
           this.planeY = tr.y;
@@ -8109,8 +8940,8 @@ export class GameEngine {
           this.planePitch = tr.pitch;
           this.planeRoll = tr.roll;
           this.planeApproachFactor = tr.approachFactor;
-          this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 8, dt);
-          this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 8, dt);
+          this.planeRenderX = THREE.MathUtils.damp(this.planeRenderX, this.planeX, 14, dt);
+          this.planeRenderZ = THREE.MathUtils.damp(this.planeRenderZ, this.planeZ, 14, dt);
           this.cargoPlaneGroup.visible = this.planeProgress < 1;
           if (this.cargoPlaneGroup.visible) {
             this.cargoPlaneGroup.position.set(this.planeRenderX, this.planeY, this.planeRenderZ);
@@ -8219,6 +9050,11 @@ export class GameEngine {
       forward = -this.mobileMoveZ;
     } else if (this.autoSprinting && forward === 0 && strafe === 0) {
       forward = 1;
+    }
+
+    if (this.matchPhase === 'warmup' && Math.hypot(forward, strafe) < 0.08) {
+      this.landingRollVx = 0;
+      this.landingRollVz = 0;
     }
 
     // Stationary-only tactical peek: running/sliding/airborne/swimming immediately cancels peek lean
@@ -8505,27 +9341,114 @@ export class GameEngine {
         this.landingRollVx = 0;
         this.landingRollVz = 0;
       }
+      let vaultMidAir = false;
       if (this.vaultState) {
-        this.vaultState.t = Math.min(this.vaultState.dur, this.vaultState.t + dt);
-        const vp = this.vaultState.t / this.vaultState.dur;
-        this.px = THREE.MathUtils.lerp(this.vaultState.startX, this.vaultState.endX, vp);
-        this.pz = THREE.MathUtils.lerp(this.vaultState.startZ, this.vaultState.endZ, vp);
-        const linearY = THREE.MathUtils.lerp(this.vaultState.startY, this.vaultState.endY, vp);
-        const arcBoost = Math.max(0, this.vaultState.peakY - linearY) * Math.sin(vp * Math.PI);
-        this.py = linearY + arcBoost;
-        this.vy = 0;
-        if (this.posture !== (vp < 0.72 ? 'crouch' : 'stand')) {
-          this.posture = vp < 0.72 ? 'crouch' : 'stand';
-          this.localRig.setPosture(this.posture);
-        }
-        if (vp >= 1) {
-          const safeVault = this.resolveEntityCollisions(this.vaultState.endX, this.vaultState.endZ, this.vaultState.endY, 0.56);
-          this.px = safeVault.x;
-          this.pz = safeVault.z;
-          this.py = this.walkSurfaceHeightAt(this.px, this.pz, this.vaultState.endY);
-          this.posture = 'stand';
-          this.localRig.setPosture('stand');
-          this.vaultState = null;
+        const vs = this.vaultState;
+        vs.t = Math.min(vs.dur, vs.t + dt);
+        const vp = vs.t / vs.dur;
+        if (vs.kind === 'wall') {
+          if (vp < 0.52) {
+            // Phase 1: Pull straight up beside the wall face so feet climb cleanly above the coping edge
+            const u = vp / 0.52;
+            const xzT = 1 - Math.pow(1 - u, 3);
+            const yT = 1 - Math.pow(1 - u, 2.2);
+            this.px = THREE.MathUtils.lerp(vs.startX, vs.entryX, xzT);
+            this.pz = THREE.MathUtils.lerp(vs.startZ, vs.entryZ, xzT);
+            this.py = THREE.MathUtils.lerp(vs.startY, vs.sillCrossY, yT);
+            vaultMidAir = u >= 0.35;
+          } else {
+            // Phase 2: Step cleanly onto the top of the wall/barrier/crate
+            const u = (vp - 0.52) / 0.48;
+            const xzT = u * u * (3 - 2 * u);
+            this.px = THREE.MathUtils.lerp(vs.entryX, vs.endX, xzT);
+            this.pz = THREE.MathUtils.lerp(vs.entryZ, vs.endZ, xzT);
+            this.py = THREE.MathUtils.lerp(vs.sillCrossY, vs.endY, u * u) + Math.sin(u * Math.PI) * 0.08;
+            vaultMidAir = u < 0.55;
+          }
+          this.visualPy = this.py;
+          this.vy = 0;
+          const wantVaultPosture = vp >= 0.14 && vp < 0.72 ? 'crouch' : 'stand';
+          if (this.posture !== wantVaultPosture) {
+            this.posture = wantVaultPosture;
+            this.localRig.setPosture(this.posture);
+          }
+          if (vp >= 1) {
+            const safeTop = this.resolveEntityCollisions(vs.endX, vs.endZ, vs.endY + 0.14, 0.36);
+            this.px = safeTop.x;
+            this.pz = safeTop.z;
+            const topCheck = this.walkSurfaceHeightAt(this.px, this.pz, vs.endY + 0.08);
+            this.py = Math.abs(topCheck - vs.endY) <= 0.35 ? vs.endY : topCheck;
+            this.visualPy = this.py;
+            this.vy = 0;
+            this.groundVx = 0;
+            this.groundVz = 0;
+            this.landingImpactSec = 0.14;
+            gameAudio.playLandingThud(false);
+            this.posture = 'stand';
+            this.localRig.setPosture('stand');
+            this.vaultState = null;
+            this.syncOnlineStateNow();
+          }
+        } else {
+          if (vp < 0.36) {
+            // Phase 1: Pull up outside/inside the lower wall before crossing so feet rise cleanly above the sill
+            const u = vp / 0.36;
+            const xzT = 1 - Math.pow(1 - u, 3);
+            const yT = 1 - Math.pow(1 - u, 2.3);
+            this.px = THREE.MathUtils.lerp(vs.startX, vs.entryX, xzT);
+            this.pz = THREE.MathUtils.lerp(vs.startZ, vs.entryZ, xzT);
+            this.py = THREE.MathUtils.lerp(vs.startY, vs.sillCrossY, yT);
+            vaultMidAir = u >= 0.45;
+          } else if (vp < 0.72) {
+            // Phase 2: Vault straight through the open upper window gap strictly above the wooden sill trim
+            const u = (vp - 0.36) / 0.36;
+            const xzT = u * u * (3 - 2 * u);
+            this.px = THREE.MathUtils.lerp(vs.entryX, vs.midExitX, xzT);
+            this.pz = THREE.MathUtils.lerp(vs.entryZ, vs.midExitZ, xzT);
+            this.py = vs.sillCrossY + Math.sin(u * Math.PI) * 0.10;
+            vaultMidAir = true;
+          } else {
+            // Phase 3: Step out and drop smoothly onto the destination surface (or release into gravity for 2F exits)
+            const u = (vp - 0.72) / 0.28;
+            const xzT = 1 - (1 - u) * (1 - u);
+            this.px = THREE.MathUtils.lerp(vs.midExitX, vs.endX, xzT);
+            this.pz = THREE.MathUtils.lerp(vs.midExitZ, vs.endZ, xzT);
+            this.py = vs.isHighDrop
+              ? Math.max(vs.endY, vs.sillCrossY - u * u * 0.55)
+              : THREE.MathUtils.lerp(vs.sillCrossY, vs.endY, u * u);
+            vaultMidAir = vs.isHighDrop || u < 0.45;
+          }
+          // Keep rendered rig and camera locked to the elevated vault arc (never left behind at floor level)
+          this.visualPy = this.py;
+          this.vy = 0;
+          const wantVaultPosture = vp >= 0.16 && vp < 0.78 ? 'crouch' : 'stand';
+          if (this.posture !== wantVaultPosture) {
+            this.posture = wantVaultPosture;
+            this.localRig.setPosture(this.posture);
+          }
+          if (vp >= 1) {
+            const resolveY = vs.isHighDrop ? this.py : vs.endY;
+            const safeVault = this.resolveEntityCollisions(vs.endX, vs.endZ, resolveY, 0.56);
+            this.px = safeVault.x;
+            this.pz = safeVault.z;
+            if (vs.isHighDrop) {
+              this.vy = -2.0;
+              const outDx = vs.endX - vs.midExitX;
+              const outDz = vs.endZ - vs.midExitZ;
+              const outLen = Math.hypot(outDx, outDz) || 1;
+              this.landingRollVx = (outDx / outLen) * 1.9;
+              this.landingRollVz = (outDz / outLen) * 1.9;
+            } else {
+              this.py = this.walkSurfaceHeightAt(this.px, this.pz, vs.endY);
+              this.landingImpactSec = 0.20;
+              gameAudio.playLandingThud(false);
+            }
+            this.visualPy = this.py;
+            this.posture = 'stand';
+            this.localRig.setPosture('stand');
+            this.vaultState = null;
+            this.syncOnlineStateNow();
+          }
         }
       } else {
         this.landingImpactSec = Math.max(0, this.landingImpactSec - dt);
@@ -8699,26 +9622,32 @@ export class GameEngine {
           if (this.py <= groundFloorY) {
             this.py = groundFloorY;
             this.vy = 0;
+          } else if (!this.wasAirborne && this.vy <= 0 && this.py - groundFloorY <= 0.38) {
+            this.py = groundFloorY;
+            this.vy = 0;
           }
           this.visualPy = THREE.MathUtils.damp(this.visualPy, this.py, 22, dt);
-          // Sprint / slide footstep dust & snow kicks
+          // Subtle sprint / slide footstep dust kicks cleanly behind heels
           const curHorizSpd = Math.hypot(this.groundVx, this.groundVz);
-          if ((sprinting || this.slideTimerSec > 0) && curHorizSpd > 6.2 && Math.abs(this.py - groundFloorY) < 0.18) {
+          if ((sprinting || this.slideTimerSec > 0) && curHorizSpd > 6.5 && Math.abs(this.py - groundFloorY) < 0.16) {
             this.sprintDustAccum += dt;
-            if (this.sprintDustAccum >= (this.slideTimerSec > 0 ? 0.07 : 0.19)) {
+            if (this.sprintDustAccum >= (this.slideTimerSec > 0 ? 0.11 : 0.28)) {
               this.sprintDustAccum = 0;
               const isSnowGround = this.pz < -105 || groundFloorY > 22;
+              const invSpd = 1 / Math.max(0.1, curHorizSpd);
+              const trailX = this.px - this.groundVx * invSpd * 0.34 + (Math.random() - 0.5) * 0.22;
+              const trailZ = this.pz - this.groundVz * invSpd * 0.34 + (Math.random() - 0.5) * 0.22;
               this.spawnDustPuff(
-                this.px + (Math.random() - 0.5) * 0.32,
-                groundFloorY + 0.14,
-                this.pz + (Math.random() - 0.5) * 0.32,
-                this.slideTimerSec > 0 ? 0.92 : 0.62,
-                0.42,
-                this.slideTimerSec > 0 ? 0.42 : 0.28,
-                isSnowGround ? 0xe2e8f0 : 0xa89f91,
-                -this.groundVx * 0.16,
-                0.55,
-                -this.groundVz * 0.16
+                trailX,
+                groundFloorY + 0.09,
+                trailZ,
+                this.slideTimerSec > 0 ? 0.44 : 0.28,
+                0.28,
+                this.slideTimerSec > 0 ? 0.22 : 0.14,
+                isSnowGround ? 0xdbe4ef : 0x8c857b,
+                -this.groundVx * 0.12,
+                0.36,
+                -this.groundVz * 0.12
               );
             }
           } else {
@@ -8739,16 +9668,16 @@ export class GameEngine {
         for (let d = 0; d < 4; d++) {
           const ang = (d / 4) * Math.PI * 2 + 0.4;
           this.spawnDustPuff(
-            this.px + Math.cos(ang) * 0.35,
-            currentFloorY + 0.15,
-            this.pz + Math.sin(ang) * 0.35,
-            1.1,
-            0.55,
-            0.32,
+            this.px + Math.cos(ang) * 0.42,
+            currentFloorY + 0.08,
+            this.pz + Math.sin(ang) * 0.42,
+            0.52,
+            0.34,
+            0.2,
             0xcbd5e1,
-            Math.cos(ang) * 0.9,
-            0.4,
-            Math.sin(ang) * 0.9
+            Math.cos(ang) * 0.75,
+            0.28,
+            Math.sin(ang) * 0.75
           );
         }
       }
@@ -8771,11 +9700,12 @@ export class GameEngine {
       this.localRig.setSkydivingState(this.freefalling, this.parachuting);
       this.localRig.setSkydivingMotion?.(this.freefallDiveFactor, this.skySteerBank, this.chuteOpenSec);
       this.localRig.setPosture(this.posture);
-      this.localRig.setJumpState?.(airborneNow, landImpactNorm, landFlipNorm);
+      const rigAirborne = airborneNow || vaultMidAir;
+      this.localRig.setJumpState?.(rigAirborne, landImpactNorm, landFlipNorm);
       this.localRig.root.position.set(this.px, this.visualPy, this.pz);
       this.localRig.root.rotation.y = this.yaw + Math.PI;
       this.localRig.root.scale.setScalar(1);
-      const strideSpeedNorm = airborneNow || this.freefalling || this.parachuting ? 0 : this.knocked ? len * 0.5 : len;
+      const strideSpeedNorm = rigAirborne || this.vaultState || this.freefalling || this.parachuting ? 0 : this.knocked ? len * 0.5 : len;
       const isFiringNow =
         (this.mouseDownLeft || this.mobileFiring) &&
         !this.knocked &&
@@ -8804,7 +9734,7 @@ export class GameEngine {
       }
       this.localRig.animateStride(strideSpeedNorm, this.elapsedSec);
       const glbSpeedNorm =
-        airborneNow || this.freefalling || this.parachuting
+        rigAirborne || this.vaultState || this.freefalling || this.parachuting
           ? 0
           : this.knocked || this.posture === 'prone'
           ? len * 0.35
@@ -8827,7 +9757,7 @@ export class GameEngine {
         timeSec: this.elapsedSec,
         activeEmote: this.activeEmote,
         emotePhaseSec: this.emoteElapsedSec,
-        airborne: airborneNow,
+        airborne: rigAirborne,
         landingImpact: landImpactNorm,
         landingFlip: landFlipNorm,
         recoilZ: this.weaponSpringState.recoilZ,
@@ -8999,19 +9929,45 @@ export class GameEngine {
     if (this.isOffline && this.modeVariant !== 'training') {
       const isTdm = this.modeVariant.startsWith('tdm_');
       const combatActive = this.matchPhase === 'plane';
+      let currentAliveCount = this.alive ? 1 : 0;
+      for (let i = 0; i < this.offlineBots.length; i++) {
+        if (this.offlineBots[i].alive) currentAliveCount++;
+      }
+      this.aliveCount = currentAliveCount;
       if (combatActive) {
         if (this.matchElapsedSec < MATCH_DURATION_SEC) {
           this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
         } else {
           this.suddenDeathTimerSec += dt;
         }
+        if (currentAliveCount < this.lastAliveCountTrack) {
+          this.lastAliveCountTrack = currentAliveCount;
+          this.lastElimElapsedSec = this.matchElapsedSec;
+        }
+      }
+      const noElimSec = Math.max(0, this.matchElapsedSec - this.lastElimElapsedSec);
+      const pastDropWindow = combatActive && !isTdm && this.matchElapsedSec >= PLANE_SEC + 16;
+
+      if (combatActive && !isTdm) {
+        // Dynamic endgame circle acceleration so Classic/Ranked never stalls at last 5-10 survivors
+        let zoneSpeedMult = 1.0;
+        if (pastDropWindow) {
+          if (currentAliveCount <= 3) zoneSpeedMult = 4.6;
+          else if (currentAliveCount <= 6) zoneSpeedMult = 3.5;
+          else if (currentAliveCount <= 10) zoneSpeedMult = 2.5;
+          else if (currentAliveCount <= 14) zoneSpeedMult = 1.65;
+          if (currentAliveCount <= 10 && noElimSec >= 18) {
+            zoneSpeedMult = Math.min(6.0, zoneSpeedMult + 1.8);
+          }
+        }
+        this.zoneClockSec = Math.min(MATCH_DURATION_SEC, this.zoneClockSec + dt * zoneSpeedMult);
       }
       const zoneCfg =
         ZONE_SCHEDULE_10MIN.find(
-          (z) => this.matchElapsedSec >= z.startSec && this.matchElapsedSec <= z.endSec
+          (z) => this.zoneClockSec >= z.startSec && this.zoneClockSec <= z.endSec
         ) ?? ZONE_SCHEDULE_10MIN[ZONE_SCHEDULE_10MIN.length - 1];
       if (!isTdm) {
-        const zp = Math.max(0, Math.min(1, (this.matchElapsedSec - zoneCfg.startSec) / (zoneCfg.endSec - zoneCfg.startSec)));
+        const zp = Math.max(0, Math.min(1, (this.zoneClockSec - zoneCfg.startSec) / (zoneCfg.endSec - zoneCfg.startSec)));
         if (this.zoneStage !== zoneCfg.stage) {
           this.zoneStage = zoneCfg.stage;
           const nextDz = HIMACHAL_DROP_ZONES[(zoneCfg.stage * 3) % HIMACHAL_DROP_ZONES.length];
@@ -9019,16 +9975,23 @@ export class GameEngine {
           this.nextZoneX = THREE.MathUtils.lerp(this.zoneX, nextDz.x * shrinkFactor, 0.5);
           this.nextZoneZ = THREE.MathUtils.lerp(this.zoneZ, nextDz.z * shrinkFactor, 0.5);
         }
-        this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, 0.08, dt);
-        this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, 0.08, dt);
+        const centerDamp = pastDropWindow && currentAliveCount <= 10 ? 0.42 : 0.08;
+        this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, centerDamp, dt);
+        this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, centerDamp, dt);
         const cfgRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
-        if (this.matchElapsedSec >= 795) {
-          const lateP = Math.min(1, (this.matchElapsedSec - 795) / 45);
-          this.zoneRadius = Math.max(0, cfgRadius * (1 - lateP));
-        } else {
-          this.zoneRadius = cfgRadius;
+        let nextRad = cfgRadius;
+        if (this.zoneClockSec >= 795) {
+          const lateP = Math.min(1, (this.zoneClockSec - 795) / 45);
+          nextRad = Math.max(0, cfgRadius * (1 - lateP));
         }
-        this.nextZoneRadius = this.matchElapsedSec >= 795 ? 0 : zoneCfg.endRadius;
+        if (pastDropWindow && currentAliveCount <= 10 && noElimSec >= 20) {
+          nextRad = Math.min(nextRad, Math.max(0, this.zoneRadius - 2.4 * dt));
+        }
+        this.zoneRadius = Math.max(0, Math.min(this.zoneRadius, nextRad));
+        this.nextZoneRadius = this.zoneClockSec >= 795 ? 0 : Math.min(this.zoneRadius, zoneCfg.endRadius);
+        if (combatActive && this.zoneRadius <= 0.25) {
+          this.zeroZoneTimerSec += dt;
+        }
 
         // Spawn 1 Air Drop inside Safe Zone for every Zone Stage (1, 2, 3, 4)
         if (combatActive && !this.spawnedDropStages.has(zoneCfg.stage)) {
@@ -9119,7 +10082,10 @@ export class GameEngine {
         this.outsideZoneAccum += dt;
         if (this.outsideZoneAccum >= 1.0) {
           this.outsideZoneAccum -= 1.0;
-          const lateBoost = (this.matchElapsedSec >= 795 ? 10 : 0) + (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0);
+          const lateBoost =
+            (this.zoneClockSec >= 795 ? 10 : 0) +
+            (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0) +
+            (this.zoneRadius <= 0.25 ? 16 + Math.floor(this.zeroZoneTimerSec * 2.4) : 0);
           this.applyOfflineDamageToPlayer(Math.round(zoneCfg.dpsOutside + lateBoost), `Zone ${zoneCfg.stage}`);
           if (!this.alive) return;
         }
@@ -9128,9 +10094,48 @@ export class GameEngine {
       }
 
       // AI Bots & Squadmates Simulation with Solid Colliders + Plane/Freefall/Parachute
+      this.botAiTick = (this.botAiTick + 1) & 0x3fffffff;
+      const isDoorOpenFn = (doorId: string): boolean => this.doorMap.get(doorId)?.open ?? false;
+      const botsById = new Map<string, LocalBotState>();
       for (let i = 0; i < this.offlineBots.length; i++) {
+        const b = this.offlineBots[i];
+        if (b.alive) botsById.set(b.id, b);
+      }
+      for (let i = 0; i < this.offlineBots.length; i++) {
+        if (this.mode !== 'playing') break;
         const bot = this.offlineBots[i];
-        if (!bot.alive || bot.inPlane) continue;
+        if (!bot.alive) continue;
+        // Guard against NaN coords or bots stuck airborne/in-plane after flight ends
+        if (
+          !Number.isFinite(bot.x) ||
+          !Number.isFinite(bot.y) ||
+          !Number.isFinite(bot.z) ||
+          (combatActive &&
+            !isTdm &&
+            this.matchElapsedSec >= PLANE_SEC + 38 &&
+            (bot.inPlane || bot.freefalling || bot.parachuting))
+        ) {
+          const rescuePos = findOpenRescuePosition(
+            this.colliders,
+            this.floorPads,
+            isDoorOpenFn,
+            Number.isFinite(bot.x) ? bot.x : this.zoneX,
+            Number.isFinite(bot.z) ? bot.z : this.zoneZ,
+            this.zoneX,
+            this.zoneZ,
+            surfaceHeightAt,
+            0.58,
+            i
+          );
+          bot.x = rescuePos.x;
+          bot.y = rescuePos.y;
+          bot.z = rescuePos.z;
+          bot.inPlane = false;
+          bot.freefalling = false;
+          bot.parachuting = false;
+          bot.stuckSec = 0;
+        }
+        if (bot.inPlane) continue;
 
         if (bot.freefalling) {
           const pdx = bot.targetX - bot.x;
@@ -9241,7 +10246,7 @@ export class GameEngine {
           continue;
         }
 
-        const endgameAggro = this.aliveCount <= 14 || this.matchElapsedSec >= 540;
+        const endgameAggro = this.aliveCount <= 14 || this.zoneClockSec >= 540 || this.matchElapsedSec >= 540;
         if (endgameAggro && bot.campSpot) {
           bot.campSpot = null;
           bot.posture = 'stand';
@@ -9256,16 +10261,26 @@ export class GameEngine {
           bot.zoneDmgAccum += dt;
           if (bot.zoneDmgAccum >= 1.0) {
             bot.zoneDmgAccum -= 1.0;
-            const lateBoost = (this.matchElapsedSec >= 795 ? 10 : 0) + (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0);
+            const lateBoost =
+              (this.zoneClockSec >= 795 ? 10 : 0) +
+              (this.suddenDeathTimerSec > 0 ? 14 + Math.floor(this.suddenDeathTimerSec * 2) : 0) +
+              (this.zoneRadius <= 0.25 ? 18 + Math.floor(this.zeroZoneTimerSec * 2.6) : 0);
             const zoneDmg = Math.max(endgameAggro ? 10 : 2, Math.round(zoneCfg.dpsOutside + lateBoost));
             this.damageOfflineBot(bot, zoneDmg, `Zone ${zoneCfg.stage}`, false, false);
-            if (!bot.alive) continue;
+            if (!bot.alive || this.mode !== 'playing') continue;
           }
         } else {
           bot.zoneDmgAccum = 0;
         }
 
-        const dPlayer = Math.hypot(this.px - bot.x, this.pz - bot.z);
+        const dpX = this.px - bot.x;
+        const dpZ = this.pz - bot.z;
+        const dPlayerSq = dpX * dpX + dpZ * dpZ;
+        const dPlayer = Math.sqrt(dPlayerSq);
+        // Time-slice expensive enemy/LOS scans for distant bots when many bots are alive
+        const scanMask = !endgameAggro && dPlayerSq > 65 * 65 ? 3 : 1;
+        const doFullSense = (i & scanMask) === (this.botAiTick & scanMask);
+        let botHasTargetLos = false;
 
         if (isMate) {
           if (this.knocked && this.alive) {
@@ -9284,18 +10299,33 @@ export class GameEngine {
             }
           } else {
             let nearestEnemy: LocalBotState | null = null;
-            let nearestED = endgameAggro ? 280 : 62;
-            for (const other of this.offlineBots) {
-              if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.teamId === this.localTeamId) continue;
-              const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
-              if (ed < nearestED) {
-                nearestED = ed;
-                nearestEnemy = other;
+            let nearestED = endgameAggro ? 340 : 62;
+            const cachedMateTarget = bot.cachedEnemyId ? botsById.get(bot.cachedEnemyId) : undefined;
+            if (!doFullSense && cachedMateTarget && cachedMateTarget.alive && !cachedMateTarget.inPlane && !cachedMateTarget.freefalling && !cachedMateTarget.parachuting) {
+              nearestEnemy = cachedMateTarget;
+              nearestED = Math.hypot(cachedMateTarget.x - bot.x, cachedMateTarget.z - bot.z);
+            } else {
+              let nearestEDSq = nearestED * nearestED;
+              for (let j = 0; j < this.offlineBots.length; j++) {
+                const other = this.offlineBots[j];
+                if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.teamId === this.localTeamId) continue;
+                const ex = other.x - bot.x;
+                const ez = other.z - bot.z;
+                const edSq = ex * ex + ez * ez;
+                if (edSq < nearestEDSq) {
+                  nearestEDSq = edSq;
+                  nearestEnemy = other;
+                }
               }
+              nearestED = nearestEnemy ? Math.sqrt(nearestEDSq) : nearestED;
+              bot.cachedEnemyId = nearestEnemy?.id ?? null;
             }
             if (dZone > this.zoneRadius * 0.72) {
               bot.targetX = this.zoneX;
               bot.targetZ = this.zoneZ;
+            } else if (endgameAggro && nearestEnemy) {
+              bot.targetX = nearestEnemy.x;
+              bot.targetZ = nearestEnemy.z;
             } else if (!this.inPlane && !this.freefalling && !this.parachuting && dPlayer > 16) {
               bot.targetX = this.px + Math.cos(i) * 6;
               bot.targetZ = this.pz + Math.sin(i) * 6;
@@ -9303,11 +10333,16 @@ export class GameEngine {
               bot.targetX = nearestEnemy.x;
               bot.targetZ = nearestEnemy.z;
             }
-            if (
-              nearestEnemy &&
-              nearestED < 68 &&
-              this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, nearestEnemy.x, nearestEnemy.y + 1.2, nearestEnemy.z)
-            ) {
+            const mateEngageRange = endgameAggro ? 90 : 68;
+            if (nearestEnemy && nearestED < mateEngageRange) {
+              if (doFullSense) {
+                bot.cachedHasLos = this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, nearestEnemy.x, nearestEnemy.y + 1.2, nearestEnemy.z);
+              }
+            } else {
+              bot.cachedHasLos = false;
+            }
+            botHasTargetLos = Boolean(bot.cachedHasLos);
+            if (nearestEnemy && nearestED < mateEngageRange && botHasTargetLos) {
               bot.yaw = Math.atan2(nearestEnemy.x - bot.x, nearestEnemy.z - bot.z);
               bot.fireCooldownMs -= dt * 1000;
               if (bot.fireCooldownMs <= 0) {
@@ -9349,18 +10384,30 @@ export class GameEngine {
             }
           }
         } else {
-          // Enemy bot logic: endgame convergence + indoor/tower camping + strict wall LOS
+          // Enemy bot logic: endgame convergence + indoor/tower camping + time-sliced strict wall LOS
           let nearestBotEnemy: LocalBotState | null = null;
-          let nearestBotDist = endgameAggro ? 340 : 68;
-          for (const other of this.offlineBots) {
-            if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.id === bot.id || other.teamId === bot.teamId) {
-              continue;
+          let nearestBotDist = endgameAggro ? 360 : 68;
+          const cachedTarget = bot.cachedEnemyId ? botsById.get(bot.cachedEnemyId) : undefined;
+          if (!doFullSense && cachedTarget && cachedTarget.alive && !cachedTarget.inPlane && !cachedTarget.freefalling && !cachedTarget.parachuting && cachedTarget.teamId !== bot.teamId) {
+            nearestBotEnemy = cachedTarget;
+            nearestBotDist = Math.hypot(cachedTarget.x - bot.x, cachedTarget.z - bot.z);
+          } else {
+            let nearestBotDistSq = nearestBotDist * nearestBotDist;
+            for (let j = 0; j < this.offlineBots.length; j++) {
+              const other = this.offlineBots[j];
+              if (!other.alive || other.inPlane || other.freefalling || other.parachuting || other.id === bot.id || other.teamId === bot.teamId) {
+                continue;
+              }
+              const ex = other.x - bot.x;
+              const ez = other.z - bot.z;
+              const edSq = ex * ex + ez * ez;
+              if (edSq < nearestBotDistSq) {
+                nearestBotDistSq = edSq;
+                nearestBotEnemy = other;
+              }
             }
-            const ed = Math.hypot(other.x - bot.x, other.z - bot.z);
-            if (ed < nearestBotDist) {
-              nearestBotDist = ed;
-              nearestBotEnemy = other;
-            }
+            nearestBotDist = nearestBotEnemy ? Math.sqrt(nearestBotDistSq) : nearestBotDist;
+            bot.cachedEnemyId = nearestBotEnemy?.id ?? null;
           }
 
           const playerTargetable = !this.inPlane && !this.freefalling && !this.parachuting && this.alive;
@@ -9406,46 +10453,73 @@ export class GameEngine {
             bot.targetZ = Math.max(-235, Math.min(235, bot.z + (Math.random() - 0.5) * 65));
           }
 
-          // Enemy bots also loot nearby unclaimed Death Boxes, Vests, Helmets & Meds just like players!
-          for (const item of this.lootMeshes.values()) {
-            if (item.data.claimed || Math.hypot(item.data.x - bot.x, item.data.z - bot.z) >= 2.4) continue;
-            const lk = item.data.kind;
-            if (lk === 'death_box') {
-              this.markLootClaimed(item.data.id);
-              const dBoost = item.data.deathLoot?.armorBoost ?? 30;
-              bot.vestLevel = Math.max(bot.vestLevel ?? 0, dBoost >= 50 ? 2 : 1);
-              bot.armor = Math.min(100, bot.armor + dBoost);
-              bot.hp = Math.min(100, bot.hp + 25);
-              if (item.data.deathLoot?.weapon) bot.weapon = item.data.deathLoot.weapon;
-              break;
-            }
-            if ((lk === 'vest1' || lk === 'vest2' || lk === 'vest3' || lk === 'armor') && (bot.vestLevel ?? 0) < (lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : 1)) {
-              const vl = lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : lk === 'vest1' ? 1 : 2;
-              this.markLootClaimed(item.data.id);
-              bot.vestLevel = vl;
-              bot.armor = vl === 1 ? 40 : vl === 2 ? 75 : 100;
-              break;
-            }
-            if ((lk === 'helmet1' || lk === 'helmet2' || lk === 'helmet3' || lk === 'helmet') && (bot.helmetLevel ?? 0) < (lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : 1)) {
-              const hl = lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : lk === 'helmet1' ? 1 : 2;
-              this.markLootClaimed(item.data.id);
-              bot.helmetLevel = hl;
-              bot.helmetHp = hl === 1 ? 40 : hl === 2 ? 75 : 100;
-              break;
-            }
-            if ((lk === 'medkit' || lk === 'firstaid') && bot.hp < 85) {
-              this.markLootClaimed(item.data.id);
-              bot.hp = lk === 'medkit' ? 100 : Math.max(bot.hp, 75);
-              break;
+          // Enemy bots loot nearby unclaimed Death Boxes, Vests, Helmets & Meds (staggered + squared dist)
+          const allowEndgameHealLoot = !(endgameAggro && this.zoneRadius <= 28);
+          const wantsLoot =
+            (bot.vestLevel ?? 0) < 3 ||
+            (bot.helmetLevel ?? 0) < 3 ||
+            (allowEndgameHealLoot && bot.hp < 85);
+          if (wantsLoot && ((i + this.botAiTick) & 7) === 0) {
+            for (const item of this.lootMeshes.values()) {
+              if (item.data.claimed) continue;
+              const ldx = item.data.x - bot.x;
+              const ldz = item.data.z - bot.z;
+              if (ldx * ldx + ldz * ldz >= 5.76) continue;
+              const lk = item.data.kind;
+              if (lk === 'death_box') {
+                this.markLootClaimed(item.data.id);
+                const dBoost = item.data.deathLoot?.armorBoost ?? 30;
+                bot.vestLevel = Math.max(bot.vestLevel ?? 0, dBoost >= 50 ? 2 : 1);
+                bot.armor = Math.min(100, bot.armor + dBoost);
+                if (allowEndgameHealLoot) bot.hp = Math.min(100, bot.hp + 25);
+                if (item.data.deathLoot?.weapon) bot.weapon = item.data.deathLoot.weapon;
+                break;
+              }
+              if ((lk === 'vest1' || lk === 'vest2' || lk === 'vest3' || lk === 'armor') && (bot.vestLevel ?? 0) < (lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : 1)) {
+                const vl = lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : lk === 'vest1' ? 1 : 2;
+                this.markLootClaimed(item.data.id);
+                bot.vestLevel = vl;
+                bot.armor = vl === 1 ? 40 : vl === 2 ? 75 : 100;
+                break;
+              }
+              if ((lk === 'helmet1' || lk === 'helmet2' || lk === 'helmet3' || lk === 'helmet') && (bot.helmetLevel ?? 0) < (lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : 1)) {
+                const hl = lk === 'helmet3' ? 3 : lk === 'helmet2' ? 2 : lk === 'helmet1' ? 1 : 2;
+                this.markLootClaimed(item.data.id);
+                bot.helmetLevel = hl;
+                bot.helmetHp = hl === 1 ? 40 : hl === 2 ? 75 : 100;
+                break;
+              }
+              if (allowEndgameHealLoot && (lk === 'medkit' || lk === 'firstaid') && bot.hp < 85) {
+                this.markLootClaimed(item.data.id);
+                bot.hp = lk === 'medkit' ? 100 : Math.max(bot.hp, 75);
+                break;
+              }
             }
           }
 
-          if (
+          const engageRange = endgameAggro ? 92 : 64;
+          const canCheckPlayer =
             playerTargetable &&
-            dPlayer < 64 &&
-            (!nearestBotEnemy || dPlayer <= nearestBotDist + 8) &&
-            this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, this.px, this.py + 1.25, this.pz)
-          ) {
+            dPlayer < engageRange &&
+            (!nearestBotEnemy || dPlayer <= nearestBotDist + 8);
+          if (canCheckPlayer) {
+            if (doFullSense) {
+              bot.cachedPlayerLos = this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, this.px, this.py + 1.25, this.pz);
+            }
+          } else {
+            bot.cachedPlayerLos = false;
+          }
+          const canCheckBot = Boolean(nearestBotEnemy && nearestBotDist < engageRange && !bot.cachedPlayerLos);
+          if (canCheckBot && nearestBotEnemy) {
+            if (doFullSense) {
+              bot.cachedHasLos = this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, nearestBotEnemy.x, nearestBotEnemy.y + 1.2, nearestBotEnemy.z);
+            }
+          } else if (!canCheckBot) {
+            bot.cachedHasLos = false;
+          }
+          botHasTargetLos = Boolean(bot.cachedPlayerLos || bot.cachedHasLos);
+
+          if (canCheckPlayer && bot.cachedPlayerLos) {
             const tier = getMatchTierForLevel(this.localLevel);
             const botSpec = WEAPON_SPECS[bot.weapon];
             bot.fireCooldownMs -= dt * 1000;
@@ -9471,18 +10545,17 @@ export class GameEngine {
                   weaponRange: botSpec.range,
                   distanceM: dPlayer,
                 });
+                if (!this.alive || this.mode !== 'playing') return;
               }
             }
-          } else if (
-            nearestBotEnemy &&
-            nearestBotDist < 64 &&
-            this.hasLineOfSight(bot.x, bot.y + 1.45, bot.z, nearestBotEnemy.x, nearestBotEnemy.y + 1.2, nearestBotEnemy.z)
-          ) {
+          } else if (nearestBotEnemy && bot.cachedHasLos && nearestBotDist < engageRange) {
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
               const botSpec = WEAPON_SPECS[bot.weapon];
               const earlySlow = !isTdm && this.matchElapsedSec < 180 ? 1.55 : 1.0;
-              bot.fireCooldownMs = Math.max(720, (botSpec.fireRateMs * 5.6 + Math.random() * 680) * earlySlow);
+              bot.fireCooldownMs = endgameAggro
+                ? Math.max(480, botSpec.fireRateMs * 3.4 + Math.random() * 360)
+                : Math.max(720, (botSpec.fireRateMs * 5.6 + Math.random() * 680) * earlySlow);
               const aimLen = Math.hypot(nearestBotEnemy.x - bot.x, nearestBotEnemy.y - bot.y, nearestBotEnemy.z - bot.z) || 1;
               if (dPlayer < 75) {
                 this.spawnTracer(
@@ -9497,7 +10570,7 @@ export class GameEngine {
                 this.registerGunfirePing(bot.id, bot.x, bot.z, true);
               }
               const botVsBotHitChance = endgameAggro
-                ? 0.46
+                ? 0.58
                 : !isTdm && this.matchElapsedSec < 180
                 ? 0.14
                 : 0.24;
@@ -9520,17 +10593,24 @@ export class GameEngine {
                 nearestBotEnemy.helmetLevel = res.nextHelmetLevel;
                 nearestBotEnemy.helmetHp = res.nextHelmetHp;
                 this.damageOfflineBot(nearestBotEnemy, res.hpDamage, botSpec.name, isBotHead, false, bot);
+                if (this.mode !== 'playing') return;
               }
             }
           }
         }
 
-        // Auto-open nearby closed house/warehouse doors (2-way away from bot)
-        for (const d of this.doors) {
-          if (!d.open && Math.hypot(d.doorX - bot.x, d.doorZ - bot.z) < 2.6 && Math.abs(bot.y - (d.doorY - 1.2)) < 3.0) {
-            d.open = true;
-            const dot = (bot.x - d.doorX) * d.localPlusZX + (bot.z - d.doorZ) * d.localPlusZZ;
-            d.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
+        // Auto-open nearby closed house/warehouse doors (2-way away from bot, squared dist, staggered)
+        if (((i + this.botAiTick) & 1) === 0) {
+          for (let di = 0; di < this.doors.length; di++) {
+            const d = this.doors[di];
+            if (d.open) continue;
+            const ddx = d.doorX - bot.x;
+            const ddz = d.doorZ - bot.z;
+            if (ddx * ddx + ddz * ddz < 6.76 && Math.abs(bot.y - (d.doorY - 1.2)) < 3.0) {
+              d.open = true;
+              const dot = (bot.x - d.doorX) * d.localPlusZX + (bot.z - d.doorZ) * d.localPlusZZ;
+              d.openYaw = dot >= 0 ? Math.PI * 0.56 : -Math.PI * 0.56;
+            }
           }
         }
 
@@ -9538,7 +10618,7 @@ export class GameEngine {
         const dz = bot.targetZ - bot.z;
         const dist = Math.hypot(dx, dz) || 1;
         if (dist > 1.8) {
-          const speed = endgameAggro ? 6.1 : 4.9;
+          const speed = endgameAggro ? 6.4 : 4.9;
           let dirX = dx / dist;
           let dirZ = dz / dist;
           let vaulted = false;
@@ -9570,27 +10650,62 @@ export class GameEngine {
             const prevZ = bot.z;
             const resolvedBot = this.moveWithCollisions(bot.x, bot.z, dirX * speed * dt, dirZ * speed * dt, bot.y, 0.55);
             const moved = Math.hypot(resolvedBot.x - prevX, resolvedBot.z - prevZ);
+            const rescueThreshold = endgameAggro && noElimSec >= 18 ? 1.25 : 1.9;
             if (moved < speed * dt * 0.35) {
-              bot.stuckSec = Math.min(2.6, bot.stuckSec + dt);
-              if (bot.stuckSec >= 2.0) {
-                const zd = Math.hypot(this.zoneX - bot.x, this.zoneZ - bot.z) || 1;
-                const rescueX = bot.x + ((this.zoneX - bot.x) / zd) * 1.8;
-                const rescueZ = bot.z + ((this.zoneZ - bot.z) / zd) * 1.8;
-                const safeRescue = this.resolveEntityCollisions(rescueX, rescueZ, bot.y, 0.55);
+              bot.stuckSec = Math.min(3.0, bot.stuckSec + dt);
+              if (bot.stuckSec >= rescueThreshold) {
+                const safeRescue = findOpenRescuePosition(
+                  this.colliders,
+                  this.floorPads,
+                  isDoorOpenFn,
+                  bot.x,
+                  bot.z,
+                  this.zoneX,
+                  this.zoneZ,
+                  surfaceHeightAt,
+                  0.58,
+                  i + Math.floor(this.matchElapsedSec)
+                );
                 bot.x = safeRescue.x;
                 bot.z = safeRescue.z;
-                bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
+                bot.y = safeRescue.y;
+                bot.campSpot = null;
                 bot.stuckSec = 0;
+              } else {
+                bot.x = resolvedBot.x;
+                bot.z = resolvedBot.z;
+                bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
               }
             } else {
               bot.stuckSec = Math.max(0, bot.stuckSec - dt * 1.4);
+              bot.x = resolvedBot.x;
+              bot.z = resolvedBot.z;
+              bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
             }
-            bot.x = resolvedBot.x;
-            bot.z = resolvedBot.z;
-            bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
           }
           if (isMate ? !this.knocked : true) {
             bot.yaw = Math.atan2(dx, dz);
+          }
+        } else if (endgameAggro && !botHasTargetLos && !(isMate && this.knocked)) {
+          // Bot is at target XZ (e.g. different house floor or opposite side of a thin wall) without LOS
+          bot.stuckSec = Math.min(3.0, bot.stuckSec + dt);
+          if (bot.stuckSec >= 1.6) {
+            const safeRescue = findOpenRescuePosition(
+              this.colliders,
+              this.floorPads,
+              isDoorOpenFn,
+              bot.x,
+              bot.z,
+              this.zoneX,
+              this.zoneZ,
+              surfaceHeightAt,
+              0.58,
+              i + Math.floor(this.matchElapsedSec)
+            );
+            bot.x = safeRescue.x;
+            bot.z = safeRescue.z;
+            bot.y = safeRescue.y;
+            bot.stuckSec = 0;
           }
         }
       }
@@ -9603,7 +10718,11 @@ export class GameEngine {
 
     this.updateDynamicRigPool(dt);
     this.updateAirDrops(dt);
-    this.updateSpatialFootstepsAndRadar();
+    this.radarSyncAccum += dt;
+    if (this.radarSyncAccum >= 0.1) {
+      this.radarSyncAccum = 0;
+      this.updateSpatialFootstepsAndRadar();
+    }
 
     if (this.damageFlashSec > 0) {
       this.damageFlashSec = Math.max(0, this.damageFlashSec - dt);
@@ -9653,13 +10772,13 @@ export class GameEngine {
         bs.mesh.visible = false;
       }
     }
-    for (let i = this.dustPuffs.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.dustPuffs.length; i++) {
       const p = this.dustPuffs[i];
+      if (!p.active) continue;
       p.life -= dt;
       if (p.life <= 0) {
-        this.scene.remove(p.sprite);
-        (p.sprite.material as THREE.Material).dispose();
-        this.dustPuffs.splice(i, 1);
+        p.active = false;
+        p.sprite.visible = false;
         continue;
       }
       const prog = 1 - p.life / p.maxLife;
@@ -9767,6 +10886,10 @@ export class GameEngine {
       ? isFppGround
         ? 0.44
         : 0.68
+      : this.vaultState
+      ? isFppGround
+        ? 0.90
+        : 1.08
       : this.posture === 'crouch'
       ? isFppGround
         ? 1.04
@@ -9821,20 +10944,27 @@ export class GameEngine {
       const runwayY = Math.max(AIRSTRIP_ELEVATION, this.walkSurfaceHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
       const bProg = THREE.MathUtils.clamp(1 - this.phaseTimerSec / BOARDING_SEC, 0, 1);
       if (bProg < 0.50) {
-        this.camera.position.set(AIRSTRIP_CENTER_X + 8.6, runwayY + 3.4, AIRSTRIP_PLANE_Z - 14.8);
+        const bCamX = AIRSTRIP_CENTER_X + 8.6;
+        const bCamY = runwayY + 3.4;
+        const bCamZ = AIRSTRIP_PLANE_Z - 14.8;
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, bCamX, 10, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, bCamY, 10, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, bCamZ, 10, dt);
         this.camera.lookAt(AIRSTRIP_CENTER_X, runwayY + 1.55, AIRSTRIP_PLANE_Z - 6.8);
       } else {
-        this.camera.position.set(AIRSTRIP_CENTER_X + 16.8, runwayY + 4.0 + Math.max(0, this.planeY - (runwayY + 2.05)) * 0.72, this.planeRenderZ - 16.5);
+        const tCamX = AIRSTRIP_CENTER_X + 16.8;
+        const tCamY = runwayY + 4.0 + Math.max(0, this.planeY - (runwayY + 2.05)) * 0.72;
+        const tCamZ = this.planeRenderZ - 16.5;
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, tCamX, 9, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, tCamY, 9, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, tCamZ, 9, dt);
         this.camera.lookAt(AIRSTRIP_CENTER_X, this.planeY + 1.2, this.planeRenderZ + 4.0);
       }
     } else if (this.inPlane) {
-      if (this.planeApproachFactor < 0.99) {
-        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 5.5, dt);
-        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, 5.5, dt);
-        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredCamZ, 5.5, dt);
-      } else {
-        this.camera.position.set(desiredCamX, desiredCamY, desiredCamZ);
-      }
+      const planeCamLambda = this.planeApproachFactor < 0.99 ? 6.5 : 14;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, planeCamLambda, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, desiredCamY, planeCamLambda, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, desiredCamZ, planeCamLambda, dt);
       this.camera.lookAt(anchorX, anchorY + 1.2, anchorZ);
     } else {
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, desiredCamX, 18, dt);
@@ -9858,37 +10988,28 @@ export class GameEngine {
       );
     }
 
+    const shadowHalf = this.sunLight.shadow.camera.right || 68;
+    const texelSize = (shadowHalf * 2) / Math.max(256, this.currentShadowSize);
+    const snapX = Math.round(anchorX / texelSize) * texelSize;
+    const snapY = Math.round(anchorY / texelSize) * texelSize;
+    const snapZ = Math.round(anchorZ / texelSize) * texelSize;
     this.sunLight.position.set(
-      anchorX + this.skyDirVec.x * 135,
-      anchorY + Math.max(48, this.skyDirVec.y * 155),
-      anchorZ + this.skyDirVec.z * 135
+      snapX + this.skyDirVec.x * 135,
+      snapY + Math.max(48, this.skyDirVec.y * 155),
+      snapZ + this.skyDirVec.z * 135
     );
-    this.sunLight.target.position.set(anchorX, anchorY, anchorZ);
+    this.sunLight.target.position.set(snapX, snapY, snapZ);
 
     if (!this.isOffline) {
       this.netSyncAccum += dt;
       if (this.netSyncAccum >= 0.08) {
-        this.netSyncAccum = 0;
-        this.callbacks.sendWsMessage?.({
-          type: 'state',
-          x: this.px,
-          y: this.py,
-          z: this.pz,
-          yaw: this.yaw + Math.PI,
-          peekLean: this.peekLean,
-          freefalling: this.freefalling,
-          parachuting: this.parachuting,
-          inPlane: this.inPlane,
-          posture: this.posture,
-          inVehicleId: this.activeVehicleId,
-          weapon: this.weapon,
-          activeEmote: this.activeEmote,
-        });
+        this.syncOnlineStateNow();
       }
     }
 
     this.hudSyncAccum += dt;
-    if (this.hudSyncAccum >= 0.09) {
+    const hudInterval = this.isMobileDevice ? 0.14 : 0.11;
+    if (this.hudSyncAccum >= hudInterval) {
       this.hudSyncAccum = 0;
       this.emitHudNow();
     }
@@ -10209,14 +11330,20 @@ export class GameEngine {
     );
     const lookDirX = -Math.sin(this.yaw);
     const lookDirZ = -Math.cos(this.yaw);
-    const canVaultWindow =
+    const onFootFree =
       !this.inPlane &&
       !this.freefalling &&
       !this.parachuting &&
       !this.activeVehicleId &&
       !this.knocked &&
-      !this.vaultState &&
+      !this.vaultState;
+    const canVaultWindow =
+      onFootFree &&
       findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, lookDirX, lookDirZ) !== null;
+    const canClimbWall =
+      onFootFree &&
+      !canVaultWindow &&
+      findClimbableWallAhead(this.colliders, this.px, this.py, this.pz, lookDirX, lookDirZ) !== null;
 
     this.callbacks.onHudUpdate({
       mapName: 'Himachal Pradesh',
@@ -10301,6 +11428,7 @@ export class GameEngine {
       nearbyVehicle: activeVeh ? null : this.findNearestVehicle(),
       nearbyDoor: door ? { id: door.id, open: door.open } : null,
       canVaultWindow,
+      canClimbWall,
       vehicleSpeedKmh: Math.round(Math.abs(this.vehicleSpeed) * 3.6),
       vehicleGear:
         !activeVeh || Math.abs(this.vehicleSpeed) < 0.35
@@ -10416,13 +11544,51 @@ export class GameEngine {
       this.fpsAccumSec += dt;
       if (this.fpsAccumSec >= 0.6) {
         this.currentFps = Math.max(1, Math.round(this.fpsFrames / this.fpsAccumSec));
+        const sampleSec = this.fpsAccumSec;
         this.fpsFrames = 0;
         this.fpsAccumSec = 0;
+        // Lightweight adaptive resolution scaler during active play on hardware WebGL
+        if (!this.isSoftwareGl && this.mode === 'playing') {
+          if (this.currentFps < 26) {
+            this.lowFpsAccumSec += sampleSec;
+            this.highFpsAccumSec = 0;
+            if (this.lowFpsAccumSec >= 3.0) {
+              this.lowFpsAccumSec = 0;
+              if (this.adaptiveRenderScale > 0.78) {
+                this.adaptiveRenderScale = Math.max(0.78, Number((this.adaptiveRenderScale - 0.11).toFixed(2)));
+                this.applyQualitySettings();
+              } else if (!this.adaptiveDisableBloom && this.currentFps < 24) {
+                this.adaptiveDisableBloom = true;
+                this.applyQualitySettings();
+              }
+            }
+          } else if (this.currentFps > 48 && (this.adaptiveRenderScale < 1 || this.adaptiveDisableBloom)) {
+            this.highFpsAccumSec += sampleSec;
+            this.lowFpsAccumSec = 0;
+            if (this.highFpsAccumSec >= 6.0) {
+              this.highFpsAccumSec = 0;
+              if (this.adaptiveDisableBloom) {
+                this.adaptiveDisableBloom = false;
+              } else {
+                this.adaptiveRenderScale = Math.min(1, Number((this.adaptiveRenderScale + 0.08).toFixed(2)));
+              }
+              this.applyQualitySettings();
+            }
+          } else {
+            this.lowFpsAccumSec = Math.max(0, this.lowFpsAccumSec - sampleSec * 0.5);
+          }
+        }
       }
 
       try {
         this.stepSimulation(dt);
         if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
+          if (this.isMobileDevice && this.renderer.shadowMap.enabled && !this.renderer.shadowMap.autoUpdate) {
+            this.shadowFrameCounter = (this.shadowFrameCounter + 1) & 1;
+            if (this.shadowFrameCounter === 0) {
+              this.renderer.shadowMap.needsUpdate = true;
+            }
+          }
           if (this.composerEnabled && this.composer) {
             this.composer.render();
           } else {
@@ -10618,6 +11784,12 @@ export class GameEngine {
 
   private onPointerLockChange = () => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    if (!this.pointerLocked) {
+      this.heldKeys.clear();
+      this.mouseDownLeft = false;
+      this.dragLookActive = false;
+      this.revivingHeld = false;
+    }
   };
 
   private onContextMenu = (e: MouseEvent) => {
@@ -10628,11 +11800,18 @@ export class GameEngine {
     if (!this.container) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    const dpr = this.renderer.getPixelRatio();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer?.setPixelRatio(dpr);
     this.composer?.setSize(w, h);
-    this.bloomPass?.resolution.set(w, h);
+    this.bloomPass?.resolution.set(Math.max(1, w >> 1), Math.max(1, h >> 1));
+    this.gradePass?.uniforms.uResolution.value.set(w * dpr, h * dpr);
+    this.fxaaPass?.uniforms['resolution'].value.set(
+      1 / Math.max(1, w * dpr),
+      1 / Math.max(1, h * dpr)
+    );
   };
 
   private onContextLost = (e: Event) => {
@@ -10694,6 +11873,8 @@ export class GameEngine {
     this.envRenderTarget?.dispose();
     this.skyDomeMesh?.geometry.dispose();
     (this.skyDomeMesh?.material as THREE.Material | undefined)?.dispose();
+    this.distantMountainMesh?.geometry.dispose();
+    (this.distantMountainMesh?.material as THREE.Material | undefined)?.dispose();
     this.snowPoints?.geometry.dispose();
     (this.snowPoints?.material as THREE.Material | undefined)?.dispose();
     this.rainLines?.geometry.dispose();

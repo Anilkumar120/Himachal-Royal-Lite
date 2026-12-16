@@ -11,13 +11,22 @@ export function usePWAInstall() {
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
+    const checkStandalone = () => {
+      const standaloneMq =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches;
+      const iosStandalone =
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      const twaLaunch = document.referrer.startsWith('android-app://');
+      setIsInstalled(standaloneMq || iosStandalone || twaLaunch);
+    };
+    checkStandalone();
 
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
+
+    const mq = window.matchMedia('(display-mode: standalone)');
+    mq.addEventListener?.('change', checkStandalone);
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -33,6 +42,7 @@ export function usePWAInstall() {
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
+      mq.removeEventListener?.('change', checkStandalone);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };

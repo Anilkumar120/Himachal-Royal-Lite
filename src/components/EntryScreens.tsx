@@ -108,7 +108,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
     <div className="fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/78 via-slate-950/22 to-slate-950/90 px-5 py-4 text-slate-100 select-none sm:py-6">
       <div className="flex w-full max-w-5xl items-center justify-between text-[11px] font-bold uppercase tracking-widest text-slate-300">
         <span>Himachal Pradesh · 12 Districts</span>
-        <span className="font-mono text-amber-300">v1.5.0</span>
+        <span className="font-mono text-amber-300">v4.4.0</span>
       </div>
 
       {/* Center Emblem */}
@@ -198,16 +198,16 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   const handleCheckUpdate = async () => {
     setStatusNote('Checking latest game update...');
     try {
-      const fn = (window as unknown as { __himachalCheckUpdate?: () => Promise<boolean> })
-        .__himachalCheckUpdate;
-      const found = fn ? await fn() : false;
+      const res = await window.__himachalCheckUpdate?.();
       setStatusNote(
-        found
+        res === 'update_ready'
           ? 'New update available! Tap Update Now at bottom-right.'
-          : 'You are on the latest Himachal Royale Lite build (v1.5.0).'
+          : res === 'offline'
+          ? 'Offline mode active — build v4.4.0 cached.'
+          : 'You are on the latest Himachal Royale Lite build (v4.4.0).'
       );
     } catch {
-      setStatusNote('Offline mode active — build v1.5.0 cached.');
+      setStatusNote('Offline mode active — build v4.4.0 cached.');
     }
   };
 
@@ -278,7 +278,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 font-mono text-[10px] font-bold text-slate-300">
-            v1.5.0
+            v4.4.0
           </span>
           <button
             type="button"

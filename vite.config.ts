@@ -21,31 +21,16 @@ export default defineConfig(() => {
           theme_color: '#0f1722',
           background_color: '#0f1722',
           display: 'standalone',
-          display_override: ['fullscreen', 'standalone'],
+          display_override: ['standalone', 'fullscreen'],
+          handle_links: 'preferred',
           launch_handler: {
-            client_mode: 'focus-existing',
+            client_mode: ['focus-existing', 'auto'],
           },
           prefer_related_applications: false,
           orientation: 'any',
           categories: ['games', 'action'],
           start_url: '/',
           scope: '/',
-          screenshots: [
-            {
-              src: '/screenshot-wide.svg',
-              sizes: '1280x720',
-              type: 'image/svg+xml',
-              form_factor: 'wide',
-              label: 'Himachal Royale Lite 3D Lobby & Mountain Arena',
-            },
-            {
-              src: '/screenshot-mobile.svg',
-              sizes: '720x1280',
-              type: 'image/svg+xml',
-              form_factor: 'narrow',
-              label: 'Mobile Touch Controls & Squad Drop',
-            },
-          ],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -68,13 +53,14 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webp,jpeg,jpg}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/**', '**/assets/images/**'],
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           skipWaiting: false,
           clientsClaim: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws/, /^\/assets\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws/, /^\/assets\//, /^\/\.well-known\//],
           runtimeCaching: [
             {
               urlPattern: /^\/(api|auth|ws)\b.*/i,

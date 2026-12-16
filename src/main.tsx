@@ -15,7 +15,33 @@ declare global {
 
 let swRegistration: ServiceWorkerRegistration | undefined;
 let initialBuildId: string | null = null;
-let reloadedOnControllerChange = false;
+let latestAvailableBuildId: string | null = null;
+let reloadingForUpdate = false;
+let updateAppliedInSession = false;
+
+const IS_PROD_BUILD = import.meta.env.PROD;
+const BUILD_DISMISS_KEY = 'hr_dismissed_build_id';
+const BUILD_APPLIED_KEY = 'hr_applied_build_id';
+
+function isBuildDismissed(buildId: string): boolean {
+  try {
+    return (
+      sessionStorage.getItem(BUILD_DISMISS_KEY) === buildId ||
+      sessionStorage.getItem(BUILD_APPLIED_KEY) === buildId
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function dismissPendingUpdateBanner(): void {
+  if (!latestAvailableBuildId) return;
+  try {
+    sessionStorage.setItem(BUILD_DISMISS_KEY, latestAvailableBuildId);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 async function repairCachedAppData(): Promise<void> {
   try {
@@ -47,8 +73,9 @@ async function checkServerVersion(): Promise<'update_ready' | 'up_to_date' | 'of
       initialBuildId = nextBuild;
       return 'up_to_date';
     }
-    if (nextBuild !== initialBuildId) {
-      window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
+    if (nextBuild !== initialBuildId && !updateAppliedInSession && !isBuildDismissed(nextBuild)) {
+      latestAvailableBuildId = nextBuild;
+      window.dispatchEvent(new CustomEvent('pwa-need-refresh', { detail: { buildId: nextBuild } }));
       return 'update_ready';
     }
     return 'up_to_date';
@@ -57,46 +84,69 @@ async function checkServerVersion(): Promise<'update_ready' | 'up_to_date' | 'of
   }
 }
 
-const updateSW = registerSW({
-  immediate: true,
-  onNeedRefresh() {
-    window.__himachalApplyUpdate = updateSW;
-    window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
-  },
-  onRegisteredSW(_swUrl, registration) {
-    swRegistration = registration;
-    if (!registration) return;
-    if (registration.waiting) {
+let userRequestedUpdate = false;
+let updateSW: ((reloadPage?: boolean) => Promise<void>) | undefined;
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  updateSW = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      if (!IS_PROD_BUILD || updateAppliedInSession) return;
+      if (latestAvailableBuildId && isBuildDismissed(latestAvailableBuildId)) return;
       window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
-    }
-    window.setInterval(() => {
-      if (navigator.onLine) {
-        registration.update().catch(() => {});
-        void checkServerVersion();
+    },
+    onRegisteredSW(_swUrl, registration) {
+      swRegistration = registration;
+      if (!registration || !IS_PROD_BUILD) return;
+      if (registration.waiting && !updateAppliedInSession) {
+        window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
       }
-    }, 25000);
-  },
-});
+      window.setInterval(() => {
+        if (navigator.onLine && document.visibilityState === 'visible') {
+          registration.update().catch(() => {});
+          void checkServerVersion();
+        }
+      }, 10 * 60 * 1000);
+    },
+  });
+}
 
 window.__himachalApplyUpdate = async (reloadPage = true) => {
+  if (reloadingForUpdate) return;
+  userRequestedUpdate = true;
+  updateAppliedInSession = true;
+  if (latestAvailableBuildId) {
+    try {
+      sessionStorage.setItem(BUILD_APPLIED_KEY, latestAvailableBuildId);
+    } catch {
+      // ignore
+    }
+  }
   try {
-    await updateSW(reloadPage);
+    await updateSW?.(false);
+    if (swRegistration?.waiting) {
+      swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    }
   } catch {
     // Fallback below
   }
-  if (reloadPage) {
+  if (reloadPage && !reloadingForUpdate) {
+    reloadingForUpdate = true;
     window.setTimeout(() => {
       window.location.replace(`${window.location.origin}/`);
-    }, 900);
+    }, 350);
   }
 };
 
 window.__himachalCheckUpdate = async () => {
   if (!navigator.onLine) return 'offline';
+  if (!IS_PROD_BUILD) {
+    return 'up_to_date';
+  }
   try {
     if (swRegistration) {
       await swRegistration.update();
-      if (swRegistration.waiting || swRegistration.installing) {
+      if ((swRegistration.waiting || swRegistration.installing) && !updateAppliedInSession) {
         window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
         return 'update_ready';
       }
@@ -108,17 +158,13 @@ window.__himachalCheckUpdate = async () => {
 };
 
 if (typeof window !== 'undefined') {
-  void checkServerVersion();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && navigator.onLine) {
-      swRegistration?.update().catch(() => {});
-      void checkServerVersion();
-    }
-  });
-  if ('serviceWorker' in navigator) {
+  if (IS_PROD_BUILD) {
+    void checkServerVersion();
+  }
+  if ('serviceWorker' in navigator && IS_PROD_BUILD) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!reloadedOnControllerChange) {
-        reloadedOnControllerChange = true;
+      if (userRequestedUpdate && !reloadingForUpdate) {
+        reloadingForUpdate = true;
         window.location.reload();
       }
     });

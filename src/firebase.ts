@@ -15,10 +15,13 @@ import {
   initializeFirestore,
   serverTimestamp,
   setDoc,
+  setLogLevel,
   updateDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type { PlayerProfile } from './shared/types.ts';
+
+setLogLevel('silent');
 
 export enum OperationType {
   CREATE = 'create',
@@ -53,7 +56,7 @@ export const db = (() => {
   try {
     return initializeFirestore(
       app,
-      { experimentalForceLongPolling: true },
+      { experimentalAutoDetectLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {

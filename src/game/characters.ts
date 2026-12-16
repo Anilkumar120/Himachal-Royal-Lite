@@ -904,7 +904,7 @@ export function createOperatorRig(
     metalness: 0.02,
     envMapIntensity: 0.3,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.16, 0.16),
   });
   const legMat = new THREE.MeshStandardMaterial({
     color: palette.legs,
@@ -912,7 +912,7 @@ export function createOperatorRig(
     metalness: 0.02,
     envMapIntensity: 0.28,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.16, 0.16),
   });
   const armorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -920,7 +920,7 @@ export function createOperatorRig(
     metalness: 0.08,
     envMapIntensity: 0.36,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.48, 0.48),
+    normalScale: new THREE.Vector2(0.18, 0.18),
   });
   const pouchMat = new THREE.MeshStandardMaterial({
     color: 0x293548,
@@ -928,7 +928,7 @@ export function createOperatorRig(
     metalness: 0.05,
     envMapIntensity: 0.32,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.44, 0.44),
+    normalScale: new THREE.Vector2(0.15, 0.15),
   });
   const innerShirtMat = new THREE.MeshStandardMaterial({
     color: 0x1f2937,
@@ -936,7 +936,7 @@ export function createOperatorRig(
     metalness: 0.01,
     envMapIntensity: 0.26,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.32, 0.32),
+    normalScale: new THREE.Vector2(0.12, 0.12),
   });
   const bagMat = new THREE.MeshStandardMaterial({
     color: 0x365314,
@@ -944,7 +944,7 @@ export function createOperatorRig(
     metalness: 0.08,
     envMapIntensity: 0.34,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.48, 0.48),
+    normalScale: new THREE.Vector2(0.18, 0.18),
   });
   const bagAccentMat = new THREE.MeshStandardMaterial({
     color: 0x65a30d,
@@ -970,7 +970,7 @@ export function createOperatorRig(
     envMapIntensity: 0.45,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
     bumpMap: textures.tacticalFabricBump,
-    bumpScale: 0.01,
+    bumpScale: 0.004,
   });
   const capMat = new THREE.MeshStandardMaterial({
     color: 0x365314,
@@ -979,7 +979,7 @@ export function createOperatorRig(
     envMapIntensity: 0.3,
     map: skinId === 'kullu_topi' ? textures.kulluWeave : null,
     normalMap: textures.clothNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
+    normalScale: new THREE.Vector2(0.15, 0.15),
   });
   const capBandMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
@@ -991,7 +991,7 @@ export function createOperatorRig(
     color: 0xd9a17b,
     map: getRealisticSkinShadeTexture(false),
     normalMap: textures.skinDetailNormal,
-    normalScale: new THREE.Vector2(0.32, 0.32),
+    normalScale: new THREE.Vector2(0.08, 0.08),
     roughness: 0.68,
     metalness: 0.0,
     envMapIntensity: 0.24,
@@ -1007,7 +1007,7 @@ export function createOperatorRig(
     roughness: 0.86,
     metalness: 0.02,
     bumpMap: getHairStrandBumpTexture(),
-    bumpScale: 0.018,
+    bumpScale: 0.007,
     envMapIntensity: 0.16,
   });
   const facePlateMat = new THREE.MeshStandardMaterial({
@@ -3255,7 +3255,64 @@ export function createOperatorRig(
         upperBody.rotation.set(0, 0, 0);
         upperBody.position.set(0, 0.91, 0);
 
-        if (activeEmote === 'salute') {
+        if (activeEmote === 'fire_attitude') {
+          const t = THREE.MathUtils.clamp(et / 3.4, 0, 1);
+          const spinT = THREE.MathUtils.clamp((t - 0.22) / 0.26, 0, 1);
+          const spinY = spinT > 0 && spinT < 1 ? spinT * spinT * (3 - 2 * spinT) * Math.PI * 2 : 0;
+          bodyPivot.rotation.set(0, spinY, 0);
+          bodyPivot.position.set(0, t < 0.22 ? Math.sin((t / 0.22) * Math.PI) * 0.08 : 0, 0);
+          if (t < 0.22) {
+            upperBody.rotation.set(-0.08, 0.15, 0);
+            leftArm.rotation.set(-1.35, 0.4, -0.3);
+            rightArm.rotation.set(0.35, 0, 0.45);
+            leftLeg.rotation.set(-0.35, 0, -0.18);
+            rightLeg.rotation.set(-0.35, 0, 0.18);
+            leftKneePivot.rotation.set(0.55, 0, 0);
+            rightKneePivot.rotation.set(0.55, 0, 0);
+          } else if (t < 0.48) {
+            upperBody.rotation.set(-0.14, 0, 0);
+            leftArm.rotation.set(-0.2, 0, -1.35);
+            rightArm.rotation.set(-0.2, 0, 1.35);
+            leftLeg.rotation.set(-0.2, 0, -0.15);
+            rightLeg.rotation.set(-0.2, 0, 0.15);
+          } else if (t < 0.78) {
+            const snap = Math.sin((t - 0.48) * 26);
+            upperBody.rotation.set(0.1, snap * 0.12, 0);
+            rightArm.rotation.set(-1.45 - Math.max(0, snap) * 0.25, -0.1, 0.1);
+            leftArm.rotation.set(-1.35 + Math.max(0, snap) * 0.18, 0.1, -0.1);
+            leftLeg.rotation.set(-0.48, 0, -0.12);
+            rightLeg.rotation.set(0.28, 0, 0.12);
+            leftKneePivot.rotation.set(0.65, 0, 0);
+            rightKneePivot.rotation.set(0.25, 0, 0);
+          } else {
+            upperBody.rotation.set(-0.12, -0.15, 0);
+            leftArm.rotation.set(-0.92, 0.48, 0.12);
+            rightArm.rotation.set(-0.92, -0.48, -0.12);
+            leftElbowPivot.rotation.set(-1.3, 0, 0);
+            rightElbowPivot.rotation.set(-1.3, 0, 0);
+            leftLeg.rotation.set(0.08, 0, -0.16);
+            rightLeg.rotation.set(-0.08, 0, 0.16);
+          }
+        } else if (activeEmote === 'disco_groove') {
+          const t = THREE.MathUtils.clamp(et / 3.6, 0, 1);
+          const beat = Math.sin(et * 9.4);
+          const half = Math.sin(et * 4.7);
+          const spinPhase = THREE.MathUtils.clamp((t - 0.68) / 0.24, 0, 1);
+          bodyPivot.position.set(Math.sin(et * 4.7) * 0.12, Math.abs(beat) * 0.1, 0);
+          bodyPivot.rotation.set(0, spinPhase > 0 ? spinPhase * spinPhase * (3 - 2 * spinPhase) * Math.PI * 2 : half * 0.22, half * 0.09);
+          upperBody.rotation.set(0.06, -half * 0.16, -half * 0.08);
+          if (half >= 0) {
+            rightArm.rotation.set(-2.55, 0.1, 0.35);
+            leftArm.rotation.set(0.25, 0, -0.45);
+          } else {
+            leftArm.rotation.set(-2.55, -0.1, -0.35);
+            rightArm.rotation.set(0.25, 0, 0.45);
+          }
+          leftLeg.rotation.set(-Math.max(0, beat) * 0.55, 0, -0.1);
+          rightLeg.rotation.set(-Math.max(0, -beat) * 0.55, 0, 0.1);
+          leftKneePivot.rotation.set(0.18 + Math.max(0, beat) * 0.72, 0, 0);
+          rightKneePivot.rotation.set(0.18 + Math.max(0, -beat) * 0.72, 0, 0);
+        } else if (activeEmote === 'salute') {
           const snap = Math.min(1, et * 4.5);
           upperBody.rotation.set(-0.04 * snap, 0, 0);
           leftArm.rotation.set(0.05, 0, -0.1);
@@ -5361,39 +5418,44 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
   const trimMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38, metalness: 0.55 });
 
   const helmetShell = new THREE.Mesh(
-    new THREE.SphereGeometry(0.145, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    new THREE.SphereGeometry(0.132, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
     helmetMat
   );
-  helmetShell.position.set(0, 0.055, 0);
-  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.016, 8, 18), visorMat);
+  helmetShell.position.set(0, 0.085, 0);
+  const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.126, 0.013, 8, 18), visorMat);
   helmetRim.rotation.x = Math.PI / 2;
-  helmetRim.position.set(0, 0.032, 0);
-  const spetsnazVisor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.06), visorMat);
-  spetsnazVisor.position.set(0, 0.01, 0.135);
+  helmetRim.position.set(0, 0.062, 0);
+  const spetsnazVisor = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.10, 0.04), visorMat);
+  spetsnazVisor.position.set(0, 0.036, 0.118);
   const helmetGroup = new THREE.Group();
   helmetGroup.add(helmetShell, helmetRim, spetsnazVisor);
 
   const capDome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.125, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    new THREE.SphereGeometry(0.118, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
     capMat
   );
-  capDome.position.set(0, 0.052, 0);
-  const capTrim = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.015, 6, 18), trimMat);
+  capDome.position.set(0, 0.082, 0);
+  const capTrim = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.012, 6, 18), trimMat);
   capTrim.rotation.x = Math.PI / 2;
-  capTrim.position.set(0, 0.05, 0);
-  const capVisor = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.012, 12, 1, false, -0.9, 1.8), capMat);
-  capVisor.position.set(0, 0.044, 0.065);
+  capTrim.position.set(0, 0.078, 0);
+  const capVisor = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.01, 12, 1, false, -0.85, 1.7), capMat);
+  capVisor.position.set(0, 0.072, 0.06);
   const capGroup = new THREE.Group();
   capGroup.add(capDome, capTrim, capVisor);
 
   headAnchor.add(helmetGroup, capGroup);
 
-  const packBody = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.36, 0.15), bagMat);
-  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.16), trimMat);
-  packFlap.position.set(0, 0.145, 0);
+  const packBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.17, 6, 12), bagMat);
+  packBody.scale.set(1.15, 1.0, 0.62);
+  const packFlap = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.05, 4, 10), trimMat);
+  packFlap.scale.set(1.22, 0.72, 0.68);
+  packFlap.position.set(0, 0.115, -0.015);
+  const packPocket = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.055, 4, 10), bagMat);
+  packPocket.scale.set(1.2, 0.9, 0.55);
+  packPocket.position.set(0, -0.065, -0.062);
   const bagGroup = new THREE.Group();
-  bagGroup.add(packBody, packFlap);
-  bagGroup.position.set(0, 0.02, -0.155);
+  bagGroup.add(packBody, packFlap, packPocket);
+  bagGroup.position.set(0, 0.14, -0.155);
   backAnchor.add(bagGroup);
 
   for (const grp of [headAnchor, backAnchor]) {

@@ -50,7 +50,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
-const APP_VERSION = '3.8.0';
+const APP_VERSION = '4.1.0';
 const DIST_DIR = path.resolve(__dirname, 'dist');
 const APP_BUILD_ID = (() => {
   try {
@@ -61,7 +61,7 @@ const APP_BUILD_ID = (() => {
   } catch {
     // ignore
   }
-  return process.env.K_REVISION ?? `${APP_VERSION}-${Date.now()}`;
+  return process.env.K_REVISION ?? APP_VERSION;
 })();
 
 interface PendingOAuthState {
@@ -740,6 +740,31 @@ async function startServer() {
   app.get('/api/rooms', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({ rooms: mpServer.getActiveRooms() });
+  });
+
+  // Digital Asset Links for Google Play Store Trusted Web Activity (TWA)
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const packageName =
+      process.env.ANDROID_PACKAGE_NAME?.trim() || 'com.himachalroyale.lite';
+    const fingerprints = (process.env.ANDROID_SHA256_CERT_FINGERPRINTS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json(
+      fingerprints.length > 0
+        ? [
+            {
+              relation: ['delegate_permission/common.handle_all_urls'],
+              target: {
+                namespace: 'android_app',
+                package_name: packageName,
+                sha256_cert_fingerprints: fingerprints,
+              },
+            },
+          ]
+        : []
+    );
   });
 
   app.use((req, res, next) => {

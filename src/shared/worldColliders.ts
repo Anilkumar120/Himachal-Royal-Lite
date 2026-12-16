@@ -21,6 +21,7 @@ export interface ColliderBox {
   doorId?: string;
   isWindowSill?: boolean;
   isFoundation?: boolean;
+  isClimbable?: boolean;
   // Exact Oriented Bounding Box (OBB) for rotated house walls, covers & doors
   cx?: number;
   cz?: number;
@@ -28,6 +29,42 @@ export interface ColliderBox {
   sin?: number;
   halfW?: number;
   halfD?: number;
+  // Shared climbable granite boulder heightfield parameters (1:1 with visual rock geometry)
+  rockBaseY?: number;
+  rockScale?: number;
+  rockSeed?: number;
+  rockVariant?: RockVariant;
+}
+
+export type RockVariant = 'main' | 'outcrop';
+
+export interface RockOutcropPlacement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  seed: number;
+}
+
+export interface WindowVaultTarget {
+  entryX: number;
+  entryZ: number;
+  midExitX: number;
+  midExitZ: number;
+  sillY: number;
+  crossX: number;
+  crossY: number;
+  crossZ: number;
+}
+
+export interface ClimbableWallTarget {
+  entryX: number;
+  entryZ: number;
+  standX: number;
+  standY: number;
+  standZ: number;
+  wallTopY: number;
 }
 
 export interface WalkableFloorPad {
@@ -108,6 +145,82 @@ export interface RockPlacement {
   seed: number;
 }
 
+export const ROCK_BASE_RADIUS: Record<RockVariant, { rx: number; rz: number; maxH: number }> = {
+  main: { rx: 1.98, rz: 1.72, maxH: 1.56 },
+  outcrop: { rx: 1.24, rz: 1.08, maxH: 0.92 },
+};
+
+export function rockLobeFactor(ang: number, variant: RockVariant): number {
+  if (variant === 'main') {
+    return (
+      1.0 +
+      0.10 * Math.sin(ang * 2 + 0.55) +
+      0.065 * Math.cos(ang * 3 - 0.85) +
+      0.035 * Math.sin(ang * 5 + 1.35)
+    );
+  }
+  return 1.0 + 0.11 * Math.sin(ang * 2 - 0.4) + 0.06 * Math.cos(ang * 3 + 1.1);
+}
+
+/**
+ * Exact upper-surface height (in unit boulder local space, before multiplying by `scale`)
+ * for radial fraction `u` in [0, 1]. Broad slightly-crowned plateau + climbable shoulder; 0 at equator `u >= 1`.
+ */
+export function rockTopHeightFromU(
+  u: number,
+  lx: number,
+  lz: number,
+  variant: RockVariant
+): number {
+  if (u >= 1) return 0;
+  const maxH = ROCK_BASE_RADIUS[variant].maxH;
+  const cu = u < 0 ? 0 : u;
+  let profile: number;
+  if (cu <= 0.52) {
+    const t = cu / 0.52;
+    profile = 1.0 - t * t * 0.16;
+  } else {
+    const t = (cu - 0.52) / 0.48;
+    const baseSlope = Math.pow(1 - t, 0.82) * 0.84;
+    const shelf = Math.sin(t * Math.PI * 2) * 0.04 * (1 - t);
+    profile = Math.max(0, baseSlope + shelf);
+  }
+  const rimFade = 1 - cu * cu;
+  const ripple =
+    (Math.sin(lx * 1.45 + lz * 1.15) * Math.cos(lz * 1.35 - lx * 0.85) * 0.065 +
+      Math.sin(lx * 2.9 - lz * 2.4) * 0.025) *
+    rimFade;
+  return Math.max(0, maxH * profile + ripple * maxH);
+}
+
+export function sampleRockSurfaceLocalY(
+  lxUnit: number,
+  lzUnit: number,
+  variant: RockVariant
+): number | null {
+  const { rx, rz } = ROCK_BASE_RADIUS[variant];
+  const ang = Math.atan2(lzUnit, lxUnit);
+  const lobe = rockLobeFactor(ang, variant);
+  const nx = lxUnit / (rx * lobe);
+  const nz = lzUnit / (rz * lobe);
+  const u = Math.hypot(nx, nz);
+  if (u >= 1) return null;
+  return rockTopHeightFromU(u, lxUnit, lzUnit, variant);
+}
+
+export function getRockOutcrops(rk: RockPlacement): [RockOutcropPlacement, RockOutcropPlacement] {
+  const make = (k: 0 | 1): RockOutcropPlacement => {
+    const ang = rk.rotY + k * 2.45 + (rk.seed % 7) * 0.25;
+    const rad = rk.scale * (1.28 + k * 0.22);
+    const ox = rk.x + Math.cos(ang) * rad;
+    const oz = rk.z + Math.sin(ang) * rad;
+    const oy = groundHeightAt(ox, oz) - 0.12;
+    const oScale = rk.scale * (0.76 - k * 0.12);
+    return { x: ox, y: oy, z: oz, scale: oScale, rotY: ang + 0.9, seed: rk.seed + k };
+  };
+  return [make(0), make(1)];
+}
+
 export interface AppleTreePlacement {
   x: number;
   y: number;
@@ -172,7 +285,8 @@ function pushCollider(
   topY: number,
   kind: ColliderBox['kind'] = 'wall',
   doorId?: string,
-  minY?: number
+  minY?: number,
+  isClimbable?: boolean
 ): number {
   colliders.push({
     minX: cx - w / 2,
@@ -183,6 +297,7 @@ function pushCollider(
     topY,
     kind,
     doorId,
+    isClimbable,
   });
   return colliders.length - 1;
 }
@@ -201,7 +316,8 @@ function pushRotatedWallCollider(
   doorId?: string,
   minY?: number,
   isWindowSill?: boolean,
-  isFoundation?: boolean
+  isFoundation?: boolean,
+  isClimbable?: boolean
 ): { wx: number; wz: number; colliderIndex: number } {
   const cos = Math.cos(rotY);
   const sin = Math.sin(rotY);
@@ -222,6 +338,7 @@ function pushRotatedWallCollider(
     doorId,
     isWindowSill,
     isFoundation,
+    isClimbable,
     cx: wx,
     cz: wz,
     cos,
@@ -436,23 +553,78 @@ function pushWindowedWallZ(
   );
 }
 
+const SPATIAL_CELL_SIZE = 16;
+const SPATIAL_INV_CELL = 1 / SPATIAL_CELL_SIZE;
+const SPATIAL_OFFSET = 32; // supports [-512, +512]
+const SPATIAL_DIM = 64;
+const SPATIAL_TOTAL = SPATIAL_DIM * SPATIAL_DIM;
+
+function clampCell(v: number): number {
+  const c = Math.floor(v * SPATIAL_INV_CELL) + SPATIAL_OFFSET;
+  return c < 0 ? 0 : c >= SPATIAL_DIM ? SPATIAL_DIM - 1 : c;
+}
+
+interface FloorPadGrid {
+  length: number;
+  buckets: Array<number[] | undefined>;
+}
+
+const floorPadGridCache = new WeakMap<WalkableFloorPad[], FloorPadGrid>();
+
+function getFloorPadGrid(pads: WalkableFloorPad[]): FloorPadGrid {
+  const existing = floorPadGridCache.get(pads);
+  if (existing && existing.length === pads.length) return existing;
+  const buckets: Array<number[] | undefined> = new Array(SPATIAL_TOTAL);
+  for (let i = 0; i < pads.length; i++) {
+    const p = pads[i];
+    const absCos = Math.abs(p.cos);
+    const absSin = Math.abs(p.sin);
+    const ex = p.halfW * absCos + p.halfD * absSin + 0.05;
+    const ez = p.halfW * absSin + p.halfD * absCos + 0.05;
+    const minCx = clampCell(p.cx - ex);
+    const maxCx = clampCell(p.cx + ex);
+    const minCz = clampCell(p.cz - ez);
+    const maxCz = clampCell(p.cz + ez);
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const row = cz * SPATIAL_DIM;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = row + cx;
+        let bucket = buckets[key];
+        if (!bucket) {
+          bucket = [];
+          buckets[key] = bucket;
+        }
+        bucket.push(i);
+      }
+    }
+  }
+  const grid: FloorPadGrid = { length: pads.length, buckets };
+  floorPadGridCache.set(pads, grid);
+  return grid;
+}
+
 export function getFloorPadHeightAt(
   x: number,
   z: number,
   pads: WalkableFloorPad[],
   currentY?: number
 ): number | null {
+  if (pads.length === 0) return null;
+  const grid = getFloorPadGrid(pads);
+  const bucket = grid.buckets[clampCell(z) * SPATIAL_DIM + clampCell(x)];
+  if (!bucket) return null;
   let maxFloor: number | null = null;
-  for (let i = 0; i < pads.length; i++) {
-    const p = pads[i];
+  for (let bi = 0; bi < bucket.length; bi++) {
+    const p = pads[bucket[bi]];
     // Multi-story support: ignore upper floors/decks above normal step-up height
     if (currentY !== undefined && p.floorY > currentY + 0.62) continue;
     const dx = x - p.cx;
     const dz = z - p.cz;
-    if (Math.abs(dx) > p.halfW + p.halfD || Math.abs(dz) > p.halfW + p.halfD) continue;
+    const span = p.halfW + p.halfD;
+    if (dx > span || dx < -span || dz > span || dz < -span) continue;
     const lx = dx * p.cos - dz * p.sin;
     const lz = dx * p.sin + dz * p.cos;
-    if (Math.abs(lx) <= p.halfW && Math.abs(lz) <= p.halfD) {
+    if (lx <= p.halfW && lx >= -p.halfW && lz <= p.halfD && lz >= -p.halfD) {
       if (maxFloor === null || p.floorY > maxFloor) {
         maxFloor = p.floorY;
       }
@@ -497,7 +669,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
         pushCollider(colliders, px, pz, 0.85, 0.85, sy + 7.2, 'wall', undefined, sy - 10);
       }
     }
-    pushCollider(colliders, sx + 15.5, sz - 10.5, 3.4, 1.45, sy + 2.35, 'wall', undefined, sy - 10);
+    pushCollider(colliders, sx + 15.5, sz - 10.5, 3.4, 1.45, sy + 2.35, 'wall', undefined, sy - 10, true);
   }
 
   // 2. Manali Temple & Pylon (-172, -168)
@@ -537,7 +709,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
       { x: 8.5, z: -9.5, h: 2.1 },
     ];
     for (const co of crateOffsets) {
-      pushCollider(colliders, kx + co.x, kz + co.z, 3.4, 2.4, ky + co.h + 0.1, 'wall');
+      pushCollider(colliders, kx + co.x, kz + co.z, 3.4, 2.4, ky + co.h + 0.08, 'wall', undefined, undefined, true);
     }
   }
 
@@ -640,7 +812,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
       const crateX = oc.cx + 4.0;
       const crateZ = oc.cz + 11.5;
       const crateY = groundHeightAt(crateX, crateZ);
-      pushCollider(colliders, crateX, crateZ, 2.2, 1.5, crateY + 1.1, 'wall');
+      pushCollider(colliders, crateX, crateZ, 2.2, 1.5, crateY + 1.12, 'wall', undefined, undefined, true);
       orchards.push({ id: oc.id, cx: oc.cx, cz: oc.cz, trees: orchardTrees });
     }
   }
@@ -1390,7 +1562,7 @@ export function buildWorldCollisionData(): WorldCollisionData {
         { x: -3.8, z: -1.6 },
         { x: 3.8, z: 1.6 },
       ]) {
-        pushRotatedWallCollider(colliders, wx, wz, wp.rot, cr.x, cr.z, 2.2, 1.6, floorY + 1.65, 'wall');
+        pushRotatedWallCollider(colliders, wx, wz, wp.rot, cr.x, cr.z, 2.2, 1.6, floorY + 1.62, 'wall', undefined, floorY - 0.1, false, false, true);
       }
 
       const frontDoorId = `door_${doorSeq++}`;
@@ -1636,15 +1808,60 @@ export function buildWorldCollisionData(): WorldCollisionData {
 
     const ry = groundHeightAt(rx, rz);
     const sc = 0.75 + ((rAttempt * 19) % 65) / 100;
-    rocks.push({
+    const rk: RockPlacement = {
       x: rx,
-      y: ry - 0.25,
+      y: ry - 0.12,
       z: rz,
       scale: sc,
       rotY: rAttempt * 0.9,
       seed: rAttempt,
-    });
-    pushCollider(colliders, rx, rz, 3.1 * sc, 2.8 * sc, ry + 2.6 * sc, 'rock');
+    };
+    rocks.push(rk);
+
+    const pushRockCollider = (
+      px: number,
+      py: number,
+      pz: number,
+      rScale: number,
+      rotY: number,
+      seed: number,
+      variant: RockVariant
+    ) => {
+      const dims = ROCK_BASE_RADIUS[variant];
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const lobeMax = variant === 'main' ? 1.21 : 1.18;
+      const hw = dims.rx * lobeMax * rScale;
+      const hd = dims.rz * lobeMax * rScale;
+      const aw = hw * Math.abs(cos) + hd * Math.abs(sin);
+      const ad = hw * Math.abs(sin) + hd * Math.abs(cos);
+      colliders.push({
+        minX: px - aw,
+        maxX: px + aw,
+        minZ: pz - ad,
+        maxZ: pz + ad,
+        minY: py - 3.0,
+        topY: py + dims.maxH * 1.12 * rScale,
+        kind: 'rock',
+        cx: px,
+        cz: pz,
+        cos,
+        sin,
+        halfW: hw,
+        halfD: hd,
+        rockBaseY: py,
+        rockScale: rScale,
+        rockSeed: seed,
+        rockVariant: variant,
+      });
+    };
+
+    pushRockCollider(rk.x, rk.y, rk.z, rk.scale, rk.rotY, rk.seed, 'main');
+    const outcrops = getRockOutcrops(rk);
+    for (let k = 0; k < outcrops.length; k++) {
+      const oc = outcrops[k];
+      pushRockCollider(oc.x, oc.y, oc.z, oc.scale, oc.rotY, oc.seed, 'outcrop');
+    }
   }
 
   // 12. Tactical Concrete Jersey Barricades ("Barigat") along bridges, depots, fuel hubs & airstrip checkpoints
@@ -1698,7 +1915,10 @@ export function buildWorldCollisionData(): WorldCollisionData {
       by + 1.26 * sc,
       'wall',
       undefined,
-      by - 0.3
+      by - 0.3,
+      false,
+      false,
+      true
     );
   }
 
@@ -1744,7 +1964,10 @@ export function buildWorldCollisionData(): WorldCollisionData {
       wy + height,
       'wall',
       undefined,
-      wy - 0.35
+      wy - 0.35,
+      false,
+      false,
+      true
     );
   }
 
@@ -1763,92 +1986,320 @@ export function buildWorldCollisionData(): WorldCollisionData {
   };
 }
 
+interface ColliderSpatialGrid {
+  length: number;
+  buckets: Array<number[] | undefined>;
+  sillBuckets: Array<number[] | undefined>;
+  rockBuckets: Array<number[] | undefined>;
+  climbBuckets: Array<number[] | undefined>;
+  stamp: Int32Array;
+  nextStamp: number;
+}
+
+const colliderGridCache = new WeakMap<ColliderBox[], ColliderSpatialGrid>();
+
+function getColliderGrid(colliders: ColliderBox[]): ColliderSpatialGrid {
+  const existing = colliderGridCache.get(colliders);
+  if (existing && existing.length === colliders.length) return existing;
+  const buckets: Array<number[] | undefined> = new Array(SPATIAL_TOTAL);
+  const sillBuckets: Array<number[] | undefined> = new Array(SPATIAL_TOTAL);
+  const rockBuckets: Array<number[] | undefined> = new Array(SPATIAL_TOTAL);
+  const climbBuckets: Array<number[] | undefined> = new Array(SPATIAL_TOTAL);
+  for (let i = 0; i < colliders.length; i++) {
+    const b = colliders[i];
+    const isSill = Boolean(b.isWindowSill);
+    const isClimbableRock = b.kind === 'rock' && b.rockScale !== undefined;
+    const isClimbWall = Boolean(b.isClimbable && !b.isWindowSill);
+    const minCx = clampCell(b.minX - 0.1);
+    const maxCx = clampCell(b.maxX + 0.1);
+    const minCz = clampCell(b.minZ - 0.1);
+    const maxCz = clampCell(b.maxZ + 0.1);
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const row = cz * SPATIAL_DIM;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = row + cx;
+        let bucket = buckets[key];
+        if (!bucket) {
+          bucket = [];
+          buckets[key] = bucket;
+        }
+        bucket.push(i);
+        if (isSill) {
+          let sb = sillBuckets[key];
+          if (!sb) {
+            sb = [];
+            sillBuckets[key] = sb;
+          }
+          sb.push(i);
+        }
+        if (isClimbableRock) {
+          let rb = rockBuckets[key];
+          if (!rb) {
+            rb = [];
+            rockBuckets[key] = rb;
+          }
+          rb.push(i);
+        }
+      }
+    }
+    if (isClimbWall) {
+      // Pad climbable wall buckets by 0.45m so edge-standing checks never miss a cell boundary
+      const cMinX = clampCell(b.minX - 0.45);
+      const cMaxX = clampCell(b.maxX + 0.45);
+      const cMinZ = clampCell(b.minZ - 0.45);
+      const cMaxZ = clampCell(b.maxZ + 0.45);
+      for (let cz = cMinZ; cz <= cMaxZ; cz++) {
+        const row = cz * SPATIAL_DIM;
+        for (let cx = cMinX; cx <= cMaxX; cx++) {
+          const key = row + cx;
+          let cb = climbBuckets[key];
+          if (!cb) {
+            cb = [];
+            climbBuckets[key] = cb;
+          }
+          cb.push(i);
+        }
+      }
+    }
+  }
+  const grid: ColliderSpatialGrid = {
+    length: colliders.length,
+    buckets,
+    sillBuckets,
+    rockBuckets,
+    climbBuckets,
+    stamp: new Int32Array(colliders.length),
+    nextStamp: 1,
+  };
+  colliderGridCache.set(colliders, grid);
+  return grid;
+}
+
+export function getRockSurfaceHeightAt(
+  colliders: ColliderBox[],
+  x: number,
+  z: number,
+  currentY?: number
+): number | null {
+  if (colliders.length === 0) return null;
+  const grid = getColliderGrid(colliders);
+  const bucket = grid.rockBuckets[clampCell(z) * SPATIAL_DIM + clampCell(x)];
+  if (!bucket) return null;
+  let maxY: number | null = null;
+  for (let bi = 0; bi < bucket.length; bi++) {
+    const b = colliders[bucket[bi]];
+    if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+    if (
+      b.rockScale === undefined ||
+      b.rockBaseY === undefined ||
+      b.cx === undefined ||
+      b.cz === undefined ||
+      b.cos === undefined ||
+      b.sin === undefined
+    ) {
+      continue;
+    }
+    const relX = x - b.cx;
+    const relZ = z - b.cz;
+    const invS = 1 / b.rockScale;
+    const lxUnit = (relX * b.cos - relZ * b.sin) * invS;
+    const lzUnit = (relX * b.sin + relZ * b.cos) * invS;
+    const localH = sampleRockSurfaceLocalY(lxUnit, lzUnit, b.rockVariant ?? 'main');
+    if (localH === null) continue;
+    const surfY = b.rockBaseY + localH * b.rockScale;
+    if (currentY !== undefined && surfY > currentY + 0.78) continue;
+    if (maxY === null || surfY > maxY) {
+      maxY = surfY;
+    }
+  }
+  return maxY;
+}
+
+function allocStamp(grid: ColliderSpatialGrid): number {
+  let s = grid.nextStamp + 1;
+  if (s >= 0x7fffffff) {
+    grid.stamp.fill(0);
+    s = 1;
+  }
+  grid.nextStamp = s;
+  return s;
+}
+
 export function resolveEntityCollisions(
   colliders: ColliderBox[],
   isDoorOpen: (doorId: string) => boolean,
   nx: number,
   nz: number,
   py: number,
-  radius: number
+  radius: number,
+  ignoreWindowSills = false
 ): { x: number; z: number } {
   let rx = Math.max(-258, Math.min(258, nx));
   let rz = Math.max(-258, Math.min(258, nz));
+  if (colliders.length === 0) return { x: rx, z: rz };
 
-  for (let pass = 0; pass < 8; pass++) {
+  const grid = getColliderGrid(colliders);
+  const buckets = grid.buckets;
+  const stamp = grid.stamp;
+  const rSq = radius * radius;
+  const pad = radius + 0.05;
+
+  for (let pass = 0; pass < 6; pass++) {
     let adjusted = false;
-    for (let i = 0; i < colliders.length; i++) {
-      const b = colliders[i];
-      if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
-      if (b.minY !== undefined && py + 1.72 <= b.minY) continue;
-      // Window sills keep their true topY for raycasts & vault detection,
-      // while movement/jumping blocks the full [baseY .. baseY+2.40] opening so no entity clips through windows
-      const effTopY = b.isWindowSill ? b.topY + 1.35 : b.topY;
-      const stepTolerance = b.isFoundation ? 0.06 : 0.32;
-      if (py >= effTopY - stepTolerance) continue;
+    const minCx = clampCell(rx - pad);
+    const maxCx = clampCell(rx + pad);
+    const minCz = clampCell(rz - pad);
+    const maxCz = clampCell(rz + pad);
+    const multiCell = minCx !== maxCx || minCz !== maxCz;
+    const tag = multiCell ? allocStamp(grid) : 0;
 
-      if (
-        b.cx !== undefined &&
-        b.cz !== undefined &&
-        b.cos !== undefined &&
-        b.sin !== undefined &&
-        b.halfW !== undefined &&
-        b.halfD !== undefined
-      ) {
-        const relX = rx - b.cx;
-        const relZ = rz - b.cz;
-        const lx = relX * b.cos - relZ * b.sin;
-        const lz = relX * b.sin + relZ * b.cos;
-        // Exact rounded closest-point circle-vs-OBB pushout (prevents corner clipping!)
-        const clampedX = Math.max(-b.halfW, Math.min(b.halfW, lx));
-        const clampedZ = Math.max(-b.halfD, Math.min(b.halfD, lz));
-        const dx = lx - clampedX;
-        const dz = lz - clampedZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < radius * radius) {
-          let pushLx = 0;
-          let pushLz = 0;
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            const pen = radius - dist;
-            pushLx = (dx / dist) * pen;
-            pushLz = (dz / dist) * pen;
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const row = cz * SPATIAL_DIM;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = buckets[row + cx];
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const idx = bucket[bi];
+          if (multiCell) {
+            if (stamp[idx] === tag) continue;
+            stamp[idx] = tag;
+          }
+          const b = colliders[idx];
+          if (rx + radius < b.minX || rx - radius > b.maxX || rz + radius < b.minZ || rz - radius > b.maxZ) {
+            continue;
+          }
+          if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
+          if (ignoreWindowSills && b.isWindowSill && py >= b.topY - 0.18) continue;
+          const entityHeight = ignoreWindowSills ? 0.96 : 1.72;
+          if (b.minY !== undefined && py + entityHeight <= b.minY) continue;
+          // Window sills keep their true topY for raycasts & vault detection,
+          // while movement/jumping blocks the full [baseY .. baseY+2.40] opening so no entity clips through windows
+          const effTopY = b.isWindowSill ? b.topY + 1.35 : b.topY;
+          const stepTolerance = b.isFoundation ? 0.06 : 0.32;
+          if (py >= effTopY - stepTolerance) continue;
+
+          // Climbable granite boulders: smooth radial contour collision for players/bots (vehicles stay solid)
+          if (
+            b.kind === 'rock' &&
+            radius < 1.2 &&
+            b.rockScale !== undefined &&
+            b.rockBaseY !== undefined &&
+            b.cx !== undefined &&
+            b.cz !== undefined &&
+            b.cos !== undefined &&
+            b.sin !== undefined
+          ) {
+            const relX = rx - b.cx;
+            const relZ = rz - b.cz;
+            const lx = relX * b.cos - relZ * b.sin;
+            const lz = relX * b.sin + relZ * b.cos;
+            const radDist = Math.hypot(lx, lz);
+            const dirLx = radDist > 1e-4 ? lx / radDist : 1;
+            const dirLz = radDist > 1e-4 ? lz / radDist : 0;
+            const margin = radius * 0.42;
+            const checkDist = Math.max(0, radDist - margin);
+            const invS = 1 / b.rockScale;
+            const variant = b.rockVariant ?? 'main';
+            const ang = Math.atan2(dirLz, dirLx);
+            const lobe = rockLobeFactor(ang, variant);
+            const dims = ROCK_BASE_RADIUS[variant];
+            const rEll = 1 / Math.hypot(dirLx / (dims.rx * lobe), dirLz / (dims.rz * lobe));
+            const curU = (checkDist * invS) / rEll;
+            if (curU < 1) {
+              const probeLx = dirLx * checkDist * invS;
+              const probeLz = dirLz * checkDist * invS;
+              const surfY = b.rockBaseY + rockTopHeightFromU(curU, probeLx, probeLz, variant) * b.rockScale;
+              const maxClimbY = py + 0.65;
+              if (surfY > maxClimbY) {
+                let lo = curU;
+                let hi = 1.0;
+                for (let it = 0; it < 6; it++) {
+                  const mid = (lo + hi) * 0.5;
+                  const mDist = mid * rEll;
+                  const mY =
+                    b.rockBaseY +
+                    rockTopHeightFromU(mid, dirLx * mDist, dirLz * mDist, variant) * b.rockScale;
+                  if (mY > maxClimbY) lo = mid;
+                  else hi = mid;
+                }
+                const targetDist = hi * rEll * b.rockScale + margin + 0.01;
+                if (targetDist > radDist) {
+                  const newLx = dirLx * targetDist;
+                  const newLz = dirLz * targetDist;
+                  rx = b.cx + newLx * b.cos + newLz * b.sin;
+                  rz = b.cz - newLx * b.sin + newLz * b.cos;
+                  adjusted = true;
+                }
+              }
+            }
+            continue;
+          }
+
+          if (
+            b.cx !== undefined &&
+            b.cz !== undefined &&
+            b.cos !== undefined &&
+            b.sin !== undefined &&
+            b.halfW !== undefined &&
+            b.halfD !== undefined
+          ) {
+            const relX = rx - b.cx;
+            const relZ = rz - b.cz;
+            const lx = relX * b.cos - relZ * b.sin;
+            const lz = relX * b.sin + relZ * b.cos;
+            // Exact rounded closest-point circle-vs-OBB pushout (prevents corner clipping!)
+            const clampedX = Math.max(-b.halfW, Math.min(b.halfW, lx));
+            const clampedZ = Math.max(-b.halfD, Math.min(b.halfD, lz));
+            const dx = lx - clampedX;
+            const dz = lz - clampedZ;
+            const distSq = dx * dx + dz * dz;
+            if (distSq < rSq) {
+              let pushLx = 0;
+              let pushLz = 0;
+              if (distSq > 1e-8) {
+                const dist = Math.sqrt(distSq);
+                const pen = radius - dist;
+                pushLx = (dx / dist) * pen;
+                pushLz = (dz / dist) * pen;
+              } else {
+                const penX = b.halfW + radius - Math.abs(lx);
+                const penZ = b.halfD + radius - Math.abs(lz);
+                if (penX < penZ) {
+                  pushLx = (lx >= 0 ? 1 : -1) * penX;
+                } else {
+                  pushLz = (lz >= 0 ? 1 : -1) * penZ;
+                }
+              }
+              rx += pushLx * b.cos + pushLz * b.sin;
+              rz += -pushLx * b.sin + pushLz * b.cos;
+              adjusted = true;
+            }
           } else {
-            const penX = b.halfW + radius - Math.abs(lx);
-            const penZ = b.halfD + radius - Math.abs(lz);
-            if (penX < penZ) {
-              pushLx = (lx >= 0 ? 1 : -1) * penX;
-            } else {
-              pushLz = (lz >= 0 ? 1 : -1) * penZ;
+            const clampedX = Math.max(b.minX, Math.min(b.maxX, rx));
+            const clampedZ = Math.max(b.minZ, Math.min(b.maxZ, rz));
+            const dx = rx - clampedX;
+            const dz = rz - clampedZ;
+            const distSq = dx * dx + dz * dz;
+            if (distSq < rSq) {
+              if (distSq > 1e-8) {
+                const dist = Math.sqrt(distSq);
+                const pen = radius - dist;
+                rx += (dx / dist) * pen;
+                rz += (dz / dist) * pen;
+              } else {
+                const dLeft = Math.abs(rx - b.minX);
+                const dRight = Math.abs(b.maxX - rx);
+                const dTop = Math.abs(rz - b.minZ);
+                const dBot = Math.abs(b.maxZ - rz);
+                const m = Math.min(dLeft, dRight, dTop, dBot);
+                if (m === dLeft) rx = b.minX - radius;
+                else if (m === dRight) rx = b.maxX + radius;
+                else if (m === dTop) rz = b.minZ - radius;
+                else rz = b.maxZ + radius;
+              }
+              adjusted = true;
             }
           }
-          rx += pushLx * b.cos + pushLz * b.sin;
-          rz += -pushLx * b.sin + pushLz * b.cos;
-          adjusted = true;
-        }
-      } else {
-        const clampedX = Math.max(b.minX, Math.min(b.maxX, rx));
-        const clampedZ = Math.max(b.minZ, Math.min(b.maxZ, rz));
-        const dx = rx - clampedX;
-        const dz = rz - clampedZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < radius * radius) {
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            const pen = radius - dist;
-            rx += (dx / dist) * pen;
-            rz += (dz / dist) * pen;
-          } else {
-            const dLeft = Math.abs(rx - b.minX);
-            const dRight = Math.abs(b.maxX - rx);
-            const dTop = Math.abs(rz - b.minZ);
-            const dBot = Math.abs(b.maxZ - rz);
-            const m = Math.min(dLeft, dRight, dTop, dBot);
-            if (m === dLeft) rx = b.minX - radius;
-            else if (m === dRight) rx = b.maxX + radius;
-            else if (m === dTop) rz = b.minZ - radius;
-            else rz = b.maxZ + radius;
-          }
-          adjusted = true;
         }
       }
     }
@@ -1868,7 +2319,8 @@ export function moveWithCollisions(
   radius: number
 ): { x: number; z: number } {
   const dist = Math.hypot(dx, dz);
-  const steps = Math.max(1, Math.min(32, Math.ceil(dist / 0.12)));
+  if (dist < 1e-6) return { x, z };
+  const steps = Math.max(1, Math.min(12, Math.ceil(dist / 0.22)));
   let cx = x;
   let cz = z;
   const stepX = dx / steps;
@@ -1879,6 +2331,124 @@ export function moveWithCollisions(
     cz = res.z;
   }
   return { x: cx, z: cz };
+}
+
+function testRayCollider(
+  b: ColliderBox,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  minRayT: number,
+  bestT: number
+): number {
+  const minY = b.minY ?? -20;
+  const maxY = b.topY;
+
+  let rox = ox;
+  let roz = oz;
+  let rdx = dx;
+  let rdz = dz;
+  let minX = b.minX;
+  let maxX = b.maxX;
+  let minZ = b.minZ;
+  let maxZ = b.maxZ;
+
+  if (
+    b.cx !== undefined &&
+    b.cz !== undefined &&
+    b.cos !== undefined &&
+    b.sin !== undefined &&
+    b.halfW !== undefined &&
+    b.halfD !== undefined
+  ) {
+    const relOx = ox - b.cx;
+    const relOz = oz - b.cz;
+    rox = relOx * b.cos - relOz * b.sin;
+    roz = relOx * b.sin + relOz * b.cos;
+    rdx = dx * b.cos - dz * b.sin;
+    rdz = dx * b.sin + dz * b.cos;
+    minX = -b.halfW;
+    maxX = b.halfW;
+    minZ = -b.halfD;
+    maxZ = b.halfD;
+  }
+
+  let tMin = minRayT;
+  let tMax = bestT;
+
+  if (Math.abs(rdx) < 1e-6) {
+    if (rox < minX || rox > maxX) return bestT;
+  } else {
+    const invX = 1 / rdx;
+    let t1 = (minX - rox) * invX;
+    let t2 = (maxX - rox) * invX;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return bestT;
+  }
+
+  if (Math.abs(dy) < 1e-6) {
+    if (oy < minY || oy > maxY) return bestT;
+  } else {
+    const invY = 1 / dy;
+    let t1 = (minY - oy) * invY;
+    let t2 = (maxY - oy) * invY;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return bestT;
+  }
+
+  if (Math.abs(rdz) < 1e-6) {
+    if (roz < minZ || roz > maxZ) return bestT;
+  } else {
+    const invZ = 1 / rdz;
+    let t1 = (minZ - roz) * invZ;
+    let t2 = (maxZ - roz) * invZ;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return bestT;
+  }
+
+  if (tMin < minRayT || tMin >= bestT) return bestT;
+
+  // Refine rock OBB hits against the actual curved boulder heightfield so shots/camera skim cleanly over rims
+  if (b.kind === 'rock' && b.rockScale !== undefined && b.rockBaseY !== undefined) {
+    const tEnd = Math.min(tMax, bestT);
+    const steps = 6;
+    const invS = 1 / b.rockScale;
+    const variant = b.rockVariant ?? 'main';
+    for (let s = 0; s <= steps; s++) {
+      const t = tMin + ((tEnd - tMin) * s) / steps;
+      const hitY = oy + dy * t;
+      const lxUnit = (rox + rdx * t) * invS;
+      const lzUnit = (roz + rdz * t) * invS;
+      const localH = sampleRockSurfaceLocalY(lxUnit, lzUnit, variant);
+      if (localH !== null && hitY <= b.rockBaseY + localH * b.rockScale) {
+        return t;
+      }
+    }
+    return bestT;
+  }
+
+  return tMin;
 }
 
 export function raycastWorldObstacle(
@@ -1895,104 +2465,62 @@ export function raycastWorldObstacle(
   minRayT = 0.08
 ): number {
   let bestT = maxDist;
-  for (let i = 0; i < colliders.length; i++) {
-    const b = colliders[i];
-    if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
-    const minY = b.minY ?? -20;
-    const maxY = b.topY;
+  if (colliders.length > 0 && maxDist > minRayT) {
+    const grid = getColliderGrid(colliders);
+    const buckets = grid.buckets;
+    const stamp = grid.stamp;
+    const tag = allocStamp(grid);
 
-    let rox = ox;
-    let roz = oz;
-    let rdx = dx;
-    let rdz = dz;
-    let minX = b.minX;
-    let maxX = b.maxX;
-    let minZ = b.minZ;
-    let maxZ = b.maxZ;
+    const sx = ox + dx * minRayT;
+    const sz = oz + dz * minRayT;
+    let cx = clampCell(sx);
+    let cz = clampCell(sz);
+    const endCx = clampCell(ox + dx * maxDist);
+    const endCz = clampCell(oz + dz * maxDist);
 
-    if (
-      b.cx !== undefined &&
-      b.cz !== undefined &&
-      b.cos !== undefined &&
-      b.sin !== undefined &&
-      b.halfW !== undefined &&
-      b.halfD !== undefined
-    ) {
-      const relOx = ox - b.cx;
-      const relOz = oz - b.cz;
-      rox = relOx * b.cos - relOz * b.sin;
-      roz = relOx * b.sin + relOz * b.cos;
-      rdx = dx * b.cos - dz * b.sin;
-      rdz = dx * b.sin + dz * b.cos;
-      minX = -b.halfW;
-      maxX = b.halfW;
-      minZ = -b.halfD;
-      maxZ = b.halfD;
-    }
+    const stepX = dx > 1e-7 ? 1 : dx < -1e-7 ? -1 : 0;
+    const stepZ = dz > 1e-7 ? 1 : dz < -1e-7 ? -1 : 0;
+    const nextBoundaryX = ((cx - SPATIAL_OFFSET) + (stepX > 0 ? 1 : 0)) * SPATIAL_CELL_SIZE;
+    const nextBoundaryZ = ((cz - SPATIAL_OFFSET) + (stepZ > 0 ? 1 : 0)) * SPATIAL_CELL_SIZE;
+    let tMaxX = stepX !== 0 ? minRayT + (nextBoundaryX - sx) / dx : Infinity;
+    let tMaxZ = stepZ !== 0 ? minRayT + (nextBoundaryZ - sz) / dz : Infinity;
+    const tDeltaX = stepX !== 0 ? SPATIAL_CELL_SIZE / Math.abs(dx) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? SPATIAL_CELL_SIZE / Math.abs(dz) : Infinity;
 
-    let tMin = minRayT;
-    let tMax = bestT;
-
-    if (Math.abs(rdx) < 1e-6) {
-      if (rox < minX || rox > maxX) continue;
-    } else {
-      const invX = 1 / rdx;
-      let t1 = (minX - rox) * invX;
-      let t2 = (maxX - rox) * invX;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
+    for (let iter = 0; iter < 96; iter++) {
+      const bucket = buckets[cz * SPATIAL_DIM + cx];
+      if (bucket) {
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const idx = bucket[bi];
+          if (stamp[idx] === tag) continue;
+          stamp[idx] = tag;
+          const b = colliders[idx];
+          if (b.kind === 'door' && b.doorId && isDoorOpen(b.doorId)) continue;
+          bestT = testRayCollider(b, ox, oy, oz, dx, dy, dz, minRayT, bestT);
+        }
       }
-      if (t1 > tMin) tMin = t1;
-      if (t2 < tMax) tMax = t2;
-      if (tMin > tMax) continue;
-    }
-
-    if (Math.abs(dy) < 1e-6) {
-      if (oy < minY || oy > maxY) continue;
-    } else {
-      const invY = 1 / dy;
-      let t1 = (minY - oy) * invY;
-      let t2 = (maxY - oy) * invY;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
+      if (cx === endCx && cz === endCz) break;
+      const nextT = tMaxX < tMaxZ ? tMaxX : tMaxZ;
+      if (nextT > bestT) break;
+      if (tMaxX < tMaxZ) {
+        tMaxX += tDeltaX;
+        cx += stepX;
+        if (cx < 0 || cx >= SPATIAL_DIM) break;
+      } else {
+        tMaxZ += tDeltaZ;
+        cz += stepZ;
+        if (cz < 0 || cz >= SPATIAL_DIM) break;
       }
-      if (t1 > tMin) tMin = t1;
-      if (t2 < tMax) tMax = t2;
-      if (tMin > tMax) continue;
-    }
-
-    if (Math.abs(rdz) < 1e-6) {
-      if (roz < minZ || roz > maxZ) continue;
-    } else {
-      const invZ = 1 / rdz;
-      let t1 = (minZ - roz) * invZ;
-      let t2 = (maxZ - roz) * invZ;
-      if (t1 > t2) {
-        const tmp = t1;
-        t1 = t2;
-        t2 = tmp;
-      }
-      if (t1 > tMin) tMin = t1;
-      if (t2 < tMax) tMax = t2;
-      if (tMin > tMax) continue;
-    }
-
-    if (tMin >= minRayT && tMin < bestT) {
-      bestT = tMin;
     }
   }
 
   const terMax = Math.min(bestT, maxDist);
-  for (let d = Math.max(2.0, minRayT + 1.0); d < terMax; d += 2.5) {
+  for (let d = Math.max(2.0, minRayT + 1.0); d < terMax; d += 3.5) {
     const rx = ox + dx * d;
     const ry = oy + dy * d;
     const rz = oz + dz * d;
     const gh = terrainHeightFn(rx, rz);
-    if (ry <= gh + 0.05) {
+    if (ry <= gh - 0.14) {
       bestT = Math.min(bestT, d);
       break;
     }
@@ -2039,84 +2567,473 @@ export function findVaultableWindowAhead(
   z: number,
   dirX: number,
   dirZ: number
-): { crossX: number; crossY: number; crossZ: number } | null {
+): WindowVaultTarget | null {
+  if (colliders.length === 0) return null;
   const probes = [0.18, 0.45, 0.78, 1.12, 1.48, 1.85];
   const dLen = Math.hypot(dirX, dirZ) || 1;
   const ndx = dirX / dLen;
   const ndz = dirZ / dLen;
-  for (let i = 0; i < colliders.length; i++) {
-    const b = colliders[i];
-    if (!b.isWindowSill) continue;
-    if (
-      b.cx === undefined ||
-      b.cz === undefined ||
-      b.cos === undefined ||
-      b.sin === undefined ||
-      b.halfW === undefined ||
-      b.halfD === undefined
-    ) {
-      continue;
-    }
-    const sillRel = b.topY - y;
-    // Allow vaulting both from inside (sillRel ~ 1.05), mid-hop (-0.55), and outside sloped ground (up to 2.55m)
-    if (sillRel < -0.55 || sillRel > 2.55) continue;
 
-    // Player's local coordinates & facing relative to sill OBB
-    const pRelX = x - b.cx;
-    const pRelZ = z - b.cz;
-    const plx = pRelX * b.cos - pRelZ * b.sin;
-    const plz = pRelX * b.sin + pRelZ * b.cos;
-    const dirLx = ndx * b.cos - ndz * b.sin;
-    const dirLz = ndx * b.sin + ndz * b.cos;
+  const grid = getColliderGrid(colliders);
+  const sillBuckets = grid.sillBuckets;
+  const minCx = clampCell(x - 2.6);
+  const maxCx = clampCell(x + 2.6);
+  const minCz = clampCell(z - 2.6);
+  const maxCz = clampCell(z + 2.6);
+  const tag = allocStamp(grid);
 
-    const spanX = b.halfD < b.halfW;
-    // Facing into the window opening from either side (supports outside->inside and inside->outside)
-    if (spanX) {
-      if (Math.abs(dirLz) < 0.24 || Math.abs(plx) > Math.max(0.45, b.halfW + 0.24)) continue;
-      if (Math.abs(plz) > b.halfD + 2.1) continue;
-    } else {
-      if (Math.abs(dirLx) < 0.24 || Math.abs(plz) > Math.max(0.45, b.halfD + 0.24)) continue;
-      if (Math.abs(plx) > b.halfW + 2.1) continue;
-    }
+  let bestTarget: WindowVaultTarget | null = null;
+  let bestDistSq = Infinity;
 
-    // Verify player probe hits window opening along wall face (including standing flush against sill)
-    let hit = false;
-    for (const d of probes) {
-      const tx = x + ndx * d;
-      const tz = z + ndz * d;
-      const rX = tx - b.cx;
-      const rZ = tz - b.cz;
-      const lx = rX * b.cos - rZ * b.sin;
-      const lz = rX * b.sin + rZ * b.cos;
-      if (Math.abs(lx) <= b.halfW + 0.24 && Math.abs(lz) <= b.halfD + 0.65) {
-        hit = true;
-        break;
+  for (let cz = minCz; cz <= maxCz; cz++) {
+    const row = cz * SPATIAL_DIM;
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const bucket = sillBuckets[row + cx];
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const idx = bucket[bi];
+        if (grid.stamp[idx] === tag) continue;
+        grid.stamp[idx] = tag;
+        const b = colliders[idx];
+        if (
+          b.cx === undefined ||
+          b.cz === undefined ||
+          b.cos === undefined ||
+          b.sin === undefined ||
+          b.halfW === undefined ||
+          b.halfD === undefined
+        ) {
+          continue;
+        }
+        const sillRel = b.topY - y;
+        // Allow vaulting from inside (sillRel ~ 1.05), mid-hop (-0.55), and outside sloped ground (up to 2.25m)
+        if (sillRel < -0.55 || sillRel > 2.25) continue;
+
+        const pRelX = x - b.cx;
+        const pRelZ = z - b.cz;
+        const plx = pRelX * b.cos - pRelZ * b.sin;
+        const plz = pRelX * b.sin + pRelZ * b.cos;
+        const dirLx = ndx * b.cos - ndz * b.sin;
+        const dirLz = ndx * b.sin + ndz * b.cos;
+
+        const spanX = b.halfD < b.halfW;
+        const sideSign = spanX ? (plz >= 0 ? 1 : -1) : plx >= 0 ? 1 : -1;
+        // Require actively facing INTO the window opening (prevents backward vault pulls)
+        if (spanX) {
+          if (dirLz * sideSign > -0.24 || Math.abs(plx) > Math.max(0.45, b.halfW + 0.24)) continue;
+          if (Math.abs(plz) > b.halfD + 2.05) continue;
+        } else {
+          if (dirLx * sideSign > -0.24 || Math.abs(plz) > Math.max(0.45, b.halfD + 0.24)) continue;
+          if (Math.abs(plx) > b.halfW + 2.05) continue;
+        }
+
+        let hit = false;
+        for (const d of probes) {
+          const tx = x + ndx * d;
+          const tz = z + ndz * d;
+          const rX = tx - b.cx;
+          const rZ = tz - b.cz;
+          const lx = rX * b.cos - rZ * b.sin;
+          const lz = rX * b.sin + rZ * b.cos;
+          if (Math.abs(lx) <= b.halfW + 0.24 && Math.abs(lz) <= b.halfD + 0.65) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) continue;
+
+        let entryLx = plx;
+        let entryLz = plz;
+        let midExitLx = plx;
+        let midExitLz = plz;
+        let targetLx = plx;
+        let targetLz = plz;
+        if (spanX) {
+          const margin = Math.max(0.18, b.halfW - 0.48);
+          const centerLx = Math.max(-margin, Math.min(margin, plx));
+          entryLx = centerLx;
+          midExitLx = centerLx;
+          targetLx = centerLx;
+          entryLz = sideSign * (b.halfD + 0.56);
+          midExitLz = -sideSign * (b.halfD + 0.58);
+          targetLz = -sideSign * (b.halfD + 0.92);
+        } else {
+          const margin = Math.max(0.18, b.halfD - 0.48);
+          const centerLz = Math.max(-margin, Math.min(margin, plz));
+          entryLz = centerLz;
+          midExitLz = centerLz;
+          targetLz = centerLz;
+          entryLx = sideSign * (b.halfW + 0.56);
+          midExitLx = -sideSign * (b.halfW + 0.58);
+          targetLx = -sideSign * (b.halfW + 0.92);
+        }
+
+        const entryX = b.cx + entryLx * b.cos + entryLz * b.sin;
+        const entryZ = b.cz - entryLx * b.sin + entryLz * b.cos;
+        const midExitX = b.cx + midExitLx * b.cos + midExitLz * b.sin;
+        const midExitZ = b.cz - midExitLx * b.sin + midExitLz * b.cos;
+        const crossX = b.cx + targetLx * b.cos + targetLz * b.sin;
+        const crossZ = b.cz - targetLx * b.sin + targetLz * b.cos;
+        const crossY = b.topY + 0.24;
+
+        const checkDest = resolveEntityCollisions(colliders, () => false, crossX, crossZ, crossY, 0.52);
+        if (Math.hypot(checkDest.x - crossX, checkDest.z - crossZ) > 0.48) continue;
+
+        const distSq = pRelX * pRelX + pRelZ * pRelZ;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          bestTarget = {
+            entryX,
+            entryZ,
+            midExitX,
+            midExitZ,
+            sillY: b.topY,
+            crossX: checkDest.x,
+            crossY,
+            crossZ: checkDest.z,
+          };
+        }
       }
     }
-    if (!hit) continue;
-
-    let targetLx = plx;
-    let targetLz = plz;
-    if (spanX) {
-      const margin = Math.max(0.2, b.halfW - 0.45);
-      targetLx = Math.max(-margin, Math.min(margin, plx));
-      targetLz = (plz >= 0 ? -1 : 1) * (b.halfD + 0.88);
-    } else {
-      const margin = Math.max(0.2, b.halfD - 0.45);
-      targetLz = Math.max(-margin, Math.min(margin, plz));
-      targetLx = (plx >= 0 ? -1 : 1) * (b.halfW + 0.88);
-    }
-    const crossX = b.cx + targetLx * b.cos + targetLz * b.sin;
-    const crossZ = b.cz - targetLx * b.sin + targetLz * b.cos;
-    const crossY = b.topY + 0.26;
-    // Ensure destination side is unobstructed by solid divider walls, stairs, or adjacent buildings
-    const checkDest = resolveEntityCollisions(colliders, () => false, crossX, crossZ, crossY, 0.52);
-    if (Math.hypot(checkDest.x - crossX, checkDest.z - crossZ) > 0.48) continue;
-    return {
-      crossX: checkDest.x,
-      crossY,
-      crossZ: checkDest.z,
-    };
   }
-  return null;
+  return bestTarget;
+}
+
+export function isValidWindowVaultStep(
+  colliders: ColliderBox[],
+  fromX: number,
+  fromY: number,
+  fromZ: number,
+  toX: number,
+  toY: number,
+  toZ: number
+): boolean {
+  if (colliders.length === 0) return false;
+  if (Math.hypot(toX - fromX, toZ - fromZ) > 4.2) return false;
+  const grid = getColliderGrid(colliders);
+  const sillBuckets = grid.sillBuckets;
+  const midX = (fromX + toX) * 0.5;
+  const midZ = (fromZ + toZ) * 0.5;
+  const minCx = clampCell(midX - 2.6);
+  const maxCx = clampCell(midX + 2.6);
+  const minCz = clampCell(midZ - 2.6);
+  const maxCz = clampCell(midZ + 2.6);
+  for (let cz = minCz; cz <= maxCz; cz++) {
+    const row = cz * SPATIAL_DIM;
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const bucket = sillBuckets[row + cx];
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const b = colliders[bucket[bi]];
+        if (b.cx === undefined || b.cz === undefined || b.halfW === undefined || b.halfD === undefined) continue;
+        const maxSpan = Math.max(b.halfW, b.halfD) + 1.85;
+        if (Math.hypot(midX - b.cx, midZ - b.cz) > maxSpan) continue;
+        if (Math.max(fromY, toY) >= b.topY - 0.25 && Math.min(fromY, toY) <= b.topY + 1.45) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns the walkable top height of a climbable low wall, concrete barrier, or crate beneath (x, z).
+ * Requires `currentY` so spawns, loot drops, and vehicles (which omit currentY) stay strictly on ground/floors.
+ */
+export function getClimbableSurfaceHeightAt(
+  colliders: ColliderBox[],
+  x: number,
+  z: number,
+  currentY?: number
+): number | null {
+  if (colliders.length === 0 || currentY === undefined) return null;
+  const grid = getColliderGrid(colliders);
+  const bucket = grid.climbBuckets[clampCell(z) * SPATIAL_DIM + clampCell(x)];
+  if (!bucket) return null;
+  const edgePad = 0.24;
+  let maxY: number | null = null;
+  for (let bi = 0; bi < bucket.length; bi++) {
+    const b = colliders[bucket[bi]];
+    if (b.topY > currentY + 0.68) continue;
+    if (b.minY !== undefined && currentY < b.minY - 0.1) continue;
+    if (
+      b.cx !== undefined &&
+      b.cz !== undefined &&
+      b.cos !== undefined &&
+      b.sin !== undefined &&
+      b.halfW !== undefined &&
+      b.halfD !== undefined
+    ) {
+      const relX = x - b.cx;
+      const relZ = z - b.cz;
+      const lx = relX * b.cos - relZ * b.sin;
+      const lz = relX * b.sin + relZ * b.cos;
+      if (Math.abs(lx) > b.halfW + edgePad || Math.abs(lz) > b.halfD + edgePad) continue;
+    } else {
+      if (
+        x < b.minX - edgePad ||
+        x > b.maxX + edgePad ||
+        z < b.minZ - edgePad ||
+        z > b.maxZ + edgePad
+      ) {
+        continue;
+      }
+    }
+    if (maxY === null || b.topY > maxY) {
+      maxY = b.topY;
+    }
+  }
+  return maxY;
+}
+
+/**
+ * Detects a climbable low wall, barrier, or crate within player mantle reach (0.42m .. 2.28m)
+ * directly in front of (x, y, z) along facing direction (dirX, dirZ).
+ */
+export function findClimbableWallAhead(
+  colliders: ColliderBox[],
+  x: number,
+  y: number,
+  z: number,
+  dirX: number,
+  dirZ: number
+): ClimbableWallTarget | null {
+  if (colliders.length === 0) return null;
+  const dLen = Math.hypot(dirX, dirZ) || 1;
+  const ndx = dirX / dLen;
+  const ndz = dirZ / dLen;
+  const probes = [0.22, 0.56, 0.92, 1.28, 1.62, 1.92];
+
+  const grid = getColliderGrid(colliders);
+  const climbBuckets = grid.climbBuckets;
+  const minCx = clampCell(x - 2.8);
+  const maxCx = clampCell(x + 2.8);
+  const minCz = clampCell(z - 2.8);
+  const maxCz = clampCell(z + 2.8);
+  const tag = allocStamp(grid);
+
+  let best: ClimbableWallTarget | null = null;
+  let bestScore = Infinity;
+
+  for (let cz = minCz; cz <= maxCz; cz++) {
+    const row = cz * SPATIAL_DIM;
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const bucket = climbBuckets[row + cx];
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const idx = bucket[bi];
+        if (grid.stamp[idx] === tag) continue;
+        grid.stamp[idx] = tag;
+        const b = colliders[idx];
+        const climbH = b.topY - y;
+        if (!Number.isFinite(climbH) || climbH < 0.42 || climbH > 2.28) continue;
+
+        const isObb =
+          b.cx !== undefined &&
+          b.cz !== undefined &&
+          b.cos !== undefined &&
+          b.sin !== undefined &&
+          b.halfW !== undefined &&
+          b.halfD !== undefined;
+        const bcx = isObb ? b.cx! : (b.minX + b.maxX) * 0.5;
+        const bcz = isObb ? b.cz! : (b.minZ + b.maxZ) * 0.5;
+        const bcos = isObb ? b.cos! : 1;
+        const bsin = isObb ? b.sin! : 0;
+        const hw = isObb ? b.halfW! : (b.maxX - b.minX) * 0.5;
+        const hd = isObb ? b.halfD! : (b.maxZ - b.minZ) * 0.5;
+
+        const pRelX = x - bcx;
+        const pRelZ = z - bcz;
+        const plx = pRelX * bcos - pRelZ * bsin;
+        const plz = pRelX * bsin + pRelZ * bcos;
+        const dirLx = ndx * bcos - ndz * bsin;
+        const dirLz = ndx * bsin + ndz * bcos;
+
+        const distX = Math.abs(plx) - hw;
+        const distZ = Math.abs(plz) - hd;
+        if (distX <= -0.1 && distZ <= -0.1) continue;
+
+        let entryLx = plx;
+        let entryLz = plz;
+        let standLx = plx;
+        let standLz = plz;
+        let faceDist = 0;
+
+        if (distX > distZ) {
+          const sideSign = plx >= 0 ? 1 : -1;
+          if (distX > 1.85 || Math.abs(plz) > hd + 0.42 || dirLx * sideSign > -0.22) continue;
+          faceDist = Math.max(0, distX);
+          const latMax = Math.max(0, hd - 0.28);
+          const clampZ = Math.max(-latMax, Math.min(latMax, plz));
+          entryLx = sideSign * (hw + 0.46);
+          entryLz = clampZ;
+          standLx = hw <= 0.68 ? 0 : sideSign * Math.max(0, hw - 0.48);
+          standLz = clampZ;
+        } else {
+          const sideSign = plz >= 0 ? 1 : -1;
+          if (distZ > 1.85 || Math.abs(plx) > hw + 0.42 || dirLz * sideSign > -0.22) continue;
+          faceDist = Math.max(0, distZ);
+          const latMax = Math.max(0, hw - 0.28);
+          const clampX = Math.max(-latMax, Math.min(latMax, plx));
+          entryLx = clampX;
+          entryLz = sideSign * (hd + 0.46);
+          standLx = clampX;
+          standLz = hd <= 0.68 ? 0 : sideSign * Math.max(0, hd - 0.48);
+        }
+
+        let hit = false;
+        for (const d of probes) {
+          const tx = x + ndx * d - bcx;
+          const tz = z + ndz * d - bcz;
+          const lx = tx * bcos - tz * bsin;
+          const lz = tx * bsin + tz * bcos;
+          if (Math.abs(lx) <= hw + 0.48 && Math.abs(lz) <= hd + 0.48) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) continue;
+
+        const entryX = bcx + entryLx * bcos + entryLz * bsin;
+        const entryZ = bcz - entryLx * bsin + entryLz * bcos;
+        const standX = bcx + standLx * bcos + standLz * bsin;
+        const standZ = bcz - standLx * bsin + standLz * bcos;
+        const standY = b.topY;
+
+        // Ensure headroom above the wall top is clear of adjacent full-height walls, ceilings, or trees
+        const headCheck = resolveEntityCollisions(colliders, () => false, standX, standZ, standY + 0.12, 0.36);
+        if (Math.hypot(headCheck.x - standX, headCheck.z - standZ) > 0.42) continue;
+        const finalStandX = headCheck.x;
+        const finalStandZ = headCheck.z;
+        const fsRelX = finalStandX - bcx;
+        const fsRelZ = finalStandZ - bcz;
+        const fsLx = fsRelX * bcos - fsRelZ * bsin;
+        const fsLz = fsRelX * bsin + fsRelZ * bcos;
+        if (Math.abs(fsLx) > hw + 0.18 || Math.abs(fsLz) > hd + 0.18) continue;
+
+        const score = faceDist + Math.hypot(entryX - x, entryZ - z) * 0.25;
+        if (score < bestScore) {
+          bestScore = score;
+          best = {
+            entryX,
+            entryZ,
+            standX: finalStandX,
+            standY,
+            standZ: finalStandZ,
+            wallTopY: b.topY,
+          };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function isValidWallClimbStep(
+  colliders: ColliderBox[],
+  fromX: number,
+  fromY: number,
+  fromZ: number,
+  toX: number,
+  toY: number,
+  toZ: number
+): boolean {
+  if (colliders.length === 0) return false;
+  if (Math.hypot(toX - fromX, toZ - fromZ) > 3.8) return false;
+  const grid = getColliderGrid(colliders);
+  const climbBuckets = grid.climbBuckets;
+  const midX = (fromX + toX) * 0.5;
+  const midZ = (fromZ + toZ) * 0.5;
+  const minCx = clampCell(midX - 2.6);
+  const maxCx = clampCell(midX + 2.6);
+  const minCz = clampCell(midZ - 2.6);
+  const maxCz = clampCell(midZ + 2.6);
+  for (let cz = minCz; cz <= maxCz; cz++) {
+    const row = cz * SPATIAL_DIM;
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const bucket = climbBuckets[row + cx];
+      if (!bucket) continue;
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const b = colliders[bucket[bi]];
+        const bcx = b.cx !== undefined ? b.cx : (b.minX + b.maxX) * 0.5;
+        const bcz = b.cz !== undefined ? b.cz : (b.minZ + b.maxZ) * 0.5;
+        const bcos = b.cos !== undefined ? b.cos : 1;
+        const bsin = b.sin !== undefined ? b.sin : 0;
+        const hw = b.halfW !== undefined ? b.halfW : (b.maxX - b.minX) * 0.5;
+        const hd = b.halfD !== undefined ? b.halfD : (b.maxZ - b.minZ) * 0.5;
+        const relX = midX - bcx;
+        const relZ = midZ - bcz;
+        const mlx = relX * bcos - relZ * bsin;
+        const mlz = relX * bsin + relZ * bcos;
+        if (Math.abs(mlx) > hw + 1.85 || Math.abs(mlz) > hd + 1.85) continue;
+        if (Math.max(fromY, toY) >= b.topY - 0.35 && Math.min(fromY, toY) <= b.topY + 1.35) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Finds a nearby unobstructed dry outdoor position heading toward (goalX, goalZ)
+ * so bots trapped inside houses, upper floors, rocks, or fort walls always escape cleanly.
+ */
+export function findOpenRescuePosition(
+  colliders: ColliderBox[],
+  floorPads: WalkableFloorPad[],
+  isDoorOpen: (doorId: string) => boolean,
+  fromX: number,
+  fromZ: number,
+  goalX: number,
+  goalZ: number,
+  groundFn: (x: number, z: number) => number = groundHeightAt,
+  radius = 0.6,
+  seed = 0,
+  preferOutdoor = true
+): { x: number; y: number; z: number } {
+  const safeFromX = Number.isFinite(fromX) ? fromX : goalX;
+  const safeFromZ = Number.isFinite(fromZ) ? fromZ : goalZ;
+  const safeGoalX = Number.isFinite(goalX) ? Math.max(-248, Math.min(248, goalX)) : 0;
+  const safeGoalZ = Number.isFinite(goalZ) ? Math.max(-248, Math.min(248, goalZ)) : -12;
+  const baseAng = Math.atan2(safeGoalZ - safeFromZ, safeGoalX - safeFromX);
+  const angleOffsets = [0, 0.65, -0.65, 1.35, -1.35, 2.2, -2.2, Math.PI];
+  const dists = [3.6, 6.8, 10.5, 15.5, 22.0];
+
+  for (let di = 0; di < dists.length; di++) {
+    const dist = dists[di];
+    for (let ai = 0; ai < angleOffsets.length; ai++) {
+      const ang = baseAng + angleOffsets[(ai + seed) % angleOffsets.length];
+      const cx = Math.max(-248, Math.min(248, safeFromX + Math.cos(ang) * dist));
+      const cz = Math.max(-248, Math.min(248, safeFromZ + Math.sin(ang) * dist));
+      if (preferOutdoor && getFloorPadHeightAt(cx, cz, floorPads) !== null) continue;
+      const gy = groundFn(cx, cz);
+      if (!Number.isFinite(gy) || gy < 0.25) continue;
+      const res = resolveEntityCollisions(colliders, isDoorOpen, cx, cz, gy, radius);
+      if (Math.hypot(res.x - cx, res.z - cz) > 0.3) continue;
+      if (Math.hypot(res.x - safeFromX, res.z - safeFromZ) < 1.8) continue;
+      const fy = groundFn(res.x, res.z);
+      if (Number.isFinite(fy)) {
+        return { x: res.x, y: fy, z: res.z };
+      }
+    }
+  }
+
+  // Fallback ring around the safe-zone goal itself
+  for (let step = 0; step < 12; step++) {
+    const ang = (step / 12) * Math.PI * 2 + seed * 0.7;
+    const rad = 2.5 + (step % 4) * 3.8;
+    const cx = Math.max(-248, Math.min(248, safeGoalX + Math.cos(ang) * rad));
+    const cz = Math.max(-248, Math.min(248, safeGoalZ + Math.sin(ang) * rad));
+    const gy = groundFn(cx, cz);
+    if (!Number.isFinite(gy) || gy < 0.15) continue;
+    const res = resolveEntityCollisions(colliders, isDoorOpen, cx, cz, gy, radius);
+    if (Math.hypot(res.x - cx, res.z - cz) <= 0.35) {
+      return { x: res.x, y: groundFn(res.x, res.z), z: res.z };
+    }
+  }
+
+  const fgY = groundFn(safeGoalX, safeGoalZ);
+  return { x: safeGoalX, y: Number.isFinite(fgY) ? fgY : 4, z: safeGoalZ };
 }

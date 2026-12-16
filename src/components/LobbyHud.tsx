@@ -235,12 +235,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   const handleCheckUpdate = async () => {
     setUpdateMsg('Sync...');
     try {
-      const fn = (window as unknown as { __himachalCheckUpdate?: () => Promise<boolean> })
-        .__himachalCheckUpdate;
-      const found = fn ? await fn() : false;
-      setUpdateMsg(found ? 'New!' : 'v1.5');
+      const res = await window.__himachalCheckUpdate?.();
+      setUpdateMsg(res === 'update_ready' ? 'New!' : res === 'offline' ? 'Off' : 'v4.4');
     } catch {
-      setUpdateMsg('v1.5');
+      setUpdateMsg('v4.4');
     }
     setTimeout(() => setUpdateMsg(null), 2600);
   };
@@ -738,7 +736,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenModeSelect}
-            className="flex items-center justify-between gap-1.5 rounded-md border border-slate-600/90 bg-slate-950/94 p-1.5 text-left shadow-lg transition hover:border-amber-400"
+            className="flex items-center justify-between gap-1.5 rounded-md border border-slate-500/80 border-l-4 border-l-amber-400 bg-slate-950/94 p-1.5 text-left shadow-lg transition hover:border-amber-400"
           >
             <div className="h-8 w-12 shrink-0 overflow-hidden rounded border border-slate-700 bg-slate-900">
               <img
@@ -791,7 +789,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onDeploy}
-              className="font-display w-full rounded-md border-2 border-amber-200 bg-[#f5b922] py-1 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-[0_8px_28px_rgba(245,185,34,0.45)] transition hover:bg-amber-300 active:scale-95 sm:py-1.5 sm:text-2xl"
+              className="font-display w-full rounded-md border-2 border-amber-200 bg-gradient-to-b from-[#fbd047] via-[#f5b922] to-[#d9950b] py-1 text-xl font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-[0_8px_28px_rgba(245,185,34,0.45)] transition hover:brightness-105 active:scale-95 sm:py-1.5 sm:text-2xl"
             >
               START
             </button>
@@ -892,7 +890,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 <div className="absolute bottom-full right-0 mb-1.5 grid w-64 grid-cols-3 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl">
                   <div className="col-span-3 flex items-center justify-between px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300">
                     <span>Emotes · Hero &amp; Pet</span>
-                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.1 NEW</span>
+                    <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.4 NEW</span>
                   </div>
                   {(equippedEmotes && equippedEmotes.length > 0
                     ? [
@@ -920,7 +918,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                       <span className="truncate">{em.shortLabel}</span>
                       {em.isNew41 && (
                         <span className="ml-auto rounded bg-sky-500/25 px-0.5 text-[7px] font-black text-sky-300">
-                          4.1
+                          4.4
                         </span>
                       )}
                     </button>

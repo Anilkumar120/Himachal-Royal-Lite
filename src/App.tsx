@@ -116,6 +116,7 @@ const INITIAL_HUD: HudSnapshot = {
   skydivingSpeedKmh: 0,
   skydivingPitchMode: 'glide',
   canVaultWindow: false,
+  canClimbWall: false,
   posture: 'stand',
   planeX: -220,
   planeZ: 220,
@@ -882,8 +883,16 @@ export default function App() {
     };
   }, []);
 
+  const matchEndedSubmittedRef = useRef(false);
+
   const handleMatchCompleted = useCallback(
     async (res: MatchEndResult) => {
+      if (matchEndedSubmittedRef.current) return;
+      matchEndedSubmittedRef.current = true;
+      setMatchLoadingConfig(null);
+      setInGameMapOpen(false);
+      setModeModalOpen(false);
+      setMapModalOpen(false);
       setMatchResult(res);
       setEndCountdownSec(30);
       setScreenMode('ended');
@@ -1323,6 +1332,7 @@ export default function App() {
           vehicleSkins: activeVehicleSkins,
           xSuitLevels: activeUser.xSuitLevels,
         });
+        engine.resetMovementInputs(true);
         setScreenMode('playing');
         setMatchLoadingConfig(null);
         return;
@@ -1358,6 +1368,7 @@ export default function App() {
           vehicleSkins: activeVehicleSkins,
           xSuitLevels: activeUser?.xSuitLevels,
         });
+        engine.resetMovementInputs(true);
         setScreenMode('playing');
         setMatchLoadingConfig(null);
       }, 4500);
@@ -1433,6 +1444,7 @@ export default function App() {
                   : opts?.leaderId,
               followingLeader: opts?.followingLeader,
             });
+            engine.resetMovementInputs(true);
             setScreenMode('playing');
             setMatchLoadingConfig(null);
           } else if (msg.type === 'team:leader_jumped') {
@@ -1566,6 +1578,7 @@ export default function App() {
           vehicleSkins: activeVehicleSkins,
           xSuitLevels: activeUser?.xSuitLevels,
         });
+        engine.resetMovementInputs(true);
         setScreenMode('playing');
         setMatchLoadingConfig(null);
       };
@@ -1623,6 +1636,7 @@ export default function App() {
       setInGameMapOpen(false);
       setKillFeed([]);
       setVoiceMessages([]);
+      matchEndedSubmittedRef.current = false;
       setMatchResult(null);
 
       const loadVariant = opts?.overrideVariant ?? selectedModeVariant;
@@ -1642,12 +1656,12 @@ export default function App() {
         roomCode: loadRoom,
       });
 
-      // 5.0-second Logo + Anti-Cheat Ban Policy Loading Screen before entering 45s Blue-Zone Warmup
+      // Fast 1.5-second Logo + Anti-Cheat Ban Policy Loading Screen before entering 45s Blue-Zone Warmup
       // Keep MatchLoadingScreen mounted until executeMatchConnection activates 'playing' so Lobby never flashes!
       matchLoadTimerRef.current = window.setTimeout(() => {
         matchLoadTimerRef.current = null;
         void executeMatchConnection(opts);
-      }, 5000);
+      }, 1500);
     },
     [
       executeMatchConnection,
@@ -2366,6 +2380,7 @@ export default function App() {
     }
   };
 
+  const gpuPostActive = engineRef.current ? engineRef.current.usesGpuPostProcessing() : false;
   const canvasBrightness = settings.graphics.brightness / 100;
   const styleFilter =
     settings.graphics.style === 'colorful'
@@ -2385,6 +2400,9 @@ export default function App() {
       : settings.graphics.colorblindMode === 'tritanopia'
       ? 'hue-rotate(36deg)'
       : '';
+  const fallbackCanvasFilter = gpuPostActive
+    ? undefined
+    : `brightness(${canvasBrightness}) ${styleFilter} ${colorblindFilter}`.trim();
 
   return (
     <div
@@ -2405,9 +2423,7 @@ export default function App() {
       <div
         ref={canvasMountRef}
         className="absolute inset-0 h-full w-full"
-        style={{
-          filter: `brightness(${canvasBrightness}) ${styleFilter} ${colorblindFilter}`.trim(),
-        }}
+        style={fallbackCanvasFilter ? { filter: fallbackCanvasFilter } : undefined}
       />
 
       <OfflineIndicator pendingSyncCount={pendingSyncCount} />
@@ -2654,7 +2670,7 @@ export default function App() {
         modeVariant={matchLoadingConfig?.modeVariant ?? selectedModeVariant}
         dropZone={matchLoadingConfig?.dropZone ?? selectedZone}
         roomCode={matchLoadingConfig?.roomCode ?? roomCode}
-        durationMs={5000}
+        durationMs={1500}
       />
 
       {screenMode === 'playing' && (

@@ -514,6 +514,8 @@ export function computeRankTier(score: number): RankTierInfo {
 }
 
 export type EmoteId =
+  | 'fire_attitude'
+  | 'disco_groove'
   | 'backflip_gun'
   | 'salute'
   | 'victory_dance'
@@ -538,13 +540,15 @@ export interface EmoteSpec {
 }
 
 export const EMOTE_CATALOG: EmoteSpec[] = [
-  { id: 'backflip_gun', name: '4.1 Gun Backflip', shortLabel: 'Backflip', durationSec: 2.6, accentHex: '#f97316', isNew41: true },
-  { id: 'penguin_glide', name: '4.1 Penguin Glide', shortLabel: 'Penguin', durationSec: 3.4, accentHex: '#38bdf8', isNew41: true },
-  { id: 'frost_crown', name: '4.1 Frost Throne', shortLabel: 'Frost King', durationSec: 3.2, accentHex: '#60a5fa', isNew41: true },
-  { id: 'snowboard_shred', name: '4.1 Alpine Shred', shortLabel: 'Shred', durationSec: 3.0, accentHex: '#22d3ee', isNew41: true },
-  { id: 'blizzard_howl', name: '4.1 Yeti Howl', shortLabel: 'Yeti Roar', durationSec: 2.6, accentHex: '#a78bfa', isNew41: true },
-  { id: 'blade_katana', name: '4.1 Blade Flourish', shortLabel: 'Katana', durationSec: 2.8, accentHex: '#f43f5e', isNew41: true },
-  { id: 'champion_mvp', name: '4.1 MVP Trophy', shortLabel: 'MVP', durationSec: 3.4, accentHex: '#fbbf24', isNew41: true },
+  { id: 'fire_attitude', name: '4.4 Blazing Attitude', shortLabel: 'Fire Swag', durationSec: 3.4, accentHex: '#f97316', isNew41: true },
+  { id: 'disco_groove', name: '4.4 Pahadi Disco', shortLabel: 'Pro Dance', durationSec: 3.6, accentHex: '#ec4899', isNew41: true },
+  { id: 'backflip_gun', name: '4.4 Gun Backflip', shortLabel: 'Backflip', durationSec: 2.6, accentHex: '#fb923c', isNew41: true },
+  { id: 'penguin_glide', name: '4.4 Penguin Glide', shortLabel: 'Penguin', durationSec: 3.4, accentHex: '#38bdf8', isNew41: true },
+  { id: 'frost_crown', name: '4.4 Frost Throne', shortLabel: 'Frost King', durationSec: 3.2, accentHex: '#60a5fa', isNew41: true },
+  { id: 'snowboard_shred', name: '4.4 Alpine Shred', shortLabel: 'Shred', durationSec: 3.0, accentHex: '#22d3ee', isNew41: true },
+  { id: 'blizzard_howl', name: '4.4 Yeti Howl', shortLabel: 'Yeti Roar', durationSec: 2.6, accentHex: '#a78bfa', isNew41: true },
+  { id: 'blade_katana', name: '4.4 Blade Flourish', shortLabel: 'Katana', durationSec: 2.8, accentHex: '#f43f5e', isNew41: true },
+  { id: 'champion_mvp', name: '4.4 MVP Trophy', shortLabel: 'MVP', durationSec: 3.4, accentHex: '#fbbf24', isNew41: true },
   { id: 'salute', name: 'Tactical Salute', shortLabel: 'Salute', durationSec: 2.2, accentHex: '#f59e0b' },
   { id: 'victory_dance', name: 'Pahadi Bhangra', shortLabel: 'Dance', durationSec: 3.2, accentHex: '#22c55e' },
   { id: 'clap', name: 'Bravo Clap', shortLabel: 'Clap', durationSec: 2.4, accentHex: '#38bdf8' },

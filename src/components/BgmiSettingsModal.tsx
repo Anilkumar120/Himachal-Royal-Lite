@@ -913,6 +913,19 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
 
             {activeTab === 'graphics' && (
               <div className="space-y-3 rounded-lg border border-slate-800 bg-[#151e29] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-400/35 bg-slate-950/85 px-3 py-2">
+                  <div>
+                    <div className="text-xs font-black uppercase tracking-wider text-amber-300">
+                      4.4 Update Graphics &amp; Post-Processing
+                    </div>
+                    <div className="text-[10px] font-medium text-slate-400">
+                      GPU Shader Color Grading · ACES Tone Mapping · FXAA &amp; Dynamic Shadow Maps
+                    </div>
+                  </div>
+                  <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-black text-sky-300">
+                    v4.4 HDR
+                  </span>
+                </div>
                 <SegmentedRow
                   label="Graphics Quality"
                   value={settings.graphics.tier}
@@ -963,6 +976,19 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                     onUpdateSettings((p) => ({ ...p, graphics: { ...p.graphics, style: v } }))
                   }
                 />
+                <SegmentedRow
+                  label="Anti-Aliasing (FXAA)"
+                  value={settings.graphics.antiAliasing}
+                  accent="cyan"
+                  options={[
+                    { value: 'close', label: 'Close' },
+                    { value: '2x', label: '2x' },
+                    { value: '4x', label: '4x' },
+                  ]}
+                  onChange={(v) =>
+                    onUpdateSettings((p) => ({ ...p, graphics: { ...p.graphics, antiAliasing: v } }))
+                  }
+                />
                 <SliderRow
                   label="Brightness"
                   value={settings.graphics.brightness}
@@ -1004,6 +1030,16 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                   label="Dynamic Terrain Shadows"
                   value={settings.shadowsEnabled}
                   onChange={(v) => onUpdateSettings((p) => ({ ...p, shadowsEnabled: v }))}
+                />
+                <ToggleRow
+                  label="Auto-Adjust Graphics"
+                  value={settings.graphics.autoAdjustGraphics}
+                  onChange={(v) =>
+                    onUpdateSettings((p) => ({
+                      ...p,
+                      graphics: { ...p.graphics, autoAdjustGraphics: v },
+                    }))
+                  }
                 />
                 <ToggleRow
                   label="Show Live FPS Counter"

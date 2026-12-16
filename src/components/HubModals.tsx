@@ -1540,9 +1540,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             {tab === 'emotes' && (
               <div className="space-y-3">
                 <div className="rounded-lg border border-amber-400/35 bg-slate-900/90 p-2.5 text-[10px]">
-                  <div className="font-black uppercase text-amber-300">Tactical &amp; 4.1 Update Emote Wheel</div>
+                  <div className="font-black uppercase text-amber-300">Tactical &amp; 4.4 Update Emote Wheel</div>
                   <div className="text-slate-400">
-                    All 12 rigged emotes including the BGMI 4.1 Frost &amp; Championship set animate your 3D character &amp; pet.
+                    All rigged emotes including the BGMI 4.4 Frost &amp; Championship set animate your 3D character &amp; pet.
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -1561,7 +1561,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                               <span className="truncate text-xs font-black text-white">{em.name}</span>
                               {em.isNew41 && (
                                 <span className="shrink-0 rounded bg-sky-500/25 px-1 py-0.5 text-[8px] font-black text-sky-300">
-                                  4.1
+                                  4.4
                                 </span>
                               )}
                             </div>

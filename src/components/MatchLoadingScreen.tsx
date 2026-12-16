@@ -31,7 +31,7 @@ export const MatchLoadingScreen: React.FC<MatchLoadingScreenProps> = ({
   modeVariant,
   dropZone,
   roomCode,
-  durationMs = 5000,
+  durationMs = 1500,
 }) => {
   const [progress, setProgress] = useState(0);
   const [tipIndex, setTipIndex] = useState(0);
@@ -80,6 +80,9 @@ export const MatchLoadingScreen: React.FC<MatchLoadingScreenProps> = ({
             Himachal Royale Lite
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-bold text-slate-300">
+            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-black text-sky-300">
+              v4.4
+            </span>
             <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
               {variantSpec.id === 'classic'
                 ? `CLASSIC BR · ${modeSpec.shortLabel}`
