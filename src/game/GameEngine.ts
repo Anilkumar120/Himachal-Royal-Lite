@@ -565,6 +565,8 @@ export class GameEngine {
   private shadowFrameCounter = 0;
   private lastWeatherKey = '';
   private contextLost = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private resizeTimerId: number | null = null;
   private loopTickFn: (() => void) | null = null;
   private settings: GameSettings;
 
@@ -11828,6 +11830,17 @@ export class GameEngine {
     }
   };
 
+  private onOrientationChange = () => {
+    this.onResize();
+    if (this.resizeTimerId !== null) {
+      window.clearTimeout(this.resizeTimerId);
+    }
+    this.resizeTimerId = window.setTimeout(() => {
+      this.resizeTimerId = null;
+      this.onResize();
+    }, 150);
+  };
+
   private bindInputs(): void {
     const dom = this.renderer.domElement;
     window.addEventListener('keydown', this.onKeyDown);
@@ -11835,6 +11848,12 @@ export class GameEngine {
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.addEventListener('resize', this.onResize);
+    if (typeof ResizeObserver !== 'undefined' && this.container) {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    }
     window.addEventListener('deviceorientation', this.onDeviceOrientation);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     dom.addEventListener('pointerdown', this.onPointerDown);
@@ -11856,7 +11875,15 @@ export class GameEngine {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    if (this.resizeTimerId !== null) {
+      window.clearTimeout(this.resizeTimerId);
+      this.resizeTimerId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    window.visualViewport?.removeEventListener('resize', this.onResize);
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     if (dom) {

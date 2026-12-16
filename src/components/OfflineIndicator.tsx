@@ -8,9 +8,9 @@ export const OfflineIndicator: React.FC<{ pendingSyncCount?: number }> = ({ pend
   if (isOnline && pendingSyncCount === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed left-3 top-3 z-40 flex items-center gap-2 rounded-lg border border-amber-500/50 bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-amber-300">
-      <WifiOff className="h-3.5 w-3.5 text-amber-400" />
-      <span>
+    <div className="hr-safe-left hr-safe-top pointer-events-none fixed z-40 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-lg border border-amber-500/50 bg-slate-950/90 px-2.5 py-1 text-[10px] font-semibold text-amber-300 wide:text-xs">
+      <WifiOff className="h-3 w-3 shrink-0 text-amber-400 wide:h-3.5 wide:w-3.5" />
+      <span className="truncate">
         {!isOnline
           ? 'Mountain Offline Mode Active — Playing Cached Local Arena'
           : `${pendingSyncCount} Offline Match Synced`}

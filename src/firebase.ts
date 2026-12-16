@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  enableNetwork,
   getDoc,
   getDocFromServer,
   getFirestore,
@@ -52,17 +53,27 @@ export interface FirestoreErrorInfo {
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 
+// Force HTTP long-polling so initial reads do not stall on buffering mobile/proxy
+// connections (this app uses WebSockets for realtime play and only one-shot Firestore ops).
 export const db = (() => {
   try {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      { experimentalForceLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 })();
+
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function isPageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
 
 function isClientOfflineError(error: unknown): boolean {
   const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
@@ -104,18 +115,123 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(): Promise<void> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function waitForBootReady(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  await Promise.race([auth.authStateReady().catch(() => undefined), delay(2500)]);
+  if (typeof document !== 'undefined' && document.readyState !== 'complete') {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        window.clearTimeout(timer);
+        window.removeEventListener('load', done);
+        resolve();
+      };
+      const timer = window.setTimeout(done, 2000);
+      window.addEventListener('load', done, { once: true });
+    });
   }
 }
 
-if (typeof window !== 'undefined' && (typeof navigator === 'undefined' || navigator.onLine)) {
+async function isSameOriginReachable(): Promise<boolean> {
+  if (!isBrowserOnline()) return false;
+  if (typeof fetch !== 'function') return true;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), 4000) : null;
+  try {
+    await fetch('/api/app/version', {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+let connectionCheckInFlight = false;
+let connectionCheckSucceeded = false;
+let connectionResumeListenerBound = false;
+
+function scheduleConnectionCheckOnResume(): void {
+  if (typeof window === 'undefined' || connectionCheckSucceeded || connectionResumeListenerBound) {
+    return;
+  }
+  connectionResumeListenerBound = true;
+  const retry = () => {
+    if (!isBrowserOnline() || !isPageVisible()) return;
+    connectionResumeListenerBound = false;
+    window.removeEventListener('online', retry);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', retry);
+    }
+    void enableNetwork(db)
+      .catch(() => undefined)
+      .then(() => testConnection(true));
+  };
+  window.addEventListener('online', retry);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', retry);
+  }
+}
+
+async function testConnection(skipBootWait = false): Promise<void> {
+  if (connectionCheckSucceeded || connectionCheckInFlight) return;
+  if (!isBrowserOnline() || !isPageVisible()) {
+    scheduleConnectionCheckOnResume();
+    return;
+  }
+  connectionCheckInFlight = true;
+  try {
+    if (!skipBootWait) {
+      await waitForBootReady();
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!isBrowserOnline() || !isPageVisible()) {
+        scheduleConnectionCheckOnResume();
+        return;
+      }
+      if (attempt > 0) {
+        await delay(1500);
+        if (!isBrowserOnline() || !isPageVisible()) {
+          scheduleConnectionCheckOnResume();
+          return;
+        }
+        // Reset Firestore's OnlineStateTracker after a single failed watch stream.
+        await enableNetwork(db).catch(() => undefined);
+      }
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        connectionCheckSucceeded = true;
+        return;
+      } catch (error) {
+        const offlineMsg =
+          error instanceof Error && error.message.includes('the client is offline');
+        if (!offlineMsg) {
+          // Reaching permission-denied/not-found confirms the Firestore server responded.
+          connectionCheckSucceeded = true;
+          return;
+        }
+        if (attempt === 0) {
+          continue;
+        }
+        if (!isBrowserOnline() || !isPageVisible() || !(await isSameOriginReachable())) {
+          scheduleConnectionCheckOnResume();
+          return;
+        }
+        console.error('Please check your Firebase configuration.');
+      }
+    }
+  } finally {
+    connectionCheckInFlight = false;
+  }
+}
+
+if (typeof window !== 'undefined') {
   void testConnection();
 }
 
@@ -177,7 +293,9 @@ function scheduleSyncWhenOnline(profile: PlayerProfile): void {
     const queued = pendingOnlineRetryProfile;
     pendingOnlineRetryProfile = null;
     if (queued) {
-      void syncPlayerProfileToCloud(queued).catch(() => {});
+      void enableNetwork(db)
+        .catch(() => undefined)
+        .then(() => syncPlayerProfileToCloud(queued).catch(() => {}));
     }
   });
 }

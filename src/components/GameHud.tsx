@@ -240,11 +240,17 @@ export const GameHud: React.FC<GameHudProps> = ({
     const compute = () => {
       const w = isRotatedPortrait ? window.innerHeight : window.innerWidth;
       const h = isRotatedPortrait ? window.innerWidth : window.innerHeight;
-      setMobileScale(Math.min(1, Math.max(0.66, Math.min(w / 760, h / 410))));
+      setMobileScale(Math.min(1, Math.max(0.62, Math.min(w / 760, h / 410))));
     };
     compute();
     window.addEventListener('resize', compute);
-    return () => window.removeEventListener('resize', compute);
+    window.addEventListener('orientationchange', compute);
+    window.visualViewport?.addEventListener('resize', compute);
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('orientationchange', compute);
+      window.visualViewport?.removeEventListener('resize', compute);
+    };
   }, [isRotatedPortrait]);
 
   const useMobileControls =
@@ -312,7 +318,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     const rawDy = clientY - joyOrigin.current.y;
     const dx = isRotatedPortrait ? rawDy : rawDx;
     const dy = isRotatedPortrait ? -rawDx : rawDy;
-    const maxR = 40;
+    const maxR = Math.round(34 * mobileScale);
     const dist = Math.hypot(dx, dy);
     const clamped = dist > maxR ? maxR / dist : 1;
     const nx = dx * clamped;
@@ -452,6 +458,22 @@ export const GameHud: React.FC<GameHudProps> = ({
       : 'border-slate-300/80 text-white bg-slate-950/78';
 
   const getLayout = (id: MobileControlId) => settings.mobileLayout[id];
+  const controlPosStyle = (
+    xPct: number,
+    yPct: number,
+    sz: number,
+    opacity = 0.9
+  ): React.CSSProperties => {
+    const half = Math.ceil(sz / 2) + 4;
+    return {
+      left: `clamp(${half}px, ${xPct}%, calc(100% - ${half}px))`,
+      top: `clamp(${half}px, ${yPct}%, calc(100% - ${half}px))`,
+      width: `${sz}px`,
+      height: `${sz}px`,
+      opacity,
+      transform: 'translate(-50%, -50%)',
+    };
+  };
 
   const onGroundCombat =
     !hud.inPlane && !hud.freefalling && !hud.parachuting && !hud.inVehicle && !hud.knocked;
@@ -504,11 +526,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       : '#ffffff';
 
   return (
-    <div
-      className={`pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100 ${
-        settings.graphics.notchSafeArea ? 'px-1' : ''
-      }`}
-    >
+    <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden text-slate-100">
       {/* Full-Viewport Touch 360 Camera Layer when in Mobile Touch Control Mode */}
       {useMobileControls && (
         <div
@@ -570,10 +588,10 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* TOP-LEFT: Match Alive/Kills/Time Strip + Squadmates (1-4 Numbered Badges & HP Bars) */}
-      <div className="hr-hud-topbar fixed left-2.5 top-2.5 z-10 flex flex-col items-start gap-1.5 sm:left-3 sm:top-3">
+      <div className="hr-safe-left hr-safe-top fixed z-10 flex flex-col items-start gap-1 desktop:gap-1.5">
         {isAirborne ? (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-400/50 bg-slate-950/88 px-2.5 py-1.5 shadow-xl">
-            <HimachalCrest size="sm" />
+          <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-slate-950/88 px-2 py-1 shadow-xl desktop:gap-2 desktop:px-2.5 desktop:py-1.5">
+            <HimachalCrest size="sm" className="h-7 w-12 compact:h-6 compact:w-10" />
             <div className="text-left leading-tight">
               <div className="font-display text-xs font-extrabold uppercase tracking-wider text-amber-300">
                 {hud.parachuting ? 'Parachute Open' : 'Freefall Drop'}
@@ -610,8 +628,8 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
 
         {/* Squadmates 1-4 Cards (Self #1 + Squadmates #2..4) */}
-        <div className="flex flex-col gap-1">
-          <div className="flex w-32 items-center justify-between gap-1 rounded border border-amber-400/55 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]">
+        <div className="flex flex-col gap-0.5 desktop:gap-1">
+          <div className="flex w-28 items-center justify-between gap-1 rounded border border-amber-400/55 bg-slate-950/85 px-1.5 py-0.5 text-[8px] wide:w-32 desktop:w-44 desktop:text-[9px]">
             <div className="flex min-w-0 items-center gap-1">
               <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-amber-400 text-[8px] font-black text-slate-950">
                 1
@@ -645,7 +663,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             return (
               <div
                 key={mate.id}
-                className="flex w-32 items-center justify-between gap-1 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[8.5px] sm:w-44 sm:text-[9px]"
+                className="flex w-28 items-center justify-between gap-1 rounded border border-slate-700/80 bg-slate-950/85 px-1.5 py-0.5 text-[8px] wide:w-32 desktop:w-44 desktop:text-[9px]"
               >
                 <div className="flex min-w-0 items-center gap-1">
                   <span
@@ -692,16 +710,18 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* TOP-CENTER: BGMI Tactical Compass with Center Pointer */}
       {settings.hudExtras.compassEnabled && (
-        <div className="pointer-events-none fixed left-1/2 top-1.5 z-10 flex -translate-x-1/2 flex-col items-center">
+        <div className="pointer-events-none fixed left-1/2 top-[max(0.25rem,var(--hr-safe-top))] z-10 hidden -translate-x-1/2 flex-col items-center wide:flex">
           <div className="h-0 w-0 border-x-[4px] border-t-[5px] border-x-transparent border-t-amber-400" />
-          <div className="flex items-center gap-2.5 rounded border border-slate-600/50 bg-slate-950/75 px-3 py-0.5 font-mono text-[10px] font-bold text-slate-300 shadow">
+          <div className="flex items-center gap-2 rounded border border-slate-600/50 bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] font-bold text-slate-300 shadow desktop:gap-2.5 desktop:px-3 desktop:text-[10px]">
             {compassOffsets.map((off) => {
               const deg = Math.round(((compassDeg + off) % 360 + 360) % 360);
               const isCenter = off === 0;
               return (
                 <div
                   key={off}
-                  className={`flex flex-col items-center leading-none ${
+                  className={`flex-col items-center leading-none ${
+                    Math.abs(off) >= 90 ? 'hidden desktop:flex' : 'flex'
+                  } ${
                     isCenter ? 'font-black text-amber-300' : 'text-slate-400'
                   }`}
                 >
@@ -718,7 +738,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* TDM 40-Kill Scoreboard */}
       {isTdmMode && (
-        <div className="pointer-events-none fixed left-1/2 top-11 z-10 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-slate-700 bg-slate-950/92 px-4 py-1 text-xs font-black">
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-slate-700 bg-slate-950/92 px-3 py-0.5 text-[11px] font-black desktop:top-11 desktop:gap-3 desktop:px-4 desktop:py-1 desktop:text-xs">
           <span className="text-sky-400">BLUE {hud.tdmBlueScore}</span>
           <span className="text-[10px] text-slate-400">/ 40</span>
           <span className="text-rose-400">{hud.tdmRedScore} RED</span>
@@ -741,18 +761,18 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Training Ground Target Hit Readout */}
       {isTrainingMode && hud.lastTrainingHitDmg !== null && (
-        <div className="pointer-events-none fixed left-1/2 top-11 z-10 -translate-x-1/2 rounded border border-emerald-400/60 bg-slate-950/90 px-3 py-1 font-mono text-xs font-black text-emerald-300">
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 truncate rounded border border-emerald-400/60 bg-slate-950/90 px-2.5 py-0.5 font-mono text-[10.5px] font-black text-emerald-300 desktop:top-11 desktop:px-3 desktop:py-1 desktop:text-xs">
           TARGET HIT: -{hud.lastTrainingHitDmg} DMG · {activeWeaponSpec.name} ({hud.activeScope})
         </div>
       )}
 
       {/* Tactical Marker Pings */}
       {hud.markers.length > 0 && (
-        <div className="pointer-events-none fixed left-1/2 top-20 z-10 flex -translate-x-1/2 gap-1.5">
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+3.75rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-wrap justify-center gap-1 desktop:top-20">
           {hud.markers.slice(0, 2).map((mk) => (
             <div
               key={mk.id}
-              className="rounded border border-amber-400/70 bg-slate-950/90 px-2.5 py-0.5 text-[10px] font-black uppercase text-amber-300"
+              className="rounded border border-amber-400/70 bg-slate-950/90 px-2 py-0.5 text-[9.5px] font-black uppercase text-amber-300 desktop:text-[10px]"
             >
               [{mk.kind}] {mk.label}
             </div>
@@ -819,9 +839,9 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Kill / Knockdown Confirmation Banner */}
       {showKillBanner && hud.lastKillEvent && (
-        <div className="pointer-events-none fixed left-1/2 top-24 z-20 -translate-x-1/2">
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+4.5rem)] z-20 max-w-[calc(100%-2rem)] -translate-x-1/2 desktop:top-24">
           <div
-            className={`flex items-center gap-2.5 rounded-xl border-2 bg-slate-950/95 px-4 py-2 shadow-2xl ${
+            className={`flex items-center gap-2 rounded-xl border-2 bg-slate-950/95 px-3 py-1.5 shadow-2xl desktop:gap-2.5 desktop:px-4 desktop:py-2 ${
               hud.lastKillEvent.knocked ? 'border-orange-400' : 'border-amber-400'
             }`}
           >
@@ -921,76 +941,76 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* TOP-RIGHT: BGMI Quick Utility Rail + Himachal Minimap + Kill Feed + Voice Radio */}
-      <div className="fixed right-2.5 top-2.5 z-10 flex flex-col items-end gap-1.5 sm:right-3 sm:top-3">
-        <div className="flex items-start gap-1.5">
+      <div className="hr-safe-right hr-safe-top fixed z-10 flex max-w-[calc(100%-0.75rem)] flex-col items-end gap-1 desktop:gap-1.5">
+        <div className="flex items-start gap-1 desktop:gap-1.5">
           {/* Quick Utility Icons + Voice Channel Left of Minimap */}
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="pointer-events-auto flex flex-col items-end gap-1"
           >
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5 desktop:gap-1">
               {(useMobileControls || !isFullscreen) && (
                 <button
                   type="button"
                   onClick={() => toggleFullscreen(isTouchDevice)}
-                  className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-sky-300 hover:border-amber-400"
+                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-sky-300 hover:border-amber-400 desktop:h-7 desktop:w-7"
                   aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
                   title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode'}
                 >
-                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  {isFullscreen ? <Minimize2 className="h-3 w-3 desktop:h-3.5 desktop:w-3.5" /> : <Maximize2 className="h-3 w-3 desktop:h-3.5 desktop:w-3.5" />}
                 </button>
               )}
               <button
                 type="button"
                 onClick={onToggleMute}
-                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
+                className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400 desktop:h-7 desktop:w-7"
                 aria-label="Toggle Audio"
                 title="Speaker"
               >
                 {muted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                  <VolumeX className="h-3 w-3 text-rose-400 desktop:h-3.5 desktop:w-3.5" />
                 ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-amber-400" />
+                  <Volume2 className="h-3 w-3 text-amber-400 desktop:h-3.5 desktop:w-3.5" />
                 )}
               </button>
               <button
                 type="button"
                 onClick={() => setBagOpen((v) => !v)}
-                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400 hover:text-amber-300"
+                className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400 hover:text-amber-300 desktop:h-7 desktop:w-7"
                 title="Backpack & Scope Optics"
                 aria-label="Open Backpack"
               >
-                <Backpack className="h-3.5 w-3.5" />
+                <Backpack className="h-3 w-3 desktop:h-3.5 desktop:w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="flex h-7 w-7 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400"
+                className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-950/90 text-slate-200 hover:border-amber-400 desktop:h-7 desktop:w-7"
                 aria-label="Settings"
                 title="Settings"
               >
-                <Settings className="h-3.5 w-3.5" />
+                <Settings className="h-3 w-3 desktop:h-3.5 desktop:w-3.5" />
               </button>
               {onRequestExit && (
                 <button
                   type="button"
                   onClick={onRequestExit}
-                  className="flex h-7 items-center gap-1 rounded border border-rose-500/70 bg-rose-950/85 px-1.5 text-[9.5px] font-black uppercase text-rose-200 hover:bg-rose-900"
+                  className="flex h-6 items-center gap-1 rounded border border-rose-500/70 bg-rose-950/85 px-1.5 text-[9.5px] font-black uppercase text-rose-200 hover:bg-rose-900 desktop:h-7"
                   aria-label="Exit Match"
                   title="Exit Match"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Exit</span>
+                  <LogOut className="h-3 w-3 desktop:h-3.5 desktop:w-3.5" />
+                  <span className="hidden desktop:inline">Exit</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={onPause}
-                className="flex h-7 w-7 items-center justify-center rounded border border-slate-500/80 bg-slate-950/90 text-white hover:border-amber-400"
+                className="flex h-6 w-6 items-center justify-center rounded border border-slate-500/80 bg-slate-950/90 text-white hover:border-amber-400 desktop:h-7 desktop:w-7"
                 aria-label="Pause Menu"
                 title="Pause Menu [Esc]"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5 desktop:h-4 desktop:w-4" />
               </button>
             </div>
 
@@ -1087,7 +1107,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 width="116"
                 height="116"
                 viewBox="0 0 116 116"
-                className="block h-[82px] w-[82px] rounded-sm bg-[#111916] sm:h-[112px] sm:w-[112px]"
+                className="block h-[74px] w-[74px] rounded-sm bg-[#111916] desktop:h-[108px] desktop:w-[108px] compact:h-[68px] compact:w-[68px]"
               >
                 <defs>
                   <linearGradient id="miniRelief" x1="0" y1="1" x2="1" y2="0">
@@ -1260,7 +1280,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </svg>
             </button>
 
-            <div className="flex w-[86px] flex-col gap-0.5 sm:w-[116px]">
+            <div className="flex w-[78px] flex-col gap-0.5 desktop:w-[112px] compact:w-[72px]">
               <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800">
                 <div
                   className="h-full bg-cyan-400"
@@ -1333,9 +1353,9 @@ export const GameHud: React.FC<GameHudProps> = ({
         {emoteMenuOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto grid w-64 grid-cols-3 gap-1 rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl"
+            className="hr-scroll-thin pointer-events-auto grid max-h-40 w-52 grid-cols-2 gap-1 overflow-y-auto rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-xl wide:w-64 wide:grid-cols-3 desktop:max-h-60"
           >
-            <div className="col-span-3 flex items-center justify-between px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300">
+            <div className="col-span-2 flex items-center justify-between px-1 text-[9px] font-bold uppercase tracking-wider text-amber-300 wide:col-span-3">
               <span>Emotes [J]</span>
               <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.4 NEW</span>
             </div>
@@ -1368,7 +1388,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         {voicePackOpen && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto flex w-48 flex-col gap-1 rounded-lg border border-slate-700 bg-slate-950/95 p-1.5 shadow-xl"
+            className="hr-scroll-thin pointer-events-auto flex max-h-44 w-44 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950/95 p-1.5 shadow-xl wide:w-48 desktop:max-h-64"
           >
             <div className="px-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
               Voice Pack ({settings.voiceChannel.toUpperCase()})
@@ -1408,12 +1428,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* PARACHUTE / FREEFALL VERTICAL ALTITUDE GAUGE (1400m MAX, 300m AUTO-OPEN), AIRSPEED & LANDING ASSIST */}
       {isAirborne && (
-        <div className="pointer-events-none fixed left-3 top-1/2 z-10 flex -translate-y-1/2 items-center gap-2.5 sm:left-5">
-          <div className="flex flex-col items-center gap-1 rounded-lg border border-slate-600/85 bg-slate-950/92 px-2.5 py-2.5 shadow-xl">
-            <span className="text-[8px] font-black uppercase tracking-widest text-slate-300">
+        <div className="hr-safe-left pointer-events-none fixed top-1/2 z-10 flex -translate-y-1/2 items-center gap-2 desktop:left-5">
+          <div className="flex flex-col items-center gap-0.5 rounded-lg border border-slate-600/85 bg-slate-950/92 px-2 py-1.5 shadow-xl desktop:gap-1 desktop:px-2.5 desktop:py-2.5">
+            <span className="text-[7.5px] font-black uppercase tracking-widest text-slate-300 desktop:text-[8px]">
               1400M DROP
             </span>
-            <div className="relative h-40 w-3 overflow-hidden rounded-full border border-slate-700 bg-slate-900 sm:h-48">
+            <div className="relative h-28 w-2.5 overflow-hidden rounded-full border border-slate-700 bg-slate-900 desktop:h-44 desktop:w-3 compact:h-20">
               <div
                 className="absolute bottom-0 left-0 right-0 transition-all duration-100"
                 style={{
@@ -1475,22 +1495,22 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Match Phase Banners: 45s Warmup -> 10s Stair-Lift Boarding -> C-130 Takeoff -> 1400m Jump -> Parachute */}
       {hud.matchPhase === 'warmup' && (
-        <div className="pointer-events-none fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
-          <div className="flex items-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-xl">
-            <Plane className="h-3.5 w-3.5 text-amber-400" />
-            <span>Warmup · Boarding in {hud.phaseCountdownSec}s</span>
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-1 desktop:top-12">
+          <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider text-amber-300 shadow-xl desktop:gap-2 desktop:px-3.5 desktop:py-1.5 desktop:text-xs">
+            <Plane className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">Warmup · Boarding in {hud.phaseCountdownSec}s</span>
           </div>
         </div>
       )}
 
       {hud.matchPhase === 'boarding' && (
-        <div className="pointer-events-none fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1">
-          <div className="flex flex-col items-center rounded-lg border border-sky-400/80 bg-slate-950/95 px-4 py-1.5 text-center shadow-2xl">
-            <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-300">
-              <Plane className="h-3.5 w-3.5 text-sky-400" />
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-1 desktop:top-12">
+          <div className="flex flex-col items-center rounded-lg border border-sky-400/80 bg-slate-950/95 px-3 py-1 text-center shadow-2xl desktop:px-4 desktop:py-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-wider text-amber-300 desktop:gap-2 desktop:text-xs">
+              <Plane className="h-3.5 w-3.5 shrink-0 text-sky-400" />
               <span>C-130J Stair-Lift Boarding · Takeoff in {hud.phaseCountdownSec}s</span>
             </div>
-            <div className="text-[10px] font-bold uppercase tracking-wide text-sky-300">
+            <div className="text-[9.5px] font-bold uppercase tracking-wide text-sky-300 desktop:text-[10px]">
               {hud.phaseCountdownSec > 4
                 ? 'Ascend Escalator into Cargo Hold · Pilot PA Active'
                 : 'Rear Ramp Locked · Full Throttle Runway Takeoff'}
@@ -1500,8 +1520,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {hud.matchPhase === 'plane' && hud.inPlane && (
-        <div className="fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
-          <div className="flex w-72 flex-col gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/92 px-4 py-2 shadow-xl">
+        <div className="fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex w-[min(17.5rem,calc(100%-2rem))] -translate-x-1/2 flex-col items-center gap-1.5 desktop:top-12 desktop:gap-2">
+          <div className="flex w-full flex-col gap-1 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3 py-1.5 shadow-xl desktop:gap-1.5 desktop:px-4 desktop:py-2">
             <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider">
               <span className="flex items-center gap-1.5 text-amber-300">
                 <Plane className="h-3.5 w-3.5" />
@@ -1557,8 +1577,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {hud.canOpenParachute && (
-        <div className="fixed left-1/2 top-14 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
-          <div className="rounded-md border border-sky-400/60 bg-slate-950/90 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-300">
+        <div className="fixed left-1/2 top-[calc(var(--hr-safe-top)+2.25rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-1.5 desktop:top-14 desktop:gap-2">
+          <div className="rounded-md border border-sky-400/60 bg-slate-950/90 px-3 py-1 text-center text-[10.5px] font-bold uppercase tracking-wider text-sky-300 desktop:text-xs">
             {hud.followingJumpLeader
               ? `Following ${hud.jumpLeaderName ?? 'Leader'} Drop`
               : `Skydiving Over ${hud.district} — Steer to Target`}
@@ -1571,7 +1591,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onOpenParachute();
               }}
-              className="pointer-events-auto rounded-lg border-2 border-emerald-300 bg-emerald-500 px-6 py-2.5 text-sm font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-emerald-400 active:scale-95"
+              className="pointer-events-auto rounded-lg border-2 border-emerald-300 bg-emerald-500 px-5 py-2 text-xs font-black uppercase tracking-widest text-slate-950 shadow-2xl hover:bg-emerald-400 active:scale-95 desktop:px-6 desktop:py-2.5 desktop:text-sm"
             >
               {useMobileControls ? 'Open Parachute' : 'Open Parachute [Space]'}
             </button>
@@ -1580,7 +1600,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onToggleFollowLeader(!hud.followingJumpLeader)}
-                className={`pointer-events-auto rounded-lg border px-3 py-2 text-[11px] font-black uppercase ${
+                className={`pointer-events-auto rounded-lg border px-3 py-1.5 text-[10.5px] font-black uppercase desktop:py-2 desktop:text-[11px] ${
                   hud.followingJumpLeader
                     ? 'border-sky-300 bg-sky-500 text-slate-950'
                     : 'border-slate-600 bg-slate-950/90 text-sky-300'
@@ -1594,8 +1614,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {hud.parachuting && (
-        <div className="fixed left-1/2 top-12 z-10 flex -translate-x-1/2 flex-col items-center gap-1.5">
-          <div className="rounded-md border border-amber-400/50 bg-slate-950/90 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-300">
+        <div className="fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-1 desktop:top-12 desktop:gap-1.5">
+          <div className="rounded-md border border-amber-400/50 bg-slate-950/90 px-3 py-1 text-center text-[10.5px] font-bold uppercase tracking-wider text-amber-300 desktop:text-xs">
             Parachute Open — Gliding to {hud.district}
           </div>
           {!hud.isJumpLeader && hud.squadmates.length > 0 && onToggleFollowLeader && (
@@ -1616,20 +1636,20 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {hud.redZone.active && (
-        <div className="fixed left-1/2 top-20 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border border-red-500 bg-red-950/92 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-red-200 shadow-lg">
-          <AlertTriangle className="h-3.5 w-3.5 text-red-400" />
-          <span>Red Bombing Zone Active — Take Cover Inside a Pahadi House!</span>
+        <div className="fixed left-1/2 top-[calc(var(--hr-safe-top)+3.75rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-md border border-red-500 bg-red-950/92 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-red-200 shadow-lg desktop:top-20 desktop:text-xs">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-400" />
+          <span className="truncate">Red Bombing Zone Active — Take Cover Inside a Pahadi House!</span>
         </div>
       )}
 
       {hud.outsideZoneWarning && (
-        <div className="fixed left-1/2 top-28 z-10 -translate-x-1/2 rounded-md border border-sky-400 bg-sky-950/92 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-sky-200">
+        <div className="fixed left-1/2 top-[calc(var(--hr-safe-top)+5.35rem)] z-10 max-w-[calc(100%-2rem)] -translate-x-1/2 truncate rounded-md border border-sky-400 bg-sky-950/92 px-3 py-1 text-center text-[10px] font-black uppercase tracking-wider text-sky-200 desktop:top-28 desktop:text-xs">
           Outside Blue Zone {hud.zoneStage} — Taking Health Damage! Run Inside White Circle
         </div>
       )}
 
       {hud.knocked && (
-        <div className="fixed bottom-32 left-1/2 z-10 flex w-64 -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-rose-500 bg-rose-950/95 px-4 py-2 text-center">
+        <div className="fixed bottom-[calc(var(--hr-safe-bottom)+5.5rem)] left-1/2 z-10 flex w-[min(16rem,calc(100%-2rem))] -translate-x-1/2 flex-col items-center gap-1 rounded-lg border border-rose-500 bg-rose-950/95 px-3 py-1.5 text-center desktop:bottom-32 desktop:px-4 desktop:py-2">
           <div className="text-xs font-black uppercase tracking-wider text-rose-300">
             KNOCKED DOWN · CRAWL TO COVER
           </div>
@@ -1650,7 +1670,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       hud.nearbyKnockedTeammate ? (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-1"
+          className="fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 flex-col items-center gap-1"
         >
           <button
             type="button"
@@ -1685,7 +1705,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             e.currentTarget.blur();
             onInteract();
           }}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-amber-300 shadow-xl"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-amber-300 shadow-xl"
         >
           <PackageOpen className="h-4 w-4 text-rose-400" />
           {useMobileControls
@@ -1701,7 +1721,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         return (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-400/80 bg-slate-950/95 px-3 py-1.5 text-xs shadow-xl"
+            className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2.5 rounded-lg border border-sky-400/80 bg-slate-950/95 px-3 py-1.5 text-xs shadow-xl"
           >
             <div className="flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded border border-amber-400/60 bg-slate-900">
               <span className="text-[7px] font-black uppercase leading-none text-slate-400">GEAR</span>
@@ -1759,7 +1779,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             e.currentTarget.blur();
             onToggleDoor();
           }}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
         >
           <DoorOpen className="h-4 w-4" />
           {hud.nearbyDoor.open
@@ -1778,7 +1798,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             e.currentTarget.blur();
             onInteract();
           }}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-3 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-3 py-1.5 text-xs font-extrabold uppercase tracking-wider text-amber-300 shadow-lg"
         >
           {WEAPON_SPECS[hud.nearbyLoot.kind as WeaponId] ? (
             <WeaponSilhouette weaponId={hud.nearbyLoot.kind as WeaponId} className="h-5 w-12 shrink-0" />
@@ -1800,7 +1820,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             onJump();
           }}
           onClick={(e) => e.currentTarget.blur()}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-cyan-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200 shadow-lg active:scale-95"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-cyan-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-cyan-200 shadow-lg active:scale-95"
         >
           <span>{useMobileControls ? 'Vault Through Window' : 'Vault Through Window [Space]'}</span>
         </button>
@@ -1812,7 +1832,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             onJump();
           }}
           onClick={(e) => e.currentTarget.blur()}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-200 shadow-lg active:scale-95"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-400 bg-slate-950/95 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-amber-200 shadow-lg active:scale-95"
         >
           <span>{useMobileControls ? 'Climb Wall' : 'Climb Wall [Space]'}</span>
         </button>
@@ -1824,7 +1844,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             e.currentTarget.blur();
             onToggleVehicle();
           }}
-          className="pointer-events-auto fixed bottom-28 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-400 bg-slate-950/95 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-emerald-300 shadow-lg"
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 max-w-[calc(100%-1.5rem)] desktop:bottom-28 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-emerald-400 bg-slate-950/95 px-3.5 py-2 text-xs font-bold uppercase tracking-wider text-emerald-300 shadow-lg"
         >
           <Car className="h-4 w-4" />
           {useMobileControls
@@ -1837,7 +1857,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!isAirborne && !hud.inPlane && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed bottom-1.5 left-1/2 z-10 flex max-w-[94%] origin-bottom -translate-x-1/2 scale-[0.86] flex-col items-center gap-1 sm:bottom-2.5 sm:scale-100"
+          className="fixed bottom-[max(0.2rem,var(--hr-safe-bottom))] left-1/2 z-10 flex max-w-[96%] origin-bottom -translate-x-1/2 scale-[0.76] flex-col items-center gap-0.5 wide:scale-[0.82] desktop:bottom-2.5 desktop:scale-100 desktop:gap-1 compact:scale-[0.74]"
         >
           {/* Quick Scope Magnification Bar */}
           {scopeMenuOpen && settings.basic.quickScopeSwitch && (
@@ -2090,7 +2110,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <span className="font-mono tabular-nums">{hud.armor}</span>
               </span>
               <span
-                className="hidden items-center gap-0.5 font-mono text-amber-300 sm:flex"
+                className="hidden items-center gap-0.5 font-mono text-amber-300 desktop:flex"
                 title={`Helmet Lv.${hud.helmetLevel} (${hud.helmetHp})`}
               >
                 <MatchItemIcon
@@ -2156,7 +2176,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               <div className="flex items-center gap-1.5">
                 <div className="flex flex-1 flex-col gap-0.5">
                   <div
-                    className="grid w-28 grid-cols-4 gap-0.5 sm:w-40"
+                    className="grid w-24 grid-cols-4 gap-0.5 desktop:w-40"
                     title={`Boost ${hud.boost}%`}
                   >
                     {[20, 40, 30, 10].map((segCap, segIdx) => {
@@ -2172,7 +2192,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       );
                     })}
                   </div>
-                  <div className="h-2 w-28 overflow-hidden rounded-sm border border-slate-700/80 bg-slate-900 sm:w-40">
+                  <div className="h-2 w-24 overflow-hidden rounded-sm border border-slate-700/80 bg-slate-900 desktop:w-40">
                     <div
                       className={`h-full transition-all duration-150 ${
                         hud.hp > 50
@@ -2198,7 +2218,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {!useMobileControls ? (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto fixed bottom-2.5 right-2.5 z-10 flex flex-col items-end gap-1"
+          className="hr-safe-bottom hr-safe-right pointer-events-auto fixed z-10 flex flex-col items-end gap-1"
         >
           {onGroundCombat && (
             <div className="grid grid-cols-2 gap-1">
@@ -2261,12 +2281,14 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
       ) : (
-        <div className="pointer-events-none fixed inset-0 z-10">
+        <div className="hr-safe-inset pointer-events-none fixed inset-0 z-10">
+          <div className="relative h-full w-full">
           {/* Virtual Joystick: Touch anywhere on Left Half to anchor dynamically + fixed visual ring */}
           {!hud.inPlane &&
             (() => {
               const j = getLayout('joystick');
-              const sz = Math.round(96 * j.scale * mobileScale);
+              const sz = Math.max(66, Math.round(92 * j.scale * mobileScale));
+              const knobSz = Math.max(24, Math.round(32 * j.scale * mobileScale));
               const activeXPct = joyAnchorPct ? joyAnchorPct.xPct : j.xPct;
               const activeYPct = joyAnchorPct ? joyAnchorPct.yPct : j.yPct;
               return (
@@ -2276,15 +2298,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPointerUp={handleJoyEnd}
                   onPointerCancel={handleJoyEnd}
                   onLostPointerCapture={handleJoyEnd}
-                  style={{
-                    left: `${activeXPct}%`,
-                    top: `${activeYPct}%`,
-                    width: `${sz}px`,
-                    height: `${sz}px`,
-                    opacity: joyAnchorPct ? 0.96 : j.opacity ?? 0.92,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className={`pointer-events-auto fixed flex touch-none items-center justify-center rounded-full border-2 bg-slate-950/70 ring-2 ring-amber-300/25 ${
+                  style={controlPosStyle(activeXPct, activeYPct, sz, joyAnchorPct ? 0.96 : j.opacity ?? 0.92)}
+                  className={`pointer-events-auto absolute flex touch-none items-center justify-center rounded-full border-2 bg-slate-950/70 ring-2 ring-amber-300/25 ${
                     joyAnchorPct
                       ? 'border-amber-300 shadow-[0_0_22px_rgba(245,158,11,0.65)]'
                       : 'border-amber-400/90 shadow-[0_0_16px_rgba(245,158,11,0.4)]'
@@ -2307,8 +2322,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                   {/* Movable Thumb Knob */}
                   <div
-                    className="h-9 w-9 rounded-full border-2 border-amber-200/80 bg-slate-900/90 shadow-[inset_0_0_8px_rgba(245,158,11,0.35)]"
-                    style={{ transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)` }}
+                    className="rounded-full border-2 border-amber-200/80 bg-slate-900/90 shadow-[inset_0_0_8px_rgba(245,158,11,0.35)]"
+                    style={{
+                      width: `${knobSz}px`,
+                      height: `${knobSz}px`,
+                      transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)`,
+                    }}
                   />
                   {isAirborne && (
                     <span className="pointer-events-none absolute -bottom-4 font-display text-[10px] font-extrabold uppercase tracking-widest text-amber-200">
@@ -2333,15 +2352,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   e.stopPropagation();
                   if (!planeLocked) onJump();
                 }}
-                style={{
-                  left: `${item.xPct}%`,
-                  top: `${item.yPct}%`,
-                  width: `${sz}px`,
-                  height: `${sz}px`,
-                  opacity: item.opacity ?? 0.92,
-                  transform: 'translate(-50%, -50%)',
-                }}
-                className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 shadow-lg ${
+                style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.92)}
+                className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 shadow-lg ${
                   planeLocked
                     ? 'cursor-not-allowed border-slate-500 bg-slate-900/90 text-[10px] font-black text-amber-300'
                     : showActionText
@@ -2387,15 +2399,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       onMobileFire(false);
                     }}
                     onPointerCancel={() => onMobileFire(false)}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.95,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className="pointer-events-auto fixed flex touch-none items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/82 shadow-[0_0_18px_rgba(245,158,11,0.45)] ring-2 ring-amber-400/45 active:scale-95"
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.95)}
+                    className="pointer-events-auto absolute flex touch-none items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/82 shadow-[0_0_18px_rgba(245,158,11,0.45)] ring-2 ring-amber-400/45 active:scale-95"
                     aria-label="Fire Weapon"
                   >
                     <span className="pointer-events-none absolute inset-1 rounded-full border border-amber-200/50" />
@@ -2417,15 +2422,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         onTogglePerspective();
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.88,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto fixed flex flex-col items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.88)}
+                      className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                       aria-label="Toggle FPP/TPP View"
                     >
                       <ControlButtonIcon id="fpp_tpp" className="h-[52%] w-[52%]" />
@@ -2448,15 +2446,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         onTriggerSlide();
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.88,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.88)}
+                      className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                         hud.sliding ? 'border-amber-300 bg-amber-500 text-slate-950' : presetRing
                       }`}
                       aria-label="Tactical Slide"
@@ -2478,15 +2469,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         setMarkMenuOpen((v) => !v);
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.88,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.88)}
+                      className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                       aria-label="Universal Mark"
                     >
                       <ControlButtonIcon id="mark" className="h-[58%] w-[58%]" />
@@ -2508,15 +2492,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onToggleAutoSprint();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.88,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.88)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                       hud.autoSprinting ? 'border-emerald-300 bg-emerald-500 text-slate-950' : presetRing
                     }`}
                     aria-label="Auto Sprint"
@@ -2538,15 +2515,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onScope();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.94,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.94)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                       hud.scoped
                         ? 'border-amber-200 bg-amber-500 text-slate-950 shadow-[0_0_16px_rgba(245,158,11,0.55)]'
                         : 'border-slate-200/85 bg-slate-950/80 text-white shadow-[0_0_12px_rgba(15,23,42,0.5)]'
@@ -2570,15 +2540,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         setScopeMenuOpen((v) => !v);
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.88,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto fixed flex flex-col items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.88)}
+                      className={`pointer-events-auto absolute flex flex-col items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                       aria-label="Quick Scope Switch"
                     >
                       <ControlButtonIcon id="quick_scope" className="h-[50%] w-[50%]" />
@@ -2600,15 +2563,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onToggleCrouch();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                       hud.posture === 'crouch' ? 'border-amber-300 bg-amber-500 text-slate-950' : presetRing
                     }`}
                     aria-label="Crouch"
@@ -2628,15 +2584,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onToggleProne();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                       hud.posture === 'prone' ? 'border-amber-300 bg-amber-500 text-slate-950' : presetRing
                     }`}
                     aria-label="Prone"
@@ -2664,15 +2613,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                           if (settings.peekMode === 'hold') onPeek(-1, false);
                         }}
                         onPointerCancel={() => settings.peekMode === 'hold' && onPeek(-1, false)}
-                        style={{
-                          left: `${item.xPct}%`,
-                          top: `${item.yPct}%`,
-                          width: `${sz}px`,
-                          height: `${sz}px`,
-                          opacity: item.opacity ?? 0.9,
-                          transform: 'translate(-50%, -50%)',
-                        }}
-                        className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                        style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                        className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                           hud.peekLean < -0.25
                             ? 'border-amber-200 bg-amber-500 text-slate-950'
                             : 'border-amber-400/80 bg-slate-950/78 text-amber-200'
@@ -2698,15 +2640,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                           if (settings.peekMode === 'hold') onPeek(1, false);
                         }}
                         onPointerCancel={() => settings.peekMode === 'hold' && onPeek(1, false)}
-                        style={{
-                          left: `${item.xPct}%`,
-                          top: `${item.yPct}%`,
-                          width: `${sz}px`,
-                          height: `${sz}px`,
-                          opacity: item.opacity ?? 0.9,
-                          transform: 'translate(-50%, -50%)',
-                        }}
-                        className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                        style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                        className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                           hud.peekLean > 0.25
                             ? 'border-amber-200 bg-amber-500 text-slate-950'
                             : 'border-amber-400/80 bg-slate-950/78 text-amber-200'
@@ -2731,15 +2666,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onReload();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${
                       hud.reloading ? 'border-amber-300 bg-amber-500 text-slate-950' : presetRing
                     }`}
                     aria-label="Reload Weapon"
@@ -2759,15 +2687,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onMedkit();
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                     aria-label="Use Medkit"
                   >
                     <ControlButtonIcon id="medkit" className="h-[62%] w-[62%] text-white" />
@@ -2788,15 +2709,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onThrowGrenade('frag');
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                     aria-label="Throw Frag Grenade"
                   >
                     <ControlButtonIcon id="frag" className="h-[62%] w-[62%] text-orange-300" />
@@ -2817,15 +2731,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onThrowGrenade('smoke');
                     }}
-                    style={{
-                      left: `${item.xPct}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className={`pointer-events-auto fixed flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
+                    style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.9)}
+                    className={`pointer-events-auto absolute flex items-center justify-center rounded-full border-2 active:scale-95 ${presetRing}`}
                     aria-label="Throw Smoke Grenade"
                   >
                     <ControlButtonIcon id="smoke" className="h-[62%] w-[62%] text-slate-200" />
@@ -2846,15 +2753,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       onThrowGrenade('molotov');
                     }}
-                    style={{
-                      left: `${Math.min(18, item.xPct + 7)}%`,
-                      top: `${item.yPct}%`,
-                      width: `${sz}px`,
-                      height: `${sz}px`,
-                      opacity: item.opacity ?? 0.9,
-                      transform: 'translate(-50%, -50%)',
-                    }}
-                    className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-orange-400/80 bg-slate-950/85 active:scale-95"
+                    style={controlPosStyle(Math.min(20, item.xPct + 7), item.yPct, sz, item.opacity ?? 0.9)}
+                    className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-orange-400/80 bg-slate-950/85 active:scale-95"
                     aria-label="Throw Molotov Cocktail"
                   >
                     <MatchItemIcon kind="molotov" className="h-[66%] w-[66%]" />
@@ -2878,15 +2778,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         onToggleDoor();
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.92,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/88 text-amber-200 shadow-lg active:scale-95"
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.92)}
+                      className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/88 text-amber-200 shadow-lg active:scale-95"
                       aria-label="Open or Close Door"
                     >
                       <ControlButtonIcon id="door" className="h-[60%] w-[60%]" />
@@ -2906,15 +2799,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                         e.stopPropagation();
                         onToggleVehicle();
                       }}
-                      style={{
-                        left: `${item.xPct}%`,
-                        top: `${item.yPct}%`,
-                        width: `${sz}px`,
-                        height: `${sz}px`,
-                        opacity: item.opacity ?? 0.92,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-sky-400 bg-slate-950/88 text-sky-200 shadow-lg active:scale-95"
+                      style={controlPosStyle(item.xPct, item.yPct, sz, item.opacity ?? 0.92)}
+                      className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-sky-400 bg-slate-950/88 text-sky-200 shadow-lg active:scale-95"
                       aria-label="Drive or Exit Vehicle"
                     >
                       <ControlButtonIcon id="drive" className="h-[60%] w-[60%]" />
@@ -2933,14 +2819,8 @@ export const GameHud: React.FC<GameHudProps> = ({
                   e.stopPropagation();
                   onTriggerHorn();
                 }}
-                style={{
-                  left: '72%',
-                  top: '64%',
-                  width: '44px',
-                  height: '44px',
-                  transform: 'translate(-50%, -50%)',
-                }}
-                className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/90 text-[9px] font-black uppercase text-amber-300"
+                style={controlPosStyle(74, 64, Math.max(38, Math.round(44 * mobileScale)), 0.92)}
+                className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-amber-300 bg-slate-950/90 text-[9px] font-black uppercase text-amber-300"
               >
                 Horn
               </button>
@@ -2955,19 +2835,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onVehicleBoost(false);
                 }}
                 onPointerCancel={() => onVehicleBoost(false)}
-                style={{
-                  left: '88%',
-                  top: '64%',
-                  width: '50px',
-                  height: '50px',
-                  transform: 'translate(-50%, -50%)',
-                }}
-                className="pointer-events-auto fixed flex items-center justify-center rounded-full border-2 border-sky-400 bg-sky-500/30 text-[9px] font-black uppercase text-sky-200"
+                style={controlPosStyle(88, 64, Math.max(42, Math.round(50 * mobileScale)), 0.94)}
+                className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-sky-400 bg-sky-500/30 text-[9px] font-black uppercase text-sky-200"
               >
                 Nitro
               </button>
             </>
           )}
+          </div>
         </div>
       )}
 
@@ -2975,7 +2850,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {markMenuOpen && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto fixed left-1/2 top-28 z-30 flex -translate-x-1/2 gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/95 p-1.5 shadow-xl"
+          className="pointer-events-auto fixed left-1/2 top-[calc(var(--hr-safe-top)+5.5rem)] z-30 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap justify-center gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/95 p-1.5 shadow-xl desktop:top-28"
         >
           {(
             [
@@ -3004,25 +2879,25 @@ export const GameHud: React.FC<GameHudProps> = ({
       {bagOpen && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-3"
+          className="hr-modal-backdrop pointer-events-auto z-40 bg-slate-950/80"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2">
-              <div className="flex items-center gap-2 text-sm font-black uppercase text-amber-300">
-                <Backpack className="h-4 w-4" />
-                Tactical Backpack (Lv.{hud.bagLevel})
+          <div className="hr-modal-panel flex max-h-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 p-3 shadow-2xl desktop:p-4">
+            <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 pb-2 desktop:mb-3">
+              <div className="flex min-w-0 items-center gap-2 text-xs font-black uppercase text-amber-300 wide:text-sm">
+                <Backpack className="h-4 w-4 shrink-0" />
+                <span className="truncate">Tactical Backpack (Lv.{hud.bagLevel})</span>
               </div>
               <button
                 type="button"
                 onClick={() => setBagOpen(false)}
-                className="rounded bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:text-white"
+                className="shrink-0 rounded bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:text-white"
               >
                 Close
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="grid grid-cols-3 gap-2">
+            <div className="hr-scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto text-xs desktop:space-y-3">
+              <div className="grid grid-cols-3 gap-1.5 desktop:gap-2">
                 <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
                   <MatchItemIcon
                     kind={hud.bagLevel >= 3 ? 'bag3' : hud.bagLevel === 2 ? 'bag2' : 'bag1'}

@@ -150,16 +150,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
-      <div className="hr-modal-panel hr-scroll-thin flex max-h-[92vh] w-full max-w-md flex-col overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-slate-100 shadow-2xl sm:p-5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2">
-            <UserCheck className="h-5 w-5 text-amber-400" />
-            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/85">
+      <div className="hr-modal-panel hr-scroll-thin flex max-h-[min(100%,680px)] w-full max-w-md flex-col overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-3.5 text-slate-100 shadow-2xl desktop:p-5 compact:p-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 pb-2.5 desktop:pb-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <UserCheck className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <h2 className="truncate text-xs font-extrabold uppercase tracking-wider wide:text-sm desktop:text-base">
               Player Account & Registration
             </h2>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
+          <button type="button" onClick={onClose} className="shrink-0 rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -432,27 +432,27 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const filters = ['All', ...HIMACHAL_DROP_ZONES.map((d) => d.id)];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[86vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
-          <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-amber-400" />
-            <h2 className="text-sm font-extrabold uppercase tracking-wider sm:text-base">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/85">
+      <div className="hr-modal-panel flex max-h-[min(100%,680px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 desktop:px-5 desktop:py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Trophy className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <h2 className="truncate text-xs font-extrabold uppercase tracking-wider wide:text-sm desktop:text-base">
               Himachal Regional Leaderboard
             </h2>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
+          <button type="button" onClick={onClose} className="shrink-0 rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="hr-scroll-thin flex flex-wrap gap-1.5 border-b border-slate-800 px-4 py-2.5 sm:px-5">
+        <div className="hr-no-scrollbar flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-800 px-3 py-1.5 desktop:flex-wrap desktop:px-5 desktop:py-2.5">
           {filters.map((f) => (
             <button
               key={f}
               type="button"
               onClick={() => onFilterChange(f)}
-              className={`rounded-md px-2.5 py-1 text-xs font-bold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-bold transition ${
                 activeFilter === f
                   ? 'bg-amber-500 text-slate-950'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -463,13 +463,14 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           ))}
         </div>
 
-        <div className="hr-scroll-thin flex-1 overflow-y-auto p-3 sm:p-4">
+        <div className="hr-scroll-thin min-h-0 flex-1 overflow-y-auto p-3 desktop:p-4">
           {entries.length === 0 ? (
-            <div className="py-12 text-center text-sm text-slate-400">
+            <div className="py-10 text-center text-sm text-slate-400">
               No matches recorded for this region yet. Drop into Himachal to claim Rank #1!
             </div>
           ) : (
-            <table className="w-full text-left text-xs">
+            <div className="hr-scroll-thin overflow-x-auto">
+            <table className="w-full min-w-[460px] text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400">
                   <th className="py-2 pr-2">#</th>
@@ -509,6 +510,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       </div>
@@ -881,33 +883,33 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-gradient-to-r from-slate-950/95 via-slate-950/15 to-slate-950/95 p-2 text-slate-100 select-none sm:p-3">
+    <div className="hr-safe-pad-tight fixed inset-0 z-50 flex flex-col justify-between overflow-hidden bg-gradient-to-r from-slate-950/95 via-slate-950/15 to-slate-950/95 text-slate-100 select-none desktop:p-3">
       {/* BGMI 4.4 Slim Top Bar */}
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/50 border-t-amber-300/70 bg-slate-950/95 px-3 py-2 shadow-xl">
-        <div className="flex items-center gap-2.5">
+      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/50 border-t-amber-300/70 bg-slate-950/95 px-2.5 py-1.5 shadow-xl desktop:px-3 desktop:py-2">
+        <div className="flex min-w-0 items-center gap-2 desktop:gap-2.5">
           <button
             type="button"
             onClick={handleClose}
-            className="flex h-8 w-8 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-white"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400 hover:text-white desktop:h-8 desktop:w-8"
             aria-label="Back to Lobby"
           >
             <X className="h-4 w-4" />
           </button>
-          <div>
-            <h2 className="font-display text-base font-extrabold uppercase tracking-[0.16em] text-amber-300 sm:text-lg">
+          <div className="min-w-0">
+            <h2 className="font-display truncate text-sm font-extrabold uppercase tracking-[0.14em] text-amber-300 wide:text-base desktop:text-lg">
               Inventory &amp; Tactical Armory
             </h2>
-            <div className="text-[10px] font-semibold text-slate-400">
+            <div className="truncate text-[9.5px] font-semibold text-slate-400 desktop:text-[10px]">
               {user?.name ?? 'PahadiScout'} · Lv.{user?.level ?? 1} · {activeCreatureSpec.name} · Drop: {selectedZone}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 desktop:gap-2">
           <button
             type="button"
             onClick={() => setTab('face')}
-            className={`hidden items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px] font-extrabold uppercase sm:flex ${
+            className={`hidden shrink-0 whitespace-nowrap items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-extrabold uppercase wide:flex desktop:px-2.5 desktop:py-1.5 ${
               tab === 'face'
                 ? 'border-amber-300 bg-amber-400 text-slate-950'
                 : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-amber-400'
@@ -919,7 +921,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="font-display rounded border border-amber-200 bg-[#f5b922] px-4 py-1 text-sm font-extrabold uppercase tracking-widest text-slate-950 shadow-lg hover:bg-amber-300"
+            className="font-display shrink-0 whitespace-nowrap rounded border border-amber-200 bg-[#f5b922] px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-slate-950 shadow-lg hover:bg-amber-300 desktop:px-4 desktop:text-sm desktop:tracking-widest"
           >
             Equip &amp; Exit
           </button>
@@ -927,9 +929,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
       </div>
 
       {/* Main 3-Column BGMI 4.4 Workspace (Left 8-Slot Rack | Open 3D Hero Stage | Right Item Grid) */}
-      <div className="relative z-10 mt-2 flex min-h-0 flex-1 items-stretch justify-between gap-2">
+      <div className="relative z-10 mt-1.5 flex min-h-0 flex-1 items-stretch justify-between gap-1.5 desktop:mt-2 desktop:gap-2">
         {/* LEFT: 8-Slot Icon Gear Column */}
-        <div className="hr-scroll-thin flex w-36 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/90 border-t-amber-400/35 bg-slate-950/95 p-1.5 shadow-2xl sm:w-48">
+        <div className="hr-scroll-thin flex w-14 shrink-0 flex-col gap-1 overflow-y-auto rounded-lg border border-slate-700/90 border-t-amber-400/35 bg-slate-950/95 p-1 shadow-2xl wide:w-36 desktop:w-48 desktop:p-1.5">
           <div className="px-1 text-[9px] font-black uppercase tracking-wider text-amber-300">
             Loadout
           </div>
@@ -958,7 +960,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   className="h-8 w-8 shrink-0"
                 />
               )}
-              <div className="min-w-0 flex-1 leading-tight">
+              <div className="hidden min-w-0 flex-1 leading-tight wide:block">
                 <div className="truncate text-[8px] font-bold uppercase text-slate-400">{slot.label}</div>
                 <div className="truncate text-[10px] font-extrabold text-white">{slot.value}</div>
               </div>
@@ -969,7 +971,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('operators')}
-            className={`mt-auto flex items-center gap-2 rounded border p-1.5 text-left transition ${
+            className={`mt-auto flex items-center justify-center gap-2 rounded border p-1 text-left transition wide:justify-start wide:p-1.5 ${
               tab === 'operators'
                 ? 'border-sky-400 bg-sky-500/15'
                 : 'border-slate-800 bg-slate-900/90 hover:border-slate-600'
@@ -978,9 +980,9 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
             <CreaturePortraitIcon
               creatureId={selectedCreature}
               faceDataUrl={faceDataUrl}
-              className="h-9 w-9 shrink-0"
+              className="h-8 w-8 shrink-0 wide:h-9 wide:w-9"
             />
-            <div className="min-w-0 leading-tight">
+            <div className="hidden min-w-0 leading-tight wide:block">
               <div className="text-[8px] font-bold uppercase text-sky-300">Operator</div>
               <div className="truncate text-[10px] font-extrabold text-white">{activeCreatureSpec.name}</div>
             </div>
@@ -1007,18 +1009,18 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           onPointerCancel={() => {
             heroDragPtrRef.current = null;
           }}
-          className="relative hidden min-w-[120px] flex-1 cursor-grab touch-none flex-col items-center justify-end pb-2 active:cursor-grabbing md:flex"
+          className="relative hidden min-w-[100px] flex-1 cursor-grab touch-none flex-col items-center justify-end pb-2 active:cursor-grabbing wide:flex"
           aria-label="Drag center to rotate 3D operator"
         >
-          <div className="pointer-events-none rounded border border-amber-400/35 bg-slate-950/95 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200 shadow-lg">
+          <div className="pointer-events-none max-w-full truncate rounded border border-amber-400/35 bg-slate-950/95 px-2.5 py-1 text-[9.5px] font-bold uppercase tracking-wider text-slate-200 shadow-lg desktop:px-3 desktop:text-[10px]">
             Drag to Rotate 3D Hero · {activeWeaponSpec.name}
           </div>
         </div>
 
         {/* RIGHT: BGMI 4.4 Compact Icon-Tabbed Armory & Skin Grid */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/90 border-t-amber-400/45 bg-slate-950/96 shadow-2xl md:w-[410px] md:flex-none lg:w-[460px]">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-700/90 border-t-amber-400/45 bg-slate-950/96 shadow-2xl wide:w-[320px] wide:flex-none desktop:w-[440px]">
           {/* Right Top Compact Icon Tabs */}
-          <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-slate-800 bg-slate-900/90 p-1.5 sm:grid-cols-8">
+          <div className="hr-no-scrollbar flex shrink-0 flex-nowrap gap-1 overflow-x-auto border-b border-slate-800 bg-slate-900/90 p-1 desktop:grid desktop:grid-cols-8 desktop:p-1.5">
             {(
               [
                 { id: 'skins', label: 'Skins', icon: Shield },
@@ -1038,21 +1040,21 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded py-1.5 text-[8.5px] font-extrabold uppercase transition ${
+                  className={`flex shrink-0 flex-col items-center justify-center gap-0.5 rounded px-2.5 py-1 text-[8.5px] font-extrabold uppercase transition desktop:px-0 desktop:py-1.5 ${
                     active
                       ? 'bg-amber-400 text-slate-950 shadow'
                       : 'bg-slate-950/80 text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
-                  <span className="truncate">{t.label}</span>
+                  <span className="truncate whitespace-nowrap">{t.label}</span>
                 </button>
               );
             })}
           </div>
 
           {/* Right Tab Content */}
-          <div className="hr-scroll-thin flex-1 overflow-y-auto p-2.5">
+          <div className="hr-scroll-thin min-h-0 flex-1 overflow-y-auto p-2 desktop:p-2.5">
             {tab === 'skins' && (
               <div className="space-y-2.5">
                 <div className="hr-scroll-thin flex gap-1 overflow-x-auto pb-1">
@@ -1141,7 +1143,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     Equips radiant 3D Wings, Halo Crown, Chest Reactor &amp; Lobby Aura. Upgrade Star Level 1–5 inside Workshop!
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 wide:grid-cols-2">
                   {XSUIT_CATALOG.map((xs) => {
                     const unlocked = xs.id === 'xsuit_none' || unlockedSet.has(xs.id);
                     const equipped = equippedSkins.xsuit === xs.id;
@@ -1263,7 +1265,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   <span>Primary Loadout ({ALL_WEAPON_IDS.length} Weapons)</span>
                   <span className="font-mono text-white">{activeWeaponSpec.name}</span>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 wide:grid-cols-2">
                   {ALL_WEAPON_IDS.map((wId) => {
                     const spec = WEAPON_SPECS[wId];
                     const active = selectedWeapon === wId;
@@ -1545,14 +1547,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     All rigged emotes including the BGMI 4.4 Frost &amp; Championship set animate your 3D character &amp; pet.
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-1.5 desktop:grid-cols-3 desktop:gap-2">
                   {EMOTE_CATALOG.map((em) => {
                     const wheel = user?.equippedEmotes ?? EMOTE_CATALOG.map((e) => e.id);
                     const pinned = wheel.includes(em.id);
                     return (
                       <div
                         key={em.id}
-                        className="flex flex-col justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/90 p-2.5"
+                        className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-slate-700 bg-slate-900/90 p-2 desktop:p-2.5"
                       >
                         <div className="flex items-center gap-2">
                           <EmoteIcon emoteId={em.id} className="h-9 w-9 shrink-0" />
@@ -1568,11 +1570,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             <div className="text-[9px] text-amber-300">{em.durationSec.toFixed(1)}s · Hero &amp; Pet FX</div>
                           </div>
                         </div>
-                        <div className="flex gap-1.5">
+                        <div className="flex gap-1">
                           <button
                             type="button"
                             onClick={() => onPlayEmote?.(em.id)}
-                            className="flex-1 rounded bg-amber-500 px-2 py-1 text-[9.5px] font-black uppercase text-slate-950 hover:bg-amber-400"
+                            className="flex-1 whitespace-nowrap rounded bg-amber-500 px-1.5 py-1 text-[9px] font-black uppercase text-slate-950 hover:bg-amber-400 desktop:px-2 desktop:text-[9.5px]"
                           >
                             Play 3D
                           </button>
@@ -1586,7 +1588,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                                 onEquipEmoteWheel?.(nextWheel);
                               }
                             }}
-                            className={`rounded border px-2 py-1 text-[9.5px] font-bold uppercase ${
+                            className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-1 text-[9px] font-bold uppercase desktop:px-2 desktop:text-[9.5px] ${
                               pinned
                                 ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
                                 : 'border-slate-700 bg-slate-950 text-slate-300'
@@ -1711,27 +1713,27 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
   const activeModeSpec = MATCH_MODES.find((m) => m.id === selectedMode) ?? MATCH_MODES[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-3 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <MapPin className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-extrabold uppercase tracking-wider">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/85">
+      <div className="hr-modal-panel flex max-h-[min(100%,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 desktop:px-5 desktop:py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <MapPin className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <h2 className="truncate text-xs font-extrabold uppercase tracking-wider wide:text-sm desktop:text-base">
               Himachal Pradesh Map (12 Districts) · 45s Warmup + 1,400m C-130 Drop
             </h2>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
+          <button type="button" onClick={onClose} className="shrink-0 rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 md:grid-cols-2">
-          <div className="rounded-xl border border-slate-700 bg-[#121c18] p-3">
-            <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-300">
-              <span>Map: Himachal Pradesh · Tap District Marker</span>
-              <span className="text-amber-400">{selectedZone}</span>
+        <div className="hr-scroll-thin grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 wide:grid-cols-2 desktop:gap-4 desktop:p-5">
+          <div className="min-w-0 rounded-xl border border-slate-700 bg-[#121c18] p-2.5 desktop:p-3">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-300 desktop:text-[11px]">
+              <span className="truncate">Map: Himachal Pradesh · Tap District Marker</span>
+              <span className="shrink-0 text-amber-400">{selectedZone}</span>
             </div>
-            <svg viewBox="0 0 300 300" className="w-full rounded-lg border border-slate-700/80 bg-[#131d19]">
+            <svg viewBox="0 0 300 300" className="mx-auto aspect-square w-full max-w-[260px] rounded-lg border border-slate-700/80 bg-[#131d19] desktop:max-w-none">
               <defs>
                 <linearGradient id="hpReliefGrad" x1="0" y1="1" x2="1" y2="0">
                   <stop offset="0%" stopColor="#1f5c2e" />
@@ -1837,7 +1839,7 @@ export const TacticalMapModal: React.FC<TacticalMapModalProps> = ({
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Team Formation Mode (100 Players)
                 </label>
-                <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 wide:grid-cols-3">
                   {MATCH_MODES.map((m) => (
                     <button
                       key={m.id}
@@ -1972,21 +1974,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Settings className="h-5 w-5 text-amber-400" />
-            <h2 className="text-base font-extrabold uppercase tracking-wider">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/85">
+      <div className="hr-modal-panel flex max-h-[min(100%,680px)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 desktop:px-5 desktop:py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Settings className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <h2 className="truncate text-xs font-extrabold uppercase tracking-wider wide:text-sm desktop:text-base">
               Game Settings & Controls
             </h2>
           </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:text-white">
+          <button type="button" onClick={onClose} className="shrink-0 rounded p-1 text-slate-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-1.5 border-b border-slate-800 px-5 py-2.5">
+        <div className="hr-no-scrollbar flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-800 px-3 py-1.5 desktop:flex-wrap desktop:px-5 desktop:py-2.5">
           {(
             [
               { id: 'graphics', label: 'Graphics' },
@@ -2000,7 +2002,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-extrabold uppercase ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-extrabold uppercase desktop:px-3 desktop:py-1.5 desktop:text-xs ${
                 tab === t.id ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
               }`}
             >
@@ -2009,7 +2011,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ))}
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+        <div className="hr-scroll-thin min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs desktop:p-5">
           {tab === 'graphics' && (
             <div className="space-y-4">
               <div>
@@ -2470,14 +2472,14 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0b1318] text-slate-100 select-none">
       {/* Top BGMI Customize Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700 bg-slate-950 px-3 py-2">
-        <div className="flex items-center gap-1.5">
+      <div className="hr-no-scrollbar flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-700 bg-slate-950 pb-2 pl-[max(0.75rem,var(--hr-safe-left))] pr-[max(0.75rem,var(--hr-safe-right))] pt-[max(0.5rem,var(--hr-safe-top))]">
+        <div className="flex shrink-0 items-center gap-1.5">
           {(['3finger', '4finger', '5finger'] as FingerPreset[]).map((p) => (
             <button
               key={p}
               type="button"
               onClick={() => applyPreset(p)}
-              className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
+              className={`shrink-0 whitespace-nowrap rounded border px-2 py-1 text-[10px] font-black uppercase desktop:px-2.5 desktop:text-[11px] ${
                 preset === p
                   ? p === '3finger'
                     ? 'border-emerald-400 bg-emerald-500 text-slate-950'
@@ -2492,8 +2494,8 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
-          <span className="font-bold text-slate-300">
+        <div className="flex shrink-0 items-center gap-2 text-xs">
+          <span className="whitespace-nowrap font-bold text-slate-300">
             {selectedItem.label} Size:
           </span>
           <input
@@ -2508,18 +2510,18 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
                 [selectedId]: { ...prev[selectedId], scale: Number(e.target.value) },
               }))
             }
-            className="w-24 accent-amber-400"
+            className="w-20 accent-amber-400 desktop:w-24"
           />
           <span className="w-9 font-mono text-[11px] text-amber-300">
             {Math.round(selectedItem.scale * 100)}%
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 desktop:gap-2">
           <button
             type="button"
             onClick={resetCurrentPreset}
-            className="flex items-center gap-1 rounded bg-sky-500 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-950 hover:bg-sky-400"
+            className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded bg-sky-500 px-2.5 py-1 text-[11px] font-extrabold uppercase text-slate-950 hover:bg-sky-400 desktop:px-3 desktop:py-1.5 desktop:text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset
@@ -2530,7 +2532,7 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
               onSave(preset, draft);
               onClose();
             }}
-            className="flex items-center gap-1 rounded bg-amber-400 px-3.5 py-1.5 text-xs font-black uppercase text-slate-950 hover:bg-amber-300"
+            className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded bg-amber-400 px-3 py-1 text-[11px] font-black uppercase text-slate-950 hover:bg-amber-300 desktop:px-3.5 desktop:py-1.5 desktop:text-xs"
           >
             <Save className="h-3.5 w-3.5" />
             Save
@@ -2538,7 +2540,7 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
+            className="shrink-0 rounded border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-white"
             aria-label="Close Layout Editor"
           >
             <X className="h-4 w-4" />
@@ -2556,19 +2558,19 @@ export const CustomizeControlsModal: React.FC<CustomizeControlsModalProps> = ({
         onPointerCancel={() => {
           dragIdRef.current = null;
         }}
-        className="relative flex-1 touch-none overflow-hidden bg-gradient-to-b from-[#1a2c38] via-[#21362a] to-[#131d21]"
+        className="relative min-h-0 flex-1 touch-none overflow-hidden bg-gradient-to-b from-[#1a2c38] via-[#21362a] to-[#131d21]"
       >
         {/* Subtle Reference Grid & Minimap/Squad Mock Regions */}
         <div className="pointer-events-none absolute inset-0 opacity-20">
           <div className="h-full w-full bg-[radial-gradient(#94a3b8_1px,transparent_1px)] [background-size:28px_28px]" />
         </div>
-        <div className="pointer-events-none absolute right-3 top-3 h-20 w-20 rounded border border-slate-500/40 bg-slate-950/60 p-1 text-[8px] font-bold uppercase text-slate-400">
+        <div className="pointer-events-none absolute right-3 top-3 h-16 w-16 rounded border border-slate-500/40 bg-slate-950/60 p-1 text-[7.5px] font-bold uppercase text-slate-400 desktop:h-20 desktop:w-20 desktop:text-[8px]">
           Minimap Area
         </div>
-        <div className="pointer-events-none absolute left-3 top-3 h-14 w-32 rounded border border-slate-500/40 bg-slate-950/60 p-1.5 text-[8px] font-bold uppercase text-slate-400">
+        <div className="pointer-events-none absolute left-3 top-3 h-12 w-28 rounded border border-slate-500/40 bg-slate-950/60 p-1.5 text-[7.5px] font-bold uppercase text-slate-400 desktop:h-14 desktop:w-32 desktop:text-[8px]">
           Squad Status
         </div>
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded border border-slate-600/50 bg-slate-950/75 px-3 py-1 text-[10px] font-semibold text-slate-300">
+        <div className="pointer-events-none absolute bottom-[max(0.5rem,var(--hr-safe-bottom))] left-1/2 max-w-[calc(100%-1.5rem)] -translate-x-1/2 truncate rounded border border-slate-600/50 bg-slate-950/75 px-3 py-1 text-[9.5px] font-semibold text-slate-300 desktop:text-[10px]">
           Drag any circle button to reposition · Select to adjust button scale · Press Save
         </div>
 
@@ -2620,7 +2622,9 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
   const [tiltDeg, setTiltDeg] = useState(34);
   const [yawDeg, setYawDeg] = useState(-10);
   const [zoom, setZoom] = useState(1);
-  const [legendOpen, setLegendOpen] = useState(true);
+  const [legendOpen, setLegendOpen] = useState(() =>
+    typeof window !== 'undefined' ? Math.min(window.innerWidth, window.innerHeight) > 500 : true
+  );
 
   if (!open) return null;
 
@@ -2643,33 +2647,33 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-3 sm:p-5"
+      className="hr-modal-backdrop z-50 bg-slate-950/88"
     >
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <MapPin className="h-5 w-5 text-amber-400" />
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wider sm:text-base">
+      <div className="hr-modal-panel flex h-full max-h-[min(100%,680px)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 desktop:px-4 desktop:py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <MapPin className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <div className="min-w-0">
+              <h2 className="truncate text-xs font-black uppercase tracking-wider wide:text-sm desktop:text-base">
                 Himachal Pradesh · 3D Tactical Relief Map
               </h2>
-              <div className="text-[10px] font-bold uppercase text-slate-400">
+              <div className="truncate text-[9.5px] font-bold uppercase text-slate-400 desktop:text-[10px]">
                 Zone {hud.zoneStage}/4 · Alive {hud.aliveCount}/{hud.totalCount} · Sector: {hud.district}
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 desktop:gap-2">
             <button
               type="button"
               onClick={() => setLegendOpen((v) => !v)}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[10px] font-extrabold uppercase text-amber-300 hover:border-amber-400"
+              className="shrink-0 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[9.5px] font-extrabold uppercase text-amber-300 hover:border-amber-400 desktop:px-2.5 desktop:py-1.5 desktop:text-[10px]"
             >
               {legendOpen ? 'Hide Legend' : 'Show Legend'}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-extrabold uppercase text-slate-200 hover:border-amber-400 hover:text-white"
+              className="shrink-0 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-extrabold uppercase text-slate-200 hover:border-amber-400 hover:text-white desktop:px-3 desktop:py-1.5 desktop:text-xs"
             >
               Close
             </button>
@@ -2677,12 +2681,12 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
         </div>
 
         {/* Interactive 3D Map Viewport + Right-Side Zoom Slider */}
-        <div className="relative flex flex-1 flex-col items-center justify-center overflow-hidden bg-[#0c1418] p-4">
-          <div className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/92 p-1.5 text-[10px] font-black shadow-xl">
+        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-[#0c1418] p-2 pr-12 desktop:p-4">
+          <div className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-xl border border-slate-700 bg-slate-950/92 p-1 text-[10px] font-black shadow-xl desktop:right-3 desktop:gap-1.5 desktop:p-1.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.25) * 100) / 100))}
-              className="flex h-7 w-7 items-center justify-center rounded bg-slate-800 text-amber-300 hover:bg-slate-700"
+              className="flex h-6 w-6 items-center justify-center rounded bg-slate-800 text-amber-300 hover:bg-slate-700 desktop:h-7 desktop:w-7"
               aria-label="Zoom In Map"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -2694,14 +2698,14 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
               step={0.05}
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
-              className="h-24 w-3 accent-amber-400"
+              className="h-16 w-3 accent-amber-400 desktop:h-24"
               style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
               aria-label="Map Zoom Slider"
             />
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.85, Math.round((z - 0.25) * 100) / 100))}
-              className="flex h-7 w-7 items-center justify-center rounded bg-slate-800 text-sky-300 hover:bg-slate-700"
+              className="flex h-6 w-6 items-center justify-center rounded bg-slate-800 text-sky-300 hover:bg-slate-700 desktop:h-7 desktop:w-7"
               aria-label="Zoom Out Map"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -2716,7 +2720,7 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
           </div>
 
           <div
-            className="w-full max-w-[390px] transition-transform duration-150"
+            className="flex h-full w-full items-center justify-center transition-transform duration-150"
             style={{
               transform: `perspective(850px) scale(${zoom}) rotateX(${tiltDeg}deg) rotateZ(${yawDeg}deg)`,
               transformStyle: 'preserve-3d',
@@ -2724,7 +2728,7 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
           >
             <svg
               viewBox="0 0 300 300"
-              className="w-full rounded-xl border-2 border-slate-600/80 bg-[#121d19] shadow-[0_28px_48px_rgba(0,0,0,0.8)]"
+              className="aspect-square h-[min(100%,340px)] w-auto max-w-full rounded-xl border-2 border-slate-600/80 bg-[#121d19] shadow-[0_28px_48px_rgba(0,0,0,0.8)]"
             >
               <defs>
                 <linearGradient id="hp3dMapGrad" x1="0" y1="1" x2="1" y2="0">
@@ -2951,9 +2955,9 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
         </div>
 
         {/* 3D Tilt / Rotate Controls & Collapsible Legend */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/90 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 font-bold text-slate-300">
+        <div className="flex shrink-0 flex-col gap-1.5 border-t border-slate-800 bg-slate-950/90 px-3 py-1.5 text-[11px] desktop:flex-row desktop:flex-wrap desktop:items-center desktop:justify-between desktop:gap-3 desktop:px-4 desktop:py-3 desktop:text-xs">
+          <div className="hr-no-scrollbar flex flex-nowrap items-center gap-2.5 overflow-x-auto desktop:gap-3">
+            <label className="flex shrink-0 whitespace-nowrap items-center gap-1.5 font-bold text-slate-300 desktop:gap-2">
               <span>3D Tilt:</span>
               <input
                 type="range"
@@ -2961,10 +2965,10 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
                 max={55}
                 value={tiltDeg}
                 onChange={(e) => setTiltDeg(Number(e.target.value))}
-                className="w-24 accent-amber-400"
+                className="w-20 accent-amber-400 desktop:w-24"
               />
             </label>
-            <label className="flex items-center gap-2 font-bold text-slate-300">
+            <label className="flex shrink-0 whitespace-nowrap items-center gap-1.5 font-bold text-slate-300 desktop:gap-2">
               <span>Rotate:</span>
               <input
                 type="range"
@@ -2972,7 +2976,7 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
                 max={45}
                 value={yawDeg}
                 onChange={(e) => setYawDeg(Number(e.target.value))}
-                className="w-24 accent-sky-400"
+                className="w-20 accent-sky-400 desktop:w-24"
               />
             </label>
             <button
@@ -2982,14 +2986,14 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
                 setYawDeg(-10);
                 setZoom(1);
               }}
-              className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold uppercase text-amber-300 hover:border-amber-400"
+              className="shrink-0 whitespace-nowrap rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300 hover:border-amber-400 desktop:px-2.5 desktop:py-1 desktop:text-[11px]"
             >
               Reset 3D
             </button>
           </div>
 
           {legendOpen && (
-            <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase">
+            <div className="flex flex-wrap items-center gap-2 text-[9.5px] font-bold uppercase desktop:gap-3 desktop:text-[10px]">
               <span className="flex items-center gap-1 text-sky-300">
                 <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-dashed border-sky-400" />
                 Blue Zone

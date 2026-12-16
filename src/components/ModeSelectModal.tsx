@@ -101,17 +101,17 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
   const classicPreview = mapPreviewUrls?.classic ?? getReliefFallbackUri('classic', selectedZone);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-3 sm:p-5">
-      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/90">
+      <div className="hr-modal-panel flex max-h-[min(100%,680px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2">
-            <MapPin className="h-5 w-5 text-amber-400" />
-            <div>
-              <h2 className="text-sm font-black uppercase tracking-wider sm:text-base">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 desktop:px-5 desktop:py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <MapPin className="h-4 w-4 shrink-0 text-amber-400 desktop:h-5 desktop:w-5" />
+            <div className="min-w-0">
+              <h2 className="truncate text-xs font-black uppercase tracking-wider wide:text-sm desktop:text-base">
                 Select Match Mode &amp; Map
               </h2>
-              <div className="text-[10px] font-bold text-slate-400">
+              <div className="truncate text-[10px] font-bold text-slate-400">
                 Himachal Pradesh (13 Sectors) · TDM 4v4 · Training Range
               </div>
             </div>
@@ -119,15 +119,15 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
+            className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Mode Category Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5 sm:px-5">
-          <div className="flex gap-1.5">
+        <div className="hr-no-scrollbar flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-800 px-3 py-1.5 desktop:px-5 desktop:py-2.5">
+          <div className="flex shrink-0 gap-1.5">
             {(
               [
                 { id: 'ranked', label: 'Ranked BR' },
@@ -151,7 +151,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                     if (selectedModeVariant === 'classic') onSelectVariant('tdm_warehouse');
                   }
                 }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-black uppercase ${
+                className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-black uppercase desktop:px-3 desktop:py-1.5 desktop:text-xs ${
                   categoryTab === t.id
                     ? 'bg-amber-500 text-slate-950'
                     : 'bg-slate-800 text-slate-300 hover:text-white'
@@ -163,14 +163,14 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
           </div>
 
           {/* TPP / FPP Perspective Toggle */}
-          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-1">
-            <Eye className="ml-1 h-3.5 w-3.5 text-sky-400" />
+          <div className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5 desktop:p-1">
+            <Eye className="ml-1 h-3.5 w-3.5 shrink-0 text-sky-400" />
             {(['tpp', 'fpp'] as const).map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => onChangePerspective(p)}
-                className={`rounded px-2.5 py-1 text-[11px] font-black uppercase ${
+                className={`shrink-0 whitespace-nowrap rounded px-2 py-0.5 text-[10px] font-black uppercase desktop:px-2.5 desktop:py-1 desktop:text-[11px] ${
                   perspective === p ? 'bg-sky-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -181,9 +181,9 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="hr-scroll-thin grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 sm:p-5 md:grid-cols-12">
+        <div className="hr-scroll-thin grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 wide:grid-cols-12 desktop:gap-4 desktop:p-5">
           {/* Left: Map / Arena Cards */}
-          <div className="space-y-3 md:col-span-7">
+          <div className="min-w-0 space-y-2.5 wide:col-span-7 desktop:space-y-3">
             {categoryTab !== 'arena' ? (
               <>
                 <div className="relative overflow-hidden rounded-xl border border-amber-400/70 bg-gradient-to-br from-slate-900 to-slate-950 shadow-lg">
@@ -191,18 +191,18 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                     src={classicPreview}
                     alt={`${selectedZone} 3D Battleground Sector`}
                     referrerPolicy="no-referrer"
-                    className="h-32 w-full object-cover sm:h-36"
+                    className="h-24 w-full object-cover desktop:h-36 compact:h-20"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/50 to-transparent" />
-                  <div className="relative -mt-20 flex items-end justify-between gap-3 px-4 pb-3.5 pt-6">
-                    <div>
-                      <div className="text-[11px] font-bold text-amber-300">
+                  <div className="relative -mt-16 flex items-end justify-between gap-2 px-3 pb-2.5 pt-4 desktop:-mt-20 desktop:gap-3 desktop:px-4 desktop:pb-3.5 desktop:pt-6">
+                    <div className="min-w-0">
+                      <div className="truncate text-[10px] font-bold text-amber-300 desktop:text-[11px]">
                         {categoryTab === 'ranked' ? 'Season Ranked' : 'Casual Match'} · 100 Players · 14 Min · 4×4 km
                       </div>
-                      <h3 className="mt-0.5 text-base font-black uppercase text-white sm:text-lg">
+                      <h3 className="mt-0.5 truncate text-sm font-black uppercase text-white wide:text-base desktop:text-lg">
                         Himachal Pradesh (12 Districts)
                       </h3>
-                      <p className="text-xs text-slate-300">
+                      <p className="truncate text-[11px] text-slate-300 desktop:text-xs">
                         45s Warmup · 10s C-130 Boarding · Unarmed Drop &amp; Tactical Loot
                       </p>
                     </div>
@@ -214,7 +214,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                   <div className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">
                     Preferred Drop State / Sector ({selectedZone})
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-2 gap-1.5 wide:grid-cols-3">
                     {HIMACHAL_DROP_ZONES.map((dz) => {
                       const active = selectedZone === dz.id;
                       return (
@@ -222,17 +222,17 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                           key={dz.id}
                           type="button"
                           onClick={() => onSelectZone(dz.id)}
-                          className={`rounded-lg border p-2 text-left transition ${
+                          className={`min-w-0 rounded-lg border p-2 text-left transition ${
                             active
                               ? 'border-amber-400 bg-amber-500/15'
                               : 'border-slate-800 bg-slate-950/85 hover:border-slate-600'
                           }`}
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-extrabold text-white">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-extrabold text-white">
                               {dz.id === 'LahaulSpiti' ? 'Lahaul-Spiti' : dz.id}
                             </span>
-                            <span className="text-[9px] font-bold text-amber-300">{dz.tier}</span>
+                            <span className="shrink-0 text-[9px] font-bold text-amber-300">{dz.tier}</span>
                           </div>
                           <div className="mt-0.5 truncate text-[10px] text-slate-400">
                             {dz.elevationLabel} · {dz.name}
@@ -260,7 +260,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-gradient-to-br from-slate-800 to-slate-950 sm:h-[70px] sm:w-32">
+                        <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-gradient-to-br from-slate-800 to-slate-950 wide:h-16 wide:w-28 desktop:h-[70px] desktop:w-32">
                           <img
                             src={thumb}
                             alt={v.label}
@@ -293,8 +293,8 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
           </div>
 
           {/* Right: Squad Size + Connection Mode + Room Code */}
-          <div className="flex flex-col justify-between space-y-4 rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 md:col-span-5">
-            <div className="space-y-4">
+          <div className="flex min-w-0 flex-col justify-between space-y-3 rounded-xl border border-slate-800 bg-slate-950/90 p-3 wide:col-span-5 desktop:space-y-4 desktop:p-3.5">
+            <div className="space-y-3 desktop:space-y-4">
               {isClassic && (
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
@@ -377,7 +377,7 @@ export const ModeSelectModal: React.FC<ModeSelectModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="w-full rounded-lg bg-amber-500 py-3 text-xs font-black uppercase tracking-widest text-slate-950 shadow-lg hover:bg-amber-400"
+              className="w-full rounded-lg bg-amber-500 py-2.5 text-xs font-black uppercase tracking-widest text-slate-950 shadow-lg hover:bg-amber-400 desktop:py-3"
             >
               Confirm Selection
             </button>

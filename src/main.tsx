@@ -199,8 +199,8 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-dvh w-screen items-center justify-center bg-slate-950 p-4 text-slate-100">
-          <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-6 shadow-2xl">
+        <div className="hr-safe-pad hr-scroll-thin flex h-full w-full items-center justify-center overflow-y-auto bg-slate-950 text-slate-100">
+          <div className="my-auto w-full max-w-md rounded-2xl border border-amber-500/40 bg-slate-900 p-5 shadow-2xl">
             <div className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-400">
               Himachal Royale Lite · Recovery
             </div>

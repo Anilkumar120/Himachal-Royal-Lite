@@ -662,18 +662,39 @@ export default function App() {
   useEffect(() => {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     setIsTouchDevice(touch);
+    let orientTimer: number | null = null;
     const updateViewport = () => {
-      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      setViewportSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
+    };
+    const handleOrientation = () => {
+      updateViewport();
+      window.requestAnimationFrame(updateViewport);
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
+      orientTimer = window.setTimeout(() => {
+        orientTimer = null;
+        updateViewport();
+      }, 150);
     };
     window.addEventListener('resize', updateViewport);
-    window.addEventListener('orientationchange', updateViewport);
+    window.addEventListener('orientationchange', handleOrientation);
+    window.visualViewport?.addEventListener('resize', updateViewport);
     return () => {
+      if (orientTimer !== null) window.clearTimeout(orientTimer);
       window.removeEventListener('resize', updateViewport);
-      window.removeEventListener('orientationchange', updateViewport);
+      window.removeEventListener('orientationchange', handleOrientation);
+      window.visualViewport?.removeEventListener('resize', updateViewport);
     };
   }, []);
 
   const isRotatedPortrait = isTouchDevice && viewportSize.h > viewportSize.w;
+  const logicalW = isRotatedPortrait ? viewportSize.h : viewportSize.w;
+  const logicalH = isRotatedPortrait ? viewportSize.w : viewportSize.h;
+  const isCompactLandscape = logicalH <= 520;
+  const isWideLogical = logicalW >= 640;
+  const isDesktopLogical = logicalW >= 960;
+  const isNarrowLogical = logicalW < 640;
 
   useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
@@ -2406,8 +2427,13 @@ export default function App() {
 
   return (
     <div
+      data-rotated={isRotatedPortrait ? 'true' : undefined}
+      data-compact={isCompactLandscape ? 'true' : undefined}
+      data-wide={isWideLogical ? 'true' : undefined}
+      data-desktop={isDesktopLogical ? 'true' : undefined}
+      data-narrow={isNarrowLogical ? 'true' : undefined}
       className={`overflow-hidden bg-[#0f1722] font-sans text-slate-100 ${
-        isRotatedPortrait ? 'fixed top-0 left-[100dvw]' : 'relative h-dvh w-screen'
+        isRotatedPortrait ? 'fixed top-0 left-full' : 'relative h-full w-full'
       }`}
       style={
         isRotatedPortrait
@@ -2430,18 +2456,21 @@ export default function App() {
       <PWAUpdateBanner />
 
       {rankNotice && (
-        <div className="fixed inset-x-3 top-14 z-[70] mx-auto flex max-w-md items-center justify-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-amber-200 shadow-2xl">
-          <Shield className="h-4 w-4 text-amber-400" />
-          <span>{rankNotice}</span>
+        <div className="hr-safe-px pointer-events-none fixed inset-x-0 top-[calc(var(--hr-safe-top)+2.75rem)] z-[70] flex justify-center compact:top-[calc(var(--hr-safe-top)+0.5rem)]">
+          <div className="pointer-events-auto flex max-w-md items-center justify-center gap-2 rounded-lg border border-amber-400/70 bg-slate-950/95 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-amber-200 shadow-2xl wide:px-4 wide:py-2 wide:text-xs">
+            <Shield className="h-4 w-4 shrink-0 text-amber-400" />
+            <span className="truncate">{rankNotice}</span>
+          </div>
         </div>
       )}
 
       {renderError && (
-        <div className="fixed inset-x-3 top-3 z-[75] mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/80 bg-slate-950/95 px-4 py-3 text-xs text-rose-200 shadow-2xl">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>3D Graphics Notice: {renderError}</span>
-          </div>
+        <div className="hr-safe-px hr-safe-top pointer-events-none fixed inset-x-0 z-[75] flex justify-center">
+          <div className="pointer-events-auto flex w-full max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/80 bg-slate-950/95 px-3 py-2 text-[11px] text-rose-200 shadow-2xl wide:px-4 wide:py-3 wide:text-xs">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span className="break-words">3D Graphics Notice: {renderError}</span>
+            </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -2471,6 +2500,7 @@ export default function App() {
               <Wrench className="h-3 w-3" />
               Repair
             </button>
+            </div>
           </div>
         </div>
       )}
@@ -2744,15 +2774,15 @@ export default function App() {
       )}
 
       {screenMode === 'paused' && !settingsModalOpen && !customHudModalOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-4">
-          <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-6 text-center shadow-2xl">
-            <h2 className="text-lg font-black uppercase tracking-wider text-amber-400">
+        <div className="hr-modal-backdrop z-40 bg-slate-950/80">
+          <div className="hr-modal-panel hr-scroll-thin max-h-full max-w-sm overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-center shadow-2xl desktop:p-6">
+            <h2 className="text-base font-black uppercase tracking-wider text-amber-400 wide:text-lg">
               Match Paused
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               Sector: {hud.district} · Zone {hud.zoneStage}/4 · Alive: {hud.aliveCount}/{hud.totalCount}
             </p>
-            <div className="mt-5 space-y-2.5">
+            <div className="mt-4 space-y-2 desktop:mt-5 desktop:space-y-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -2791,8 +2821,8 @@ export default function App() {
         const inPlaneOrLater = hud.matchPhase !== 'warmup';
         const willLoseRank = isClassicRanked && inPlaneOrLater;
         return (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 p-4">
-            <div className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5 text-center shadow-2xl">
+          <div className="hr-modal-backdrop z-[60] bg-slate-950/90">
+            <div className="hr-modal-panel hr-scroll-thin max-h-full max-w-sm overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-center shadow-2xl desktop:p-5">
               <div
                 className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full border ${
                   willLoseRank
@@ -2845,19 +2875,19 @@ export default function App() {
 
       {screenMode === 'ended' && matchResult && (
         <div
-          className={`fixed inset-0 z-40 flex flex-col justify-between overflow-y-auto p-3 sm:p-5 ${
+          className={`hr-safe-pad hr-scroll-thin fixed inset-0 z-40 flex flex-col justify-between gap-2 overflow-y-auto overflow-x-hidden desktop:p-5 ${
             matchResult.won
               ? 'bg-gradient-to-b from-slate-950/80 via-slate-950/5 to-slate-950/92'
-              : 'items-center justify-center bg-slate-950/85'
+              : 'items-center bg-slate-950/85'
           }`}
         >
           {matchResult.won ? (
             <>
               {/* Top Victory Banner + Winner Medals + MVP Callout (Center stays open for 3D Golden Statue & Squad Podium) */}
-              <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-2 text-center">
-                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-400/65 bg-slate-950/95 px-4 py-2 shadow-[0_0_28px_rgba(245,158,11,0.35)]">
-                  <Crown className="h-5 w-5 text-amber-300" />
-                  <h2 className="font-display text-lg font-black uppercase tracking-[0.18em] text-amber-300 sm:text-2xl">
+              <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col items-center gap-1.5 text-center">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-amber-400/65 bg-slate-950/95 px-3 py-1.5 shadow-[0_0_28px_rgba(245,158,11,0.35)] desktop:gap-2 desktop:px-4 desktop:py-2">
+                  <Crown className="h-4 w-4 shrink-0 text-amber-300 desktop:h-5 desktop:w-5" />
+                  <h2 className="font-display text-sm font-black uppercase tracking-[0.16em] text-amber-300 wide:text-lg desktop:text-2xl">
                     {matchResult.isTdm
                       ? '4v4 Arena Champions · Winner Statue'
                       : 'Winner Winner Pahadi Dinner!'}
@@ -2892,9 +2922,9 @@ export default function App() {
               </div>
 
               {/* Bottom Squad Podium Roster, Stats & 30s Auto-Return Bar */}
-              <div className="mx-auto w-full max-w-4xl rounded-xl border border-amber-500/55 bg-slate-950/95 p-3 shadow-2xl sm:p-4">
+              <div className="mx-auto w-full max-w-4xl shrink-0 rounded-xl border border-amber-500/55 bg-slate-950/95 p-2.5 shadow-2xl desktop:p-4 compact:p-2">
                 {matchResult.winningTeam && matchResult.winningTeam.length > 0 && (
-                  <div className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  <div className="mb-2 grid grid-cols-2 gap-1.5 wide:grid-cols-4 desktop:mb-3">
                     {matchResult.winningTeam.slice(0, 4).map((member, idx) => (
                       <div
                         key={member.id}
@@ -3004,9 +3034,9 @@ export default function App() {
               </div>
             </>
           ) : (
-            <div className="hr-modal-panel w-full max-w-md rounded-xl border border-amber-500/60 bg-slate-900 p-5 text-center shadow-2xl sm:p-6">
-              <Shield className="mx-auto h-10 w-10 text-amber-400" />
-              <h2 className="mt-2 text-xl font-black uppercase tracking-wider text-amber-400 sm:text-2xl">
+            <div className="hr-modal-panel hr-scroll-thin my-auto max-h-full w-full max-w-md overflow-y-auto rounded-xl border border-amber-500/60 bg-slate-900 p-4 text-center shadow-2xl desktop:p-6 compact:p-3">
+              <Shield className="mx-auto h-8 w-8 text-amber-400 desktop:h-10 desktop:w-10" />
+              <h2 className="mt-1.5 text-lg font-black uppercase tracking-wider text-amber-400 desktop:mt-2 desktop:text-2xl">
                 {matchResult.isTdm ? 'Arena Match Complete' : 'Squad Eliminated'}
               </h2>
               <p className="mt-1 text-xs text-slate-300">
@@ -3097,9 +3127,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => deployMatch()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-amber-500 py-3 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400"
+                  className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-500 px-3 py-2.5 text-xs font-black uppercase tracking-wider text-slate-950 hover:bg-amber-400 desktop:py-3"
                 >
-                  <RotateCcw className="h-4 w-4" />
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0 desktop:h-4 desktop:w-4" />
                   Play Again
                 </button>
                 {user && (
@@ -3109,18 +3139,18 @@ export default function App() {
                       returnToTitle();
                       setShopModalOpen(true);
                     }}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/60 bg-slate-950 px-4 py-3 text-xs font-black uppercase text-amber-300 hover:bg-slate-800"
+                    className="flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-400/60 bg-slate-950 px-3 py-2.5 text-xs font-black uppercase text-amber-300 hover:bg-slate-800 desktop:px-4 desktop:py-3"
                   >
-                    <Crown className="h-4 w-4" />
+                    <Crown className="h-3.5 w-3.5 shrink-0 desktop:h-4 desktop:w-4" />
                     Pass &amp; Spin
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={returnToTitle}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 py-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-slate-700"
+                  className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-800 px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-white hover:bg-slate-700 desktop:py-3"
                 >
-                  <SkipForward className="h-4 w-4" />
+                  <SkipForward className="h-3.5 w-3.5 shrink-0 desktop:h-4 desktop:w-4" />
                   Skip to Lobby
                 </button>
               </div>
@@ -3420,6 +3450,7 @@ export default function App() {
         fingerPreset={settings.fingerPreset}
         activeSlot={settings.activeLayoutSlot}
         layoutSlots={settings.layoutSlots}
+        isRotatedPortrait={isRotatedPortrait}
         onSave={(preset, slotIndex, layout) =>
           setSettings((prev) => {
             const nextSlots = [...prev.layoutSlots] as GameSettings['layoutSlots'];

@@ -25,8 +25,10 @@ export function usePWAInstall() {
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
 
-    const mq = window.matchMedia('(display-mode: standalone)');
-    mq.addEventListener?.('change', checkStandalone);
+    const mqStandalone = window.matchMedia('(display-mode: standalone)');
+    const mqFullscreen = window.matchMedia('(display-mode: fullscreen)');
+    mqStandalone.addEventListener?.('change', checkStandalone);
+    mqFullscreen.addEventListener?.('change', checkStandalone);
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -42,7 +44,8 @@ export function usePWAInstall() {
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
-      mq.removeEventListener?.('change', checkStandalone);
+      mqStandalone.removeEventListener?.('change', checkStandalone);
+      mqFullscreen.removeEventListener?.('change', checkStandalone);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };

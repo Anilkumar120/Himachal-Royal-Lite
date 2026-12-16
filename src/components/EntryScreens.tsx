@@ -105,29 +105,29 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   }, [hasSavedSession, onComplete, sessionChecked, updateCheckDone]);
 
   return (
-    <div className="fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-slate-950/78 via-slate-950/22 to-slate-950/90 px-5 py-4 text-slate-100 select-none sm:py-6">
-      <div className="flex w-full max-w-5xl items-center justify-between text-[11px] font-bold uppercase tracking-widest text-slate-300">
-        <span>Himachal Pradesh · 12 Districts</span>
-        <span className="font-mono text-amber-300">v4.4.0</span>
+    <div className="hr-safe-pad fixed inset-0 z-30 flex h-full w-full flex-col items-center justify-between gap-2 overflow-hidden bg-gradient-to-b from-slate-950/78 via-slate-950/22 to-slate-950/90 text-slate-100 select-none desktop:px-8 desktop:py-6">
+      <div className="flex w-full max-w-5xl shrink-0 items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-300 wide:text-[11px]">
+        <span className="min-w-0 truncate">Himachal Pradesh · 12 Districts</span>
+        <span className="shrink-0 font-mono text-amber-300">v4.4.0</span>
       </div>
 
       {/* Center Emblem */}
-      <div className="my-auto flex flex-col items-center text-center">
-        <HimachalCrest size="lg" />
-        <p className="font-display mt-2 text-base font-bold uppercase tracking-[0.28em] text-amber-200 drop-shadow sm:text-xl">
+      <div className="my-auto flex min-h-0 flex-col items-center text-center">
+        <HimachalCrest size="lg" className="h-28 w-52 wide:h-36 wide:w-64 compact:h-20 compact:w-36" />
+        <p className="font-display mt-1.5 text-sm font-bold uppercase tracking-[0.26em] text-amber-200 drop-shadow wide:text-lg compact:mt-1 compact:text-xs">
           Play · Explore · Win
         </p>
       </div>
 
       {/* Bottom Auto-Update & Loading Progress Bar (No Press To Start) */}
-      <div className="flex w-full max-w-md flex-col items-center gap-2 pb-4">
-        <div className="w-full space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-200">
-            <span className="flex items-center gap-1.5">
-              <RefreshCw className={`h-3.5 w-3.5 text-amber-300 ${progress < 100 ? 'animate-spin' : ''}`} />
-              {statusLabel}
+      <div className="flex w-full max-w-md shrink-0 flex-col items-center gap-1.5 pb-1 wide:pb-3">
+        <div className="w-full space-y-1">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-200 wide:text-[11px]">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <RefreshCw className={`h-3 w-3 shrink-0 text-amber-300 wide:h-3.5 wide:w-3.5 ${progress < 100 ? 'animate-spin' : ''}`} />
+              <span className="truncate">{statusLabel}</span>
             </span>
-            <span className="font-mono text-amber-300">{Math.round(progress)}%</span>
+            <span className="shrink-0 font-mono text-amber-300">{Math.round(progress)}%</span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full border border-slate-700/80 bg-slate-950/90 shadow-inner">
             <div
@@ -273,17 +273,17 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex h-full w-full flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-slate-950/88 p-2.5 text-slate-100 select-none sm:p-4">
+    <div className="hr-safe-pad-tight hr-scroll-thin fixed inset-0 z-20 flex h-full w-full flex-col justify-between gap-2 overflow-y-auto overflow-x-hidden bg-gradient-to-b from-slate-950/75 via-slate-950/35 to-slate-950/88 text-slate-100 select-none desktop:p-4">
       {/* Top Bar: Version + Update + PWA (Left) / Lang + Help + Repair (Right) */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 font-mono text-[10px] font-bold text-slate-300">
+      <div className="hr-no-scrollbar flex w-full shrink-0 items-center justify-between gap-1.5 overflow-x-auto">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="whitespace-nowrap rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 font-mono text-[10px] font-bold text-slate-300">
             v4.4.0
           </span>
           <button
             type="button"
             onClick={handleCheckUpdate}
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/90 px-2.5 py-1 text-[10px] font-bold uppercase text-amber-300 hover:border-amber-400"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase text-amber-300 hover:border-amber-400 wide:px-2.5"
           >
             <RefreshCw className="h-3 w-3" />
             <span>Update</span>
@@ -291,13 +291,13 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
           <PWAInstallButton compact />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() =>
               onChangeLanguage(language === 'en' ? 'hi' : language === 'hi' ? 'pahadi' : 'en')
             }
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/90 px-2.5 py-1 text-[10px] font-bold uppercase text-sky-300 hover:border-sky-400"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase text-sky-300 hover:border-sky-400 wide:px-2.5"
           >
             <Globe className="h-3 w-3" />
             {language === 'en' ? 'EN' : language === 'hi' ? 'HI' : 'PAHADI'}
@@ -305,7 +305,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/90 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-200 hover:border-amber-400"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase text-slate-200 hover:border-amber-400 wide:px-2.5"
           >
             <HelpCircle className="h-3 w-3 text-amber-400" />
             Help
@@ -313,7 +313,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
           <button
             type="button"
             onClick={handleRepair}
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950/90 px-2.5 py-1 text-[10px] font-bold uppercase text-emerald-300 hover:border-emerald-400"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-700 bg-slate-950/90 px-2 py-1 text-[10px] font-bold uppercase text-emerald-300 hover:border-emerald-400 wide:px-2.5"
           >
             <Wrench className="h-3 w-3" />
             Repair
@@ -321,12 +321,12 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
         </div>
       </div>
 
-      {/* Center Stone Temple Portal Login Frame (No Vertical Scroll) */}
-      <div className="my-auto flex w-full flex-col items-center justify-center">
-        <div className="w-full max-w-[360px] rounded-xl border-2 border-amber-500/45 bg-[#0c141d]/94 px-5 py-4 shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
+      {/* Center Stone Temple Portal Login Frame */}
+      <div className="my-auto flex w-full shrink-0 flex-col items-center justify-center py-1">
+        <div className="w-full max-w-[360px] rounded-xl border-2 border-amber-500/45 bg-[#0c141d]/94 px-4 py-3 shadow-[0_24px_60px_rgba(0,0,0,0.85)] desktop:px-5 desktop:py-4 compact:max-w-[340px] compact:px-3.5 compact:py-2">
           <div className="flex flex-col items-center">
-            <HimachalCrest size="sm" className="h-16 w-32" />
-            <div className="mt-1 text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300/90">
+            <HimachalCrest size="sm" className="h-14 w-28 compact:h-9 compact:w-20" />
+            <div className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300/90 compact:text-[9px]">
               {mode === 'login' ? 'Warrior Login' : 'Create Permanent ID'}
             </div>
           </div>
@@ -376,7 +376,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleFormSubmit} className="mt-3 space-y-2.5">
+          <form onSubmit={handleFormSubmit} className="mt-2.5 space-y-2 compact:mt-1.5 compact:space-y-1.5">
             <div className="relative">
               <User className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -391,7 +391,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
                 }}
                 placeholder="Username (min 3 chars)"
                 aria-label="Username"
-                className="w-full rounded-md border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs font-semibold text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-md border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-xs font-semibold text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none desktop:py-2"
               />
             </div>
 
@@ -405,7 +405,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Password"
                 aria-label="Password"
-                className="w-full rounded-md border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs font-semibold text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-md border border-slate-700 bg-slate-950 py-1.5 pl-9 pr-3 text-xs font-semibold text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none desktop:py-2"
               />
             </div>
 
@@ -414,7 +414,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
                 value={district}
                 onChange={(e) => setDistrict(e.target.value as HimachalDistrict)}
                 aria-label="Home Himachal District"
-                className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none desktop:py-2"
               >
                 {HIMACHAL_DROP_ZONES.map((dz) => (
                   <option key={dz.id} value={dz.id}>
@@ -427,7 +427,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
             <button
               type="submit"
               disabled={busyAction !== null}
-              className="font-display w-full rounded-md bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 py-2 text-lg font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-lg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+              className="font-display w-full rounded-md bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 py-1.5 text-base font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-lg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50 desktop:py-2 desktop:text-lg"
             >
               {busyAction === 'login'
                 ? 'ENTERING...'
@@ -439,7 +439,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
             </button>
           </form>
 
-          <div className="mt-2 flex items-center justify-center">
+          <div className="mt-1.5 flex items-center justify-center compact:mt-1">
             <button
               type="button"
               onClick={() => {
@@ -447,20 +447,20 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
                 setPolicyWarning(null);
                 onClearAuthError?.();
               }}
-              className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 hover:text-amber-200"
+              className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-300 hover:text-amber-200 wide:text-[11px]"
             >
               {mode === 'login' ? 'SIGN UP · NEW WARRIOR' : 'BACK TO LOGIN'}
             </button>
           </div>
 
           {/* Facebook / Google / Instant Guest Row */}
-          <div className="mt-2.5 flex items-center justify-center gap-2 border-t border-slate-800 pt-2.5">
+          <div className="mt-2 flex items-center justify-center gap-2 border-t border-slate-800 pt-2 compact:mt-1.5 compact:pt-1.5">
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={() => handleSocial('facebook')}
               title="Login with Facebook"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-blue-400 bg-[#1877F2] text-sm font-black text-white hover:bg-blue-500 disabled:opacity-50"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-blue-400 bg-[#1877F2] text-sm font-black text-white hover:bg-blue-500 disabled:opacity-50 desktop:h-9 desktop:w-9"
             >
               f
             </button>
@@ -469,7 +469,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
               disabled={busyAction !== null}
               onClick={() => handleSocial('google')}
               title={providers?.googleConfigured ? 'Login with Google' : 'Google Sign-In'}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-black text-slate-900 hover:bg-slate-100 disabled:opacity-50"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-black text-slate-900 hover:bg-slate-100 disabled:opacity-50 desktop:h-9 desktop:w-9"
             >
               G
             </button>
@@ -477,15 +477,15 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
               type="button"
               disabled={busyAction !== null}
               onClick={handleGuest}
-              className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border border-emerald-400/70 bg-emerald-500 px-3 text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              className="flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-emerald-400/70 bg-emerald-500 px-3 text-xs font-extrabold uppercase tracking-wider text-slate-950 hover:bg-emerald-400 disabled:opacity-50 desktop:h-9"
             >
-              <UserCheck className="h-3.5 w-3.5" />
+              <UserCheck className="h-3.5 w-3.5 shrink-0" />
               <span>{busyAction === 'guest' ? 'Entering...' : 'Guest Play'}</span>
             </button>
           </div>
 
           {/* Compact Policy Checkboxes */}
-          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] font-medium text-slate-400">
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px] font-medium text-slate-400 compact:mt-1.5">
             <label className="flex cursor-pointer items-center gap-1">
               <input
                 type="checkbox"
@@ -515,23 +515,23 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
       </div>
 
       {/* Quiet Bottom Caption */}
-      <div className="text-center text-[10px] font-semibold tracking-wider text-slate-400">
+      <div className="shrink-0 text-center text-[9.5px] font-semibold tracking-wider text-slate-400 wide:text-[10px]">
         Himachal Royale Lite · 100% Free-to-Play (Coins &amp; Level 1–100)
       </div>
 
       {helpOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-              <div className="flex items-center gap-2 text-sm font-black uppercase text-amber-400">
-                <HelpCircle className="h-4 w-4" />
-                Himachal Royale Lite Support
+        <div className="hr-modal-backdrop z-50 bg-slate-950/90">
+          <div className="hr-modal-panel flex max-h-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 p-4 text-slate-100 shadow-2xl desktop:p-5">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs font-black uppercase text-amber-400 wide:text-sm">
+                <HelpCircle className="h-4 w-4 shrink-0" />
+                <span className="truncate">Himachal Royale Lite Support</span>
               </div>
-              <button type="button" onClick={() => setHelpOpen(false)} className="text-slate-400 hover:text-white">
+              <button type="button" onClick={() => setHelpOpen(false)} className="shrink-0 rounded p-1 text-slate-400 hover:text-white">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-3 space-y-2 text-xs leading-relaxed text-slate-300">
+            <div className="hr-scroll-thin mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto text-xs leading-relaxed text-slate-300">
               <p>
                 <strong>Sign Up / Login:</strong> Save your Warrior Name, Level (1–100), Coins, 7-Slot Skins, Royal Pass &amp; 3D Pets across devices.
               </p>
@@ -545,7 +545,7 @@ export const FullScreenLogin: React.FC<FullScreenLoginProps> = ({
             <button
               type="button"
               onClick={() => setHelpOpen(false)}
-              className="mt-4 w-full rounded-lg bg-amber-500 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-400"
+              className="mt-3 w-full shrink-0 rounded-lg bg-amber-500 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-400"
             >
               Close
             </button>

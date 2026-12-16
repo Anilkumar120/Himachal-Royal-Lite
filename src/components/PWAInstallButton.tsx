@@ -71,7 +71,7 @@ export const PWAUpdateBanner: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] flex max-w-xs items-center gap-2.5 rounded-xl border border-amber-400/80 bg-slate-950/95 px-3 py-2 text-xs text-slate-100 shadow-2xl sm:max-w-sm">
+    <div className="hr-safe-bottom hr-safe-right fixed z-[60] flex max-w-[calc(100%-0.75rem)] items-center gap-2 rounded-xl border border-amber-400/80 bg-slate-950/95 px-2.5 py-2 text-[11px] text-slate-100 shadow-2xl wide:max-w-sm wide:gap-2.5 wide:px-3 wide:text-xs">
       <RefreshCw className={`h-4 w-4 shrink-0 text-amber-400 ${updating ? 'animate-spin' : ''}`} />
       <div className="min-w-0 flex-1">
         <div className="font-extrabold uppercase tracking-wider text-amber-300">
@@ -212,22 +212,22 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
       </button>
 
       {showStoreModal && (
-        <div className="fixed inset-0 z-[75] flex items-center justify-center overflow-y-auto bg-slate-950/92 p-3 sm:p-4">
-          <div className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
+        <div className="hr-modal-backdrop z-[75] bg-slate-950/92">
+          <div className="hr-modal-panel flex max-h-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl">
             {/* Store-style App Banner */}
-            <div className="flex items-start justify-between gap-3 border-b border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/35 p-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-amber-400/75 bg-slate-950 shadow-lg">
-                  <HimachalCrest size="md" />
+            <div className="flex shrink-0 items-start justify-between gap-2.5 border-b border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/35 p-3 wide:p-4 compact:p-2.5">
+              <div className="flex min-w-0 items-center gap-2.5 wide:gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-amber-400/75 bg-slate-950 shadow-lg wide:h-14 wide:w-14 wide:rounded-2xl">
+                  <HimachalCrest size="md" className="h-9 w-9 wide:h-12 wide:w-12" />
                 </div>
-                <div>
-                  <h3 className="text-base font-black tracking-wide text-white">
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-black tracking-wide text-white wide:text-base">
                     Himachal Royale Lite
                   </h3>
-                  <div className="text-[11px] font-bold text-emerald-400">
+                  <div className="truncate text-[10.5px] font-bold text-emerald-400 wide:text-[11px]">
                     Pahadi Battlegrounds · Standalone Mobile App
                   </div>
-                  <div className="mt-1 flex items-center gap-3 text-[10px] font-bold text-slate-300">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-300">
                     <span className="flex items-center gap-0.5 text-amber-300">
                       <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
                       4.9
@@ -245,13 +245,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               <button
                 type="button"
                 onClick={() => setShowStoreModal(false)}
-                className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
+                className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="max-h-[75vh] space-y-3 overflow-y-auto p-4 text-xs">
+            <div className="hr-scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3 text-xs wide:space-y-3 wide:p-4">
               {/* Primary 1-Tap Install if browser supports it directly */}
               {isInstallable && (
                 <button
@@ -384,7 +384,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 </div>
                 <p className="mt-1 text-[10.5px] leading-relaxed text-slate-300">
                   To publish on <strong>Google Play Store</strong>, package your live HTTPS URL (
-                  <span className="font-mono text-amber-300">{appUrl}</span>) using{' '}
+                  <span className="break-all font-mono text-amber-300">{appUrl}</span>) using{' '}
                   <strong>PWABuilder / Bubblewrap</strong> (Android TWA) and add your Play signing{' '}
                   <span className="font-mono text-slate-200">ANDROID_SHA256_CERT_FINGERPRINTS</span>{' '}
                   for full-screen verified Play Store launch.

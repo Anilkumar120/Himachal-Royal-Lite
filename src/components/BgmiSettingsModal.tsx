@@ -109,14 +109,14 @@ function SegmentedRow<T extends string | number>({
       : 'bg-[#e5a93c] text-slate-950 font-black';
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 py-2">
-      <span className="text-xs font-semibold text-slate-200">{label}</span>
-      <div className="flex overflow-hidden rounded border border-slate-700 bg-slate-950">
+      <span className="min-w-0 text-xs font-semibold text-slate-200">{label}</span>
+      <div className="hr-no-scrollbar flex max-w-full overflow-x-auto rounded border border-slate-700 bg-slate-950">
         {options.map((opt) => (
           <button
             key={String(opt.value)}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`px-3 py-1 text-[11px] uppercase tracking-wide transition ${
+            className={`shrink-0 whitespace-nowrap px-2.5 py-1 text-[10px] uppercase tracking-wide transition desktop:px-3 desktop:text-[11px] ${
               value === opt.value ? activeClass : 'text-slate-400 hover:text-white'
             }`}
           >
@@ -326,29 +326,29 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/88 p-2 sm:p-4">
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#101720] shadow-2xl">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/88">
+      <div className="hr-modal-panel flex h-full max-h-[min(100%,680px)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-[#101720] shadow-2xl">
         {/* Header Bar */}
-        <div className="flex items-center justify-between border-b border-slate-800 bg-[#0b1017] px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <Sliders className="h-4 w-4 text-[#e5a93c]" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-white sm:text-base">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-[#0b1017] px-3 py-2 desktop:px-4 desktop:py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Sliders className="h-4 w-4 shrink-0 text-[#e5a93c]" />
+            <h2 className="truncate text-xs font-black uppercase tracking-wider text-white wide:text-sm desktop:text-base">
               Settings · Himachal Royale BGMI Suite
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 desktop:gap-2">
             <button
               type="button"
               onClick={() => onUpdateSettings({ ...DEFAULT_GAME_SETTINGS })}
-              className="flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-300 hover:border-amber-400 hover:text-white"
+              className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-300 hover:border-amber-400 hover:text-white desktop:px-2.5 desktop:text-[11px]"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
               Reset All
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white desktop:p-1.5"
               aria-label="Close Settings"
             >
               <X className="h-5 w-5" />
@@ -357,9 +357,9 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
         </div>
 
         {/* Main Body + BGMI Right Sidebar */}
-        <div className="flex min-h-0 flex-1 flex-col-reverse sm:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col-reverse wide:flex-row">
           {/* Left Content Area */}
-          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">
+          <div className="hr-scroll-thin min-h-0 flex-1 overflow-y-auto p-2.5 desktop:p-5 compact:p-2">
             {activeTab === 'basic' && (
               <div className="space-y-4">
                 <section className="rounded-lg border border-slate-800 bg-[#151e29] p-3">
@@ -515,11 +515,11 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
             {activeTab === 'controls' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex overflow-hidden rounded border border-slate-700 bg-slate-950">
+                  <div className="hr-no-scrollbar flex max-w-full overflow-x-auto rounded border border-slate-700 bg-slate-950">
                     <button
                       type="button"
                       onClick={() => setControlsSubTab('basic')}
-                      className={`px-4 py-1.5 text-xs font-black uppercase ${
+                      className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] font-black uppercase desktop:px-4 desktop:text-xs ${
                         controlsSubTab === 'basic'
                           ? 'bg-[#bae6fd] text-slate-950'
                           : 'text-slate-400 hover:text-white'
@@ -530,7 +530,7 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setControlsSubTab('advanced')}
-                      className={`px-4 py-1.5 text-xs font-black uppercase ${
+                      className={`shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] font-black uppercase desktop:px-4 desktop:text-xs ${
                         controlsSubTab === 'advanced'
                           ? 'bg-[#bae6fd] text-slate-950'
                           : 'text-slate-400 hover:text-white'
@@ -546,7 +546,7 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                       onClose();
                       onOpenCustomizeHud();
                     }}
-                    className="rounded border border-emerald-400/70 bg-emerald-500/20 px-3 py-1.5 text-xs font-black uppercase text-emerald-300 hover:bg-emerald-500/30"
+                    className="shrink-0 whitespace-nowrap rounded border border-emerald-400/70 bg-emerald-500/20 px-3 py-1.5 text-[11px] font-black uppercase text-emerald-300 hover:bg-emerald-500/30 desktop:text-xs"
                   >
                     Open Custom HUD ({settings.fingerPreset.replace('finger', '-Finger')})
                   </button>
@@ -716,7 +716,7 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                 </div>
 
                 {/* Sub-category selector */}
-                <div className="flex flex-wrap gap-1.5">
+                <div className="hr-no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto desktop:flex-wrap">
                   {(
                     [
                       { id: 'camera', label: 'Camera' },
@@ -730,7 +730,7 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                       key={sub.id}
                       type="button"
                       onClick={() => setSensSubTab(sub.id)}
-                      className={`rounded-md px-3 py-1.5 text-xs font-black uppercase ${
+                      className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-black uppercase desktop:px-3 desktop:py-1.5 desktop:text-xs ${
                         sensSubTab === sub.id
                           ? 'bg-[#bae6fd] text-slate-950'
                           : 'border border-slate-700 bg-slate-950 text-slate-300'
@@ -818,12 +818,12 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                       value={shareCodeInput}
                       onChange={(e) => setShareCodeInput(e.target.value)}
                       placeholder="Paste HR-SENS-... code here"
-                      className="min-w-[200px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+                      className="min-w-[140px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleExportSens}
-                      className="flex items-center gap-1 rounded bg-[#e5a93c] px-3 py-1.5 text-xs font-black uppercase text-slate-950"
+                      className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded bg-[#e5a93c] px-3 py-1.5 text-xs font-black uppercase text-slate-950"
                     >
                       {copiedCode ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                       Generate &amp; Copy
@@ -831,7 +831,7 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                     <button
                       type="button"
                       onClick={handleImportSens}
-                      className="flex items-center gap-1 rounded border border-sky-400/60 bg-sky-500/15 px-3 py-1.5 text-xs font-black uppercase text-sky-300"
+                      className="flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-sky-400/60 bg-sky-500/15 px-3 py-1.5 text-xs font-black uppercase text-sky-300"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       Import
@@ -1400,16 +1400,16 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
                 ).map((pack) => (
                   <div
                     key={pack.key}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950 p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3"
                   >
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="text-xs font-bold text-white">{pack.title}</div>
                       <div className="text-[11px] text-slate-400">{pack.size}</div>
                     </div>
                     <button
                       type="button"
                       onClick={() => triggerPackRefresh(pack.key)}
-                      className="flex items-center gap-1.5 rounded bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30"
+                      className="flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30"
                     >
                       <Download className="h-3.5 w-3.5" />
                       {packProgress[pack.key] === 100 ? 'Verify / Cached' : `${packProgress[pack.key]}%`}
@@ -1485,13 +1485,13 @@ export const BgmiSettingsModal: React.FC<BgmiSettingsModalProps> = ({
           </div>
 
           {/* Right Vertical Tab Sidebar (BGMI style) */}
-          <div className="flex shrink-0 flex-row gap-1 overflow-x-auto border-t border-slate-800 bg-[#0d131c] p-2 sm:w-44 sm:flex-col sm:overflow-y-auto sm:border-l sm:border-t-0">
+          <div className="hr-no-scrollbar flex shrink-0 flex-row gap-1 overflow-x-auto border-t border-slate-800 bg-[#0d131c] p-1.5 wide:w-36 wide:flex-col wide:overflow-y-auto wide:border-l wide:border-t-0 desktop:w-44 desktop:p-2">
             {TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`shrink-0 rounded px-3 py-2 text-left text-xs font-extrabold tracking-wide transition ${
+                className={`shrink-0 whitespace-nowrap rounded px-2.5 py-1.5 text-left text-[11px] font-extrabold tracking-wide transition wide:whitespace-normal desktop:px-3 desktop:py-2 desktop:text-xs ${
                   activeTab === tab.id
                     ? 'bg-[#e5a93c] text-slate-950 shadow'
                     : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'

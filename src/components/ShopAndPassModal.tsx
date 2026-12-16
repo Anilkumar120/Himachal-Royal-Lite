@@ -326,28 +326,28 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-2 sm:p-4">
-      <div className="hr-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/55 border-t-amber-300/80 bg-slate-950 p-4 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:p-6">
+    <div className="hr-modal-backdrop z-50 bg-slate-950/90">
+      <div className="hr-modal-panel flex max-h-[min(100%,680px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-amber-400/55 border-t-amber-300/80 bg-slate-950 p-3 text-white shadow-[0_24px_64px_rgba(0,0,0,0.85)] desktop:p-5 compact:p-2.5">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-lg font-black uppercase tracking-wider text-amber-400 sm:text-xl">
-              <Crown className="h-5 w-5" />
-              Royal Pass, Workshop &amp; Crates
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2 desktop:gap-3 desktop:pb-3 compact:pb-1.5">
+          <div className="min-w-0 flex-1">
+            <h2 className="flex min-w-0 items-center gap-1.5 text-sm font-black uppercase tracking-wider text-amber-400 wide:text-base desktop:text-xl">
+              <Crown className="h-4 w-4 shrink-0 desktop:h-5 desktop:w-5" />
+              <span className="truncate">Royal Pass, Workshop &amp; Crates</span>
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="truncate text-[10px] text-slate-400 desktop:text-xs">
               100% Free-to-Play · Earn Coins &amp; XP in matches · Match Tier:{' '}
               <span className="font-bold text-emerald-300">{tier.name}</span>
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-300">
+          <div className="flex shrink-0 items-center gap-1.5 desktop:gap-2">
+            <div className="whitespace-nowrap rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 desktop:px-3 desktop:py-1.5 desktop:text-xs">
               Lv.{user.level}/{MAX_LEVEL} · {user.coins.toLocaleString()} Coins
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white desktop:p-1.5"
               aria-label="Close"
             >
               <X className="h-5 w-5" />
@@ -356,28 +356,28 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
         </div>
 
         {/* XP Bar */}
-        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-            <span>
+        <div className="mt-2 shrink-0 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 desktop:mt-3 desktop:p-3 compact:mt-1.5 compact:py-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300 desktop:text-xs">
+            <span className="min-w-0 truncate">
               Level {user.level} <span className="text-slate-500">({user.name})</span>
             </span>
-            <span className="text-amber-300">
+            <span className="shrink-0 text-amber-300">
               {user.level >= MAX_LEVEL
                 ? 'MAX LEVEL 100 CONQUEROR'
                 : `${user.xpIntoLevel} / ${user.xpForNextLevel} XP (${xpPct}%)`}
             </span>
           </div>
-          <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800 desktop:mt-1.5 desktop:h-2.5">
             <div className="h-full bg-amber-500 transition-all" style={{ width: `${xpPct}%` }} />
           </div>
         </div>
 
         {/* Tabs */}
-        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+        <div className="hr-no-scrollbar mt-2 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto wide:grid wide:grid-cols-5 desktop:mt-3 compact:mt-1.5">
           <button
             type="button"
             onClick={() => setTab('level_path')}
-            className={`rounded-lg px-2 py-2 text-xs font-bold uppercase ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold uppercase desktop:px-2 desktop:py-2 desktop:text-xs ${
               tab === 'level_path'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -388,7 +388,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('royal_pass')}
-            className={`rounded-lg px-2 py-2 text-xs font-bold uppercase ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold uppercase desktop:px-2 desktop:py-2 desktop:text-xs ${
               tab === 'royal_pass'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -399,19 +399,19 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('workshop')}
-            className={`flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-xs font-bold uppercase ${
+            className={`flex shrink-0 whitespace-nowrap items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold uppercase desktop:px-2 desktop:py-2 desktop:text-xs ${
               tab === 'workshop'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
-            <Hammer className="h-3.5 w-3.5" />
+            <Hammer className="h-3.5 w-3.5 shrink-0" />
             <span>Workshop</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('crates')}
-            className={`rounded-lg px-2 py-2 text-xs font-bold uppercase ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold uppercase desktop:px-2 desktop:py-2 desktop:text-xs ${
               tab === 'crates'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -422,7 +422,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('spin')}
-            className={`rounded-lg px-2 py-2 text-xs font-bold uppercase ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-bold uppercase desktop:px-2 desktop:py-2 desktop:text-xs ${
               tab === 'spin'
                 ? 'bg-amber-500 text-slate-950'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -433,12 +433,12 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
         </div>
 
         {errorMsg && (
-          <div className="mt-3 rounded-lg border border-red-500/40 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+          <div className="mt-2 shrink-0 rounded-lg border border-red-500/40 bg-red-950/60 px-3 py-1.5 text-xs text-red-200 desktop:mt-3 desktop:py-2">
             {errorMsg}
           </div>
         )}
 
-        <div className="hr-scroll-thin mt-3 flex-1 overflow-y-auto pr-1">
+        <div className="hr-scroll-thin mt-2 min-h-0 flex-1 overflow-y-auto pr-1 desktop:mt-3 compact:mt-1.5">
           {/* TAB 1: LEVEL 1-100 PROGRESSION PATH */}
           {tab === 'level_path' && (
             <div className="space-y-2.5">
@@ -481,13 +481,13 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                 return (
                   <div
                     key={m.level}
-                    className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 sm:flex-row sm:items-center ${
+                    className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 wide:flex-row wide:items-center ${
                       reached
                         ? 'border-emerald-500/45 bg-emerald-950/30'
                         : 'border-slate-800 bg-slate-950/80'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <div
                         className={`flex h-9 w-12 shrink-0 items-center justify-center rounded-lg text-xs font-black ${
                           reached ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-200'
@@ -495,7 +495,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                       >
                         Lv.{m.level}
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="text-xs font-bold text-amber-300">
                           +{m.coins} Coins{' '}
                           {user.royalPassUnlocked ? `(+${m.passBonusCoins} Royal Bonus)` : ''}
@@ -510,7 +510,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`self-start rounded-md px-2.5 py-0.5 text-[10px] font-bold uppercase sm:self-center ${
+                      className={`shrink-0 self-start rounded-md px-2.5 py-0.5 text-[10px] font-bold uppercase wide:self-center ${
                         reached
                           ? 'bg-emerald-500/20 text-emerald-300'
                           : 'bg-slate-800 text-slate-400'
@@ -527,11 +527,11 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           {/* TAB 2: ROYAL PASS */}
           {tab === 'royal_pass' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-amber-400/55 border-t-amber-300/80 bg-gradient-to-r from-amber-500/15 via-slate-900 to-slate-950 p-4 shadow-xl">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-base font-black text-amber-300">
-                      <Trophy className="h-5 w-5" />
+              <div className="rounded-xl border border-amber-400/55 border-t-amber-300/80 bg-gradient-to-r from-amber-500/15 via-slate-900 to-slate-950 p-3 shadow-xl desktop:p-4">
+                <div className="flex flex-col justify-between gap-3 wide:flex-row wide:items-center">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-sm font-black text-amber-300 desktop:text-base">
+                      <Trophy className="h-5 w-5 shrink-0" />
                       <span>Himachal Elite Royal Pass (S1)</span>
                       <span className="rounded border border-amber-400/60 bg-slate-950/85 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-200">
                         {user.royalPassUnlocked ? 'Elite Unlocked' : 'Free Track Active'}
@@ -542,7 +542,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                     </p>
                   </div>
                   {user.royalPassUnlocked ? (
-                    <div className="flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-4 py-2 text-xs font-black text-emerald-300">
+                    <div className="flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-4 py-2 text-xs font-black text-emerald-300">
                       <ShieldCheck className="h-4 w-4" />
                       ACTIVE ELITE
                     </div>
@@ -551,7 +551,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                       type="button"
                       disabled={busy || user.coins < ROYAL_PASS_COST}
                       onClick={handleBuyRoyalPass}
-                      className="rounded-xl bg-amber-500 px-5 py-2.5 text-xs font-black uppercase text-slate-950 hover:bg-amber-400 disabled:opacity-45"
+                      className="shrink-0 whitespace-nowrap rounded-xl bg-amber-500 px-4 py-2 text-xs font-black uppercase text-slate-950 hover:bg-amber-400 disabled:opacity-45 desktop:px-5 desktop:py-2.5"
                     >
                       {busy ? 'Unlocking...' : `Unlock (${ROYAL_PASS_COST} Coins)`}
                     </button>
@@ -559,7 +559,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 wide:grid-cols-2 desktop:grid-cols-3 desktop:gap-3">
                 {ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'pass').map((skin) => {
                   const owned = unlockedSet.has(skin.id);
                   const isEq = equipped[skin.category] === skin.id;
@@ -636,14 +636,14 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
             <div className="space-y-4">
               {/* X-Suit Star Forge */}
               <div className="rounded-xl border border-amber-500/40 bg-slate-950/80 p-3.5">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-black uppercase text-amber-300">
-                    <Flame className="h-4 w-4 text-rose-400" />
-                    X-Suit Star Forge (Lv.1 – Lv.5 Wings &amp; Aura)
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2 text-xs font-black uppercase text-amber-300 desktop:text-sm">
+                    <Flame className="h-4 w-4 shrink-0 text-rose-400" />
+                    <span>X-Suit Star Forge (Lv.1 – Lv.5 Wings &amp; Aura)</span>
                   </div>
                   <span className="text-[10px] text-slate-400">Upgrades increase 3D wings &amp; aura glow</span>
                 </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 wide:grid-cols-2">
                   {XSUIT_CATALOG.filter((x) => x.id !== 'xsuit_none').map((xs) => {
                     const owned = unlockedSet.has(xs.id);
                     const lv = xSuitLevels[xs.id] ?? 1;
@@ -697,14 +697,14 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
 
               {/* Gun Lab */}
               <div className="rounded-xl border border-sky-500/35 bg-slate-950/80 p-3.5">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-sm font-black uppercase text-sky-300">
-                    <Sparkles className="h-4 w-4" />
-                    Gun Lab (Lv.1 – Lv.5 Kill Effects)
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-2 text-xs font-black uppercase text-sky-300 desktop:text-sm">
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>Gun Lab (Lv.1 – Lv.5 Kill Effects)</span>
                   </div>
                   <span className="text-[10px] text-slate-400">Upgrades unlock hit &amp; kill effects</span>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 wide:grid-cols-2">
                   {upgradableGuns.map((gun) => {
                     const owned = unlockedSet.has(gun.id);
                     const lv = weaponLabLevels[gun.id] ?? 1;
@@ -786,7 +786,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           {/* TAB 4: CRATES */}
           {tab === 'crates' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 wide:grid-cols-2">
                 <div className="rounded-xl border border-sky-500/30 bg-slate-950/75 p-4">
                   <div className="flex items-center gap-2 text-sm font-black text-sky-300">
                     <Gift className="h-4 w-4" />
@@ -825,7 +825,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
               </div>
 
               {crateResult && (
-                <div className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-500/50 bg-emerald-950/40 p-3.5 sm:flex-row sm:items-center">
+                <div className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-500/50 bg-emerald-950/40 p-3 wide:flex-row wide:items-center desktop:p-3.5">
                   <div className="flex items-center gap-3">
                     <SkinItemIcon skin={crateResult.skin} className="h-14 w-14 shrink-0" />
                     <div>
@@ -857,23 +857,23 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
           {/* TAB 5: LUCKY SPIN 1x TO 10x */}
           {tab === 'spin' && (
             <div className="space-y-4">
-              <div className="rounded-xl border border-amber-500/40 bg-slate-950/75 p-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                  <div>
-                    <div className="flex items-center gap-2 text-sm font-black text-amber-300">
-                      <Star className="h-4 w-4" />
-                      Lucky Himalayan Spin (X-Suits, Plane Finishes &amp; Mythics)
+              <div className="rounded-xl border border-amber-500/40 bg-slate-950/75 p-3 desktop:p-4">
+                <div className="flex flex-col justify-between gap-2 wide:flex-row wide:items-center desktop:gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs font-black text-amber-300 desktop:text-sm">
+                      <Star className="h-4 w-4 shrink-0" />
+                      <span>Lucky Himalayan Spin (X-Suits, Plane Finishes &amp; Mythics)</span>
                     </div>
                     <p className="mt-1 text-xs text-slate-400">
                       Win Mythic X-Suits, Neon Guns, Spiti Stealth Liner Plane, or Coin Jackpots ({SPIN_UNIT_COST} Coins per spin).
                     </p>
                   </div>
-                  <div className="text-xs font-bold text-amber-300">
+                  <div className="shrink-0 whitespace-nowrap text-xs font-bold text-amber-300">
                     Total Cost: {(spinCount * SPIN_UNIT_COST).toLocaleString()} Coins
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-5 gap-1.5 sm:grid-cols-10">
+                <div className="mt-3 grid grid-cols-5 gap-1.5 wide:grid-cols-10">
                   {Array.from({ length: 10 }, (_, idx) => idx + 1).map((n) => (
                     <button
                       key={n}
@@ -903,7 +903,7 @@ export const ShopAndPassModal: React.FC<ShopAndPassModalProps> = ({
               </div>
 
               {spinResults.length > 0 && (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <div className="grid grid-cols-2 gap-2 wide:grid-cols-5">
                   {spinResults.map((res, i) => (
                     <div
                       key={i}

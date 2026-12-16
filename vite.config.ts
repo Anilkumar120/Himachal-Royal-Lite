@@ -27,7 +27,7 @@ export default defineConfig(() => {
             client_mode: ['focus-existing', 'auto'],
           },
           prefer_related_applications: false,
-          orientation: 'any',
+          orientation: 'landscape',
           categories: ['games', 'action'],
           start_url: '/',
           scope: '/',
