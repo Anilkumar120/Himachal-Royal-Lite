@@ -75,6 +75,7 @@ import {
   type KillEffectEvent,
   type KillFeedItem,
   type LobbyPartyMember,
+  type LobbyThemeId,
   type LootKind,
   type LootNodeState,
   type MatchEndResult,
@@ -143,6 +144,22 @@ import {
 } from '../shared/worldColliders.ts';
 import { resolveCombatDamage } from '../shared/combat.ts';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures.ts';
+import {
+  createLobbyEnvironment,
+  type LobbyEnvironmentRig,
+  type LobbyStageMode,
+} from './lobbyThemes.ts';
+import {
+  createXSuitStageVfx,
+  type XSuitStageVfxRig,
+  type XSuitVfxBurstKind,
+} from './xsuitVfx.ts';
+import {
+  buildRewardModel3D,
+  disposeObject3D,
+  type BuiltRewardModel,
+  type RewardVisualSpec,
+} from './rewardPreview3d.ts';
 
 export interface HudSnapshot {
   mapName: 'Himachal Pradesh';
@@ -414,7 +431,26 @@ const BOARDING_SEC = 10;
 const PLANE_SEC = PLANE_DURATION_SEC;
 const _upVec = new THREE.Vector3(0, 1, 0);
 
-export type LobbyCameraFocus = 'hero' | 'face' | 'weapon' | 'pet' | 'wide';
+export type LobbyCameraFocus = 'hero' | 'face' | 'weapon' | 'car' | 'pet' | 'wide';
+
+export interface LobbyDisplayFlags {
+  hideHelmet?: boolean;
+  hideBag?: boolean;
+  hideWeapon?: boolean;
+  hidePet?: boolean;
+  hideVehicle?: boolean;
+}
+
+export interface LobbyPreviewOverrides {
+  creatureId?: CreatureId;
+  equippedSkins?: Partial<EquippedSkins>;
+  xSuitLevel?: number;
+  petId?: PetId;
+  petVariant?: PetVariantId;
+  weaponId?: WeaponId;
+  itemSpec?: RewardVisualSpec | null;
+  accentHex?: string;
+}
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -648,6 +684,24 @@ export class GameEngine {
   private lobbyGarageRig: VehicleRig | null = null;
   private lobbyGarageKind: VehicleKind | null = null;
   private lobbyShowcaseGroup?: THREE.Group;
+  private lobbyEnv: LobbyEnvironmentRig | null = null;
+  private lobbyLegacyProps: THREE.Object3D[] = [];
+  private lobbyTheme: LobbyThemeId = 'golden_waterfall';
+  private lobbyStageMode: LobbyStageMode = 'lobby';
+  private lobbyDrawerOffset = 0;
+  private lobbyZoomFactor = 1;
+  private lastViewOffsetKey = '';
+  private lobbyParkedVehicleRig: VehicleRig | null = null;
+  private lobbyParkedVehicleKind: VehicleKind = 'coupe_rb';
+  private lobbyParkedVehicleSkin = 'veh_azure_roadster';
+  private lobbyXSuitVfx: XSuitStageVfxRig | null = null;
+  private lobbyXSuitVfxKey = '';
+  private lobbyXSuitVfxBurstUntil = 0;
+  private lobbyInspectGroup: THREE.Group | null = null;
+  private lobbyInspectModel: BuiltRewardModel | null = null;
+  private lobbyInspectKey = '';
+  private lobbyDisplayFlags: LobbyDisplayFlags = {};
+  private lobbyPreview: LobbyPreviewOverrides | null = null;
   private lobbyRimLight: THREE.PointLight | null = null;
   private lobbyCampFireLight: THREE.PointLight | null = null;
   private lobbyGoldEdgeMat: THREE.MeshStandardMaterial | null = null;
@@ -662,7 +716,7 @@ export class GameEngine {
   private victoryActive = false;
   private victoryAnchor = { x: 0, y: 0, z: -12 };
   private lobbyStage: 'splash' | 'login' | 'lobby' = 'splash';
-  private lobbyYaw = 0.28;
+  private lobbyYaw = 0.22;
   private lobbyFocus: LobbyCameraFocus = 'hero';
   private lobbyHoverTarget: 'none' | 'hero' | 'pet' = 'none';
   private lastHoverCastMs = 0;
@@ -692,9 +746,10 @@ export class GameEngine {
     inspectTilt: 0,
   };
   private lobbyPetRig: PetRig | null = null;
+  private lobbyPetPreviewKey = '';
   private inGamePetRig: PetRig | null = null;
-  private localPet: PetId = 'snow_leopard';
-  private localPetVariant: PetVariantId = 'snow';
+  private localPet: PetId = 'bastet_cat';
+  private localPetVariant: PetVariantId = 'default';
   private lobbyPartyMembersCache: LobbyPartyMember[] = [];
   private lobbyLocalMemberId = '';
   private lobbyPartySlots: Array<{
@@ -899,7 +954,7 @@ export class GameEngine {
   private hasExtMag = false;
   private attachments: EquippedAttachments = { ...DEFAULT_EQUIPPED_ATTACHMENTS };
   private availableAttachments = new Set<AttachmentId>(['red_dot']);
-  private equippedVehicleSkins: Record<string, string> = {};
+  private equippedVehicleSkins: Record<string, string> = { coupe_rb: 'veh_azure_roadster' };
   private jerryCans = 0;
   private repairKits = 0;
   private fragCount = 0;
@@ -1252,14 +1307,16 @@ export class GameEngine {
     this.skyDomeMesh.scale.setScalar((camFar * 0.94) / 520);
     this.scene.add(this.skyDomeMesh);
 
-    // Studio-Grade PBR RoomEnvironment PMREM IBL on hardware WebGL (crisp reflections on cars, guns, X-Suits)
-    if (!this.isSoftwareGl) {
+    // Always bake Studio-Grade PBR RoomEnvironment PMREM IBL so metallic X-Suits & cars stay vivid even on software WebGL
+    try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const roomEnv = new RoomEnvironment();
       this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
       this.scene.environment = this.envRenderTarget.texture;
       roomEnv.dispose();
       pmrem.dispose();
+    } catch {
+      // ignore if WebGL context cannot allocate PMREM
     }
 
     this.hemiLight = new THREE.HemisphereLight(0xb2d4f4, 0x3f3829, 0.68);
@@ -1598,12 +1655,28 @@ export class GameEngine {
     flagPennant.position.set(6.92, 2.38, 6.2);
     pedGroup.add(tentGroup, fireGroup, crateA, crateB, jerryCan, bench, benchLegL, benchLegR, flagPole, flagPennant);
 
+    this.lobbyLegacyProps = pedGroup.children.filter((c) => c !== auraRing && c !== auraOrbs);
+    const lobbyEnv = createLobbyEnvironment(isCompactGpu);
+    lobbyEnv.group.position.set(0, 0.095, 0);
+    lobbyEnv.setTheme(this.lobbyTheme);
+    lobbyEnv.setStageMode(this.lobbyStageMode);
+    pedGroup.add(lobbyEnv.group);
+    this.lobbyEnv = lobbyEnv;
+
+    const inspectGroup = new THREE.Group();
+    inspectGroup.position.set(0, 0.095, 0);
+    inspectGroup.visible = false;
+    pedGroup.add(inspectGroup);
+    this.lobbyInspectGroup = inspectGroup;
+
     pedGroup.visible = false;
     this.scene.add(pedGroup);
     this.lobbyShowcaseGroup = pedGroup;
     this.lobbyRimLight = sunsetRimLight;
     this.lobbyGoldEdgeMat = goldEdgeMat;
+    this.rebuildLobbyParkedVehicle();
     this.rebuildPetRigs();
+    this.syncLobbySceneState();
 
     const initialPoolCount = isLite ? 6 : 10;
     for (let i = 0; i < initialPoolCount; i++) {
@@ -1920,6 +1993,32 @@ export class GameEngine {
       ? 0.00135
       : 0.00095;
     this.fogDensityCur = THREE.MathUtils.damp(this.fogDensityCur, targetDensity, 2.0, dt);
+
+    const opaqueLobby =
+      this.mode === 'title' &&
+      this.lobbyStage === 'lobby' &&
+      Boolean(this.lobbyEnv?.usesOpaqueBackdrop());
+
+    if (opaqueLobby) {
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.density = 0.00002;
+      }
+      this.sunLight.color.setHex(0xfff0d4);
+      this.sunLight.intensity = 0.14;
+      this.hemiLight.color.setHex(0xdbeafe);
+      this.hemiLight.groundColor.setHex(0x4a3828);
+      this.hemiLight.intensity = 0.34;
+      this.scene.environmentIntensity = 0.52;
+      if (this.skyDomeMesh) this.skyDomeMesh.visible = false;
+      if (this.distantMountainMesh) this.distantMountainMesh.visible = false;
+      if (this.terrainMesh) this.terrainMesh.visible = false;
+      return;
+    }
+
+    if (this.skyDomeMesh) this.skyDomeMesh.visible = true;
+    if (this.distantMountainMesh) this.distantMountainMesh.visible = true;
+    if (this.terrainMesh) this.terrainMesh.visible = true;
+    this.scene.environmentIntensity = 1.0;
 
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.copy(this.fogColorCur);
@@ -2525,15 +2624,18 @@ export class GameEngine {
     const prevStage = this.lobbyStage;
     this.lobbyStage = stage;
     const showShowcase = this.mode === 'title' && stage === 'lobby';
-    const showingGarage = showShowcase && Boolean(this.lobbyGarageRig?.root.visible);
     if (this.lobbyShowcaseGroup) {
       this.lobbyShowcaseGroup.visible = showShowcase;
     }
-    if (this.lobbyGarageRig && !showShowcase) {
-      this.lobbyGarageRig.root.visible = false;
+    if (!showShowcase) {
+      if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
+      this.clearLobbyViewOffset();
+      if (this.skyDomeMesh) this.skyDomeMesh.visible = true;
+      if (this.distantMountainMesh) this.distantMountainMesh.visible = true;
+      if (this.terrainMesh) this.terrainMesh.visible = true;
+      this.scene.environmentIntensity = 1.0;
     }
     if (this.localRig && this.mode === 'title') {
-      this.localRig.root.visible = showShowcase && !showingGarage;
       this.localRig.setPosture('stand');
       this.localRig.setKnockState(false);
       this.localRig.setParachuteOpen(false);
@@ -2541,12 +2643,8 @@ export class GameEngine {
       this.localRig.setLobbyPose(showShowcase);
       this.applyLobbyGearLevels();
     }
-    if (this.lobbyPetRig) {
-      this.lobbyPetRig.root.visible = showShowcase && !showingGarage;
-    }
-    for (const slot of this.lobbyPartySlots) {
-      slot.rig.root.visible = showShowcase && !showingGarage;
-    }
+    this.syncLobbySceneState();
+    this.updateWeatherAtmosphere(10);
     if (showShowcase && prevStage !== 'lobby') {
       this.lobbyFocus = 'hero';
       gsap.killTweensOf(this.lobbyCamState);
@@ -2555,21 +2653,21 @@ export class GameEngine {
         {
           dist: 4.8,
           height: 1.85,
-          camXOff: -0.14,
-          lookXOff: 0.04,
+          camXOff: -0.05,
+          lookXOff: 0.0,
           lookYOff: 1.08,
-          fov: 56,
+          fov: 54,
           heroScale: 0.94,
           rimIntensity: 1.45,
           goldEmissive: 0.35,
         },
         {
-          dist: 3.15,
-          height: 1.44,
-          camXOff: -0.08,
-          lookXOff: 0.04,
-          lookYOff: 1.04,
-          fov: 50,
+          dist: 3.65,
+          height: 1.38,
+          camXOff: 0.12,
+          lookXOff: 0.1,
+          lookYOff: 0.96,
+          fov: 48,
           heroScale: 1,
           rimIntensity: 0.95,
           goldEmissive: 0.18,
@@ -2579,6 +2677,306 @@ export class GameEngine {
         }
       );
     }
+  }
+
+  private clearLobbyViewOffset(): void {
+    if (this.lastViewOffsetKey !== '') {
+      this.camera?.clearViewOffset();
+      this.camera?.updateProjectionMatrix();
+      this.lastViewOffsetKey = '';
+    }
+  }
+
+  private rebuildLobbyParkedVehicle(): void {
+    if (!this.lobbyShowcaseGroup) return;
+    if (this.lobbyParkedVehicleRig) {
+      this.lobbyShowcaseGroup.remove(this.lobbyParkedVehicleRig.root);
+      disposeObject3D(this.lobbyParkedVehicleRig.root);
+      this.lobbyParkedVehicleRig = null;
+    }
+    const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
+    const rig = createVehicleGroup(this.lobbyParkedVehicleKind, !isLite, this.lobbyParkedVehicleSkin);
+    // Screen-left-rear in pedGroup (+X = screen left, +Z = behind hero, camera looks -Z -> +Z)
+    rig.root.position.set(2.35, 0.06, 2.35);
+    rig.root.rotation.y = Math.PI - 0.88;
+    rig.root.scale.setScalar(0.76);
+    this.lobbyShowcaseGroup.add(rig.root);
+    this.lobbyParkedVehicleRig = rig;
+  }
+
+  public setLobbyParkedVehicle(kind: VehicleKind, skinId?: string): void {
+    const resolvedSkin = skinId ?? this.equippedVehicleSkins[kind] ?? DEFAULT_VEHICLE_SKIN;
+    if (
+      this.lobbyParkedVehicleRig &&
+      this.lobbyParkedVehicleKind === kind &&
+      this.lobbyParkedVehicleSkin === resolvedSkin
+    ) {
+      return;
+    }
+    if (this.lobbyParkedVehicleRig && this.lobbyParkedVehicleKind === kind) {
+      this.lobbyParkedVehicleSkin = resolvedSkin;
+      this.lobbyParkedVehicleRig.setSkin(resolvedSkin);
+      return;
+    }
+    this.lobbyParkedVehicleKind = kind;
+    this.lobbyParkedVehicleSkin = resolvedSkin;
+    this.rebuildLobbyParkedVehicle();
+    this.syncLobbySceneState();
+  }
+
+  private ensureLobbyXSuitVfx(xsuitId: string | undefined, level: number): void {
+    if (!this.lobbyShowcaseGroup) return;
+    const active = Boolean(xsuitId && xsuitId !== 'xsuit_none');
+    const clampedLv = Math.max(1, Math.min(5, Math.floor(level || 1)));
+    const nextKey = active ? `${xsuitId}:${clampedLv}` : '';
+    if (nextKey === this.lobbyXSuitVfxKey) return;
+    if (this.lobbyXSuitVfx) {
+      this.lobbyShowcaseGroup.remove(this.lobbyXSuitVfx.group);
+      this.lobbyXSuitVfx.dispose();
+      this.lobbyXSuitVfx = null;
+    }
+    this.lobbyXSuitVfxKey = nextKey;
+    if (active && xsuitId) {
+      const isCompact = this.settings.quality === 'lite' || this.isSoftwareGl;
+      const vfx = createXSuitStageVfx(xsuitId, clampedLv, isCompact);
+      vfx.group.position.set(0, 0.095, 0);
+      this.lobbyShowcaseGroup.add(vfx.group);
+      this.lobbyXSuitVfx = vfx;
+    }
+  }
+
+  private getEffectiveLobbySkins(): EquippedSkins {
+    if (this.lobbyPreview?.equippedSkins) {
+      return normalizeEquippedSkins({
+        ...this.localEquippedSkins,
+        ...this.lobbyPreview.equippedSkins,
+      });
+    }
+    return this.localEquippedSkins;
+  }
+
+  private getEffectiveLobbyXSuitLevel(xsuitId?: string): number {
+    if (this.lobbyPreview?.xSuitLevel !== undefined) {
+      return Math.max(1, Math.min(5, Math.floor(this.lobbyPreview.xSuitLevel)));
+    }
+    if (!xsuitId || xsuitId === 'xsuit_none') return 1;
+    return Math.max(1, Math.min(5, Math.floor(this.xSuitLevels[xsuitId] ?? 1)));
+  }
+
+  private applyEffectiveLobbyAppearance(): void {
+    if (!this.localRig || this.mode !== 'title') return;
+    const eq = this.getEffectiveLobbySkins();
+    const creature = this.lobbyPreview?.creatureId ?? this.localCreature;
+    const xsuitLv = this.getEffectiveLobbyXSuitLevel(eq.xsuit);
+    this.localRig.setXSuitLevel?.(xsuitLv);
+    this.localRig.setAppearance(this.localSkin, creature, eq);
+    this.localRig.setFacePhoto(this.localFaceDataUrl);
+    const weaponId = this.lobbyPreview?.weaponId ?? this.weapon;
+    this.localRig.setWeaponVisual(weaponId, this.attachments);
+    this.applyLobbyGearLevels();
+    this.ensureLobbyXSuitVfx(eq.xsuit, xsuitLv);
+    this.updateLobbyAuraVisuals();
+
+    const wantPet = this.lobbyPreview?.petId ?? this.localPet;
+    const wantVar = this.lobbyPreview?.petVariant ?? this.localPetVariant;
+    const petKey = `${wantPet}:${wantVar}`;
+    if (petKey !== this.lobbyPetPreviewKey) {
+      this.lobbyPetPreviewKey = petKey;
+      if (this.lobbyPetRig) {
+        this.scene.remove(this.lobbyPetRig.root);
+        this.lobbyPetRig.dispose?.();
+        this.lobbyPetRig = null;
+      }
+      if (wantPet !== 'none') {
+        const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
+        this.lobbyPetRig = this.createBestPetRig(wantPet, wantVar, !isLite);
+        this.scene.add(this.lobbyPetRig.root);
+      }
+    }
+    this.syncLobbySceneState();
+  }
+
+  private syncLobbySceneState(): void {
+    const showShowcase = this.mode === 'title' && this.lobbyStage === 'lobby';
+    const isGarage = this.lobbyStageMode === 'garage' || Boolean(this.lobbyGarageRig?.root.visible);
+    const isHangar = this.lobbyStageMode === 'hangar' && Boolean(this.lobbyInspectModel);
+    const isForge = this.lobbyStageMode === 'xsuit_forge';
+    const showLegacy = this.lobbyTheme === 'himachal_ridge' && this.lobbyStageMode === 'lobby';
+
+    for (const obj of this.lobbyLegacyProps) {
+      obj.visible = showLegacy;
+    }
+    if (this.lobbyEnv) {
+      this.lobbyEnv.setTheme(this.lobbyTheme);
+      this.lobbyEnv.setStageMode(isGarage ? 'garage' : this.lobbyStageMode);
+      this.lobbyEnv.group.visible = showShowcase;
+    }
+    if (this.lobbyInspectGroup) {
+      this.lobbyInspectGroup.visible = showShowcase && isHangar;
+    }
+    const showHero = showShowcase && !isGarage && !isHangar;
+    if (this.localRig && this.mode === 'title') {
+      this.localRig.root.visible = showHero;
+      this.localRig.gunGroup.visible = showHero && !isForge && !this.lobbyDisplayFlags.hideWeapon;
+      this.localRig.setUnarmed(isForge);
+    }
+    if (this.lobbyPetRig) {
+      this.lobbyPetRig.root.visible =
+        showHero && !isForge && !this.lobbyDisplayFlags.hidePet;
+    }
+    if (this.lobbyParkedVehicleRig) {
+      this.lobbyParkedVehicleRig.root.visible =
+        showHero &&
+        !isForge &&
+        this.lobbyStageMode === 'lobby' &&
+        !this.lobbyDisplayFlags.hideVehicle;
+    }
+    for (const slot of this.lobbyPartySlots) {
+      slot.rig.root.visible = showHero && !isForge && this.lobbyDrawerOffset <= 0.01;
+    }
+    if (this.lobbyXSuitVfx) {
+      this.lobbyXSuitVfx.group.visible = showHero;
+    }
+  }
+
+  public setLobbyTheme(theme: LobbyThemeId): void {
+    this.lobbyTheme = theme;
+    this.lobbyEnv?.setTheme(theme);
+    this.syncLobbySceneState();
+    this.updateWeatherAtmosphere(10);
+  }
+
+  public setLobbyStageMode(mode: LobbyStageMode): void {
+    const prev = this.lobbyStageMode;
+    this.lobbyStageMode = mode;
+    if (mode !== 'hangar' && this.lobbyInspectModel && this.lobbyInspectGroup) {
+      this.lobbyInspectGroup.remove(this.lobbyInspectModel.group);
+      this.lobbyInspectModel.dispose();
+      this.lobbyInspectModel = null;
+      this.lobbyInspectKey = '';
+    }
+    this.lobbyEnv?.setStageMode(mode);
+    this.syncLobbySceneState();
+    this.updateWeatherAtmosphere(10);
+    if (prev !== mode) {
+      if (mode === 'xsuit_forge') {
+        this.lobbyYaw = 0.24;
+        gsap.to(this.lobbyCamState, {
+          dist: 3.35,
+          height: 1.42,
+          camXOff: 0.16,
+          lookXOff: 0.12,
+          lookYOff: 1.06,
+          fov: 48,
+          duration: 0.65,
+          ease: 'power3.out',
+          overwrite: 'auto',
+        });
+      } else if (mode === 'lobby') {
+        this.setLobbyCameraFocus('hero');
+      } else if (mode === 'hangar' && this.lobbyInspectModel) {
+        const r = Math.max(1.3, this.lobbyInspectModel.defaultRadius * 2.15);
+        gsap.to(this.lobbyCamState, {
+          dist: r,
+          height: this.lobbyInspectModel.targetY + 0.92,
+          camXOff: 0,
+          lookXOff: 0,
+          lookYOff: this.lobbyInspectModel.targetY + 0.78,
+          fov: 46,
+          duration: 0.55,
+          ease: 'power3.out',
+          overwrite: 'auto',
+        });
+      }
+    }
+  }
+
+  public setLobbyDrawerOffset(normShiftX: number): void {
+    this.lobbyDrawerOffset = THREE.MathUtils.clamp(normShiftX, -0.35, 0.35);
+    this.syncLobbySceneState();
+  }
+
+  public setLobbyZoomFactor(factor: number): void {
+    this.lobbyZoomFactor = THREE.MathUtils.clamp(factor, 0.65, 1.9);
+  }
+
+  public setLobbyDisplayFlags(flags: LobbyDisplayFlags): void {
+    this.lobbyDisplayFlags = { ...flags };
+    this.applyLobbyGearLevels();
+    this.syncLobbySceneState();
+  }
+
+  public setLobbyPreviewOverrides(preview: LobbyPreviewOverrides | null): void {
+    this.lobbyPreview = preview ? { ...preview } : null;
+    if (preview?.accentHex) {
+      this.lobbyEnv?.setAccentColor(preview.accentHex);
+    }
+    const spec = preview?.itemSpec ?? null;
+    const nextInspectKey = spec ? JSON.stringify(spec) : '';
+    if (nextInspectKey !== this.lobbyInspectKey && this.lobbyInspectGroup) {
+      if (this.lobbyInspectModel) {
+        this.lobbyInspectGroup.remove(this.lobbyInspectModel.group);
+        this.lobbyInspectModel.dispose();
+        this.lobbyInspectModel = null;
+      }
+      this.lobbyInspectKey = nextInspectKey;
+      if (spec) {
+        const built = buildRewardModel3D(spec);
+        built.group.position.set(0, 0.85, 0);
+        if (built.initialYaw !== undefined) {
+          built.group.rotation.y = built.initialYaw;
+        }
+        this.lobbyInspectGroup.add(built.group);
+        this.lobbyInspectModel = built;
+        if (this.lobbyStageMode === 'hangar') {
+          const r = Math.max(1.35, built.defaultRadius * 2.15);
+          gsap.to(this.lobbyCamState, {
+            dist: r,
+            height: built.targetY + 0.92,
+            camXOff: 0,
+            lookXOff: 0,
+            lookYOff: built.targetY + 0.8,
+            fov: 46,
+            duration: 0.45,
+            ease: 'power3.out',
+            overwrite: 'auto',
+          });
+        }
+      }
+    }
+    this.applyEffectiveLobbyAppearance();
+  }
+
+  public triggerXSuitVfxBurst(kind: XSuitVfxBurstKind = 'pose'): void {
+    const eq = this.getEffectiveLobbySkins();
+    this.ensureLobbyXSuitVfx(eq.xsuit, this.getEffectiveLobbyXSuitLevel(eq.xsuit));
+    if (this.lobbyXSuitVfx) {
+      this.lobbyXSuitVfxBurstUntil = this.elapsedSec + 4.5;
+      this.lobbyXSuitVfx.group.visible = true;
+      this.lobbyXSuitVfx.triggerBurst(kind);
+    }
+    gsap.fromTo(
+      this.lobbyCamState,
+      { rimIntensity: 1.85, goldEmissive: 0.65 },
+      { rimIntensity: 0.95, goldEmissive: 0.18, duration: 0.9, ease: 'power2.out', overwrite: 'auto' }
+    );
+  }
+
+  public setLobbyPetAction(action: 'jump' | 'dance' | 'love'): void {
+    this.lobbyPetAction = action;
+    this.lobbyPetAnimUntil = this.elapsedSec + 2.4;
+    if (action === 'jump') {
+      gsap.fromTo(
+        this.lobbyCamState,
+        { petJumpY: 0 },
+        { petJumpY: 0.36, duration: 0.24, yoyo: true, repeat: 1, ease: 'power2.out', overwrite: 'auto' }
+      );
+    }
+  }
+
+  public disableGlbAvatar(): void {
+    this.glbController?.disableGlb();
+    this.localRig?.setProceduralBodyVisible?.(true);
   }
 
   public getLobbyCameraFocus(): LobbyCameraFocus {
@@ -2592,15 +2990,17 @@ export class GameEngine {
         ? { dist: 1.55, height: 1.65, camXOff: 0.02, lookXOff: 0.0, lookYOff: 1.54, fov: 44 }
         : focus === 'weapon'
         ? { dist: 1.85, height: 1.24, camXOff: -0.18, lookXOff: 0.04, lookYOff: 1.15, fov: 46 }
+        : focus === 'car'
+        ? { dist: 4.85, height: 1.58, camXOff: 2.05, lookXOff: 1.95, lookYOff: 0.68, fov: 50 }
         : focus === 'pet'
-        ? { dist: 2.1, height: 0.88, camXOff: 0.62, lookXOff: 0.78, lookYOff: 0.44, fov: 48 }
+        ? { dist: 2.05, height: 0.86, camXOff: -0.62, lookXOff: -0.74, lookYOff: 0.42, fov: 48 }
         : focus === 'wide'
-        ? { dist: 5.1, height: 1.95, camXOff: -0.14, lookXOff: 0.04, lookYOff: 0.98, fov: 58 }
-        : { dist: 3.15, height: 1.44, camXOff: -0.08, lookXOff: 0.04, lookYOff: 1.04, fov: 50 };
+        ? { dist: 5.2, height: 1.92, camXOff: 0.25, lookXOff: 0.15, lookYOff: 0.98, fov: 56 }
+        : { dist: 3.65, height: 1.38, camXOff: 0.12, lookXOff: 0.1, lookYOff: 0.96, fov: 48 };
 
     gsap.to(this.lobbyCamState, {
       ...preset,
-      duration: 0.72,
+      duration: 0.68,
       ease: 'power3.out',
       overwrite: 'auto',
     });
@@ -2617,12 +3017,8 @@ export class GameEngine {
         this.lobbyGarageRig.root.visible = false;
       }
       this.lobbyGarageKind = null;
-      if (this.mode === 'title' && this.lobbyStage === 'lobby') {
-        if (this.localRig) this.localRig.root.visible = true;
-        if (this.lobbyPetRig) this.lobbyPetRig.root.visible = true;
-        for (const slot of this.lobbyPartySlots) {
-          slot.rig.root.visible = true;
-        }
+      this.syncLobbySceneState();
+      if (this.mode === 'title' && this.lobbyStage === 'lobby' && this.lobbyStageMode === 'lobby') {
         this.setLobbyCameraFocus('hero');
       }
       return;
@@ -2632,6 +3028,7 @@ export class GameEngine {
     if (!this.lobbyGarageRig || this.lobbyGarageKind !== kind) {
       if (this.lobbyGarageRig) {
         this.scene.remove(this.lobbyGarageRig.root);
+        disposeObject3D(this.lobbyGarageRig.root);
       }
       this.lobbyGarageRig = createVehicleGroup(kind, this.settings.quality !== 'lite', resolvedSkin);
       this.lobbyGarageKind = kind;
@@ -2641,27 +3038,22 @@ export class GameEngine {
     }
 
     const pedX = this.lobbyShowcaseGroup?.position.x ?? 18;
-    const pedY = (this.lobbyShowcaseGroup?.position.y ?? 14) + 0.095;
+    const pedY = (this.lobbyShowcaseGroup?.position.y ?? 14) + 0.095 + 0.08;
     const pedZ = this.lobbyShowcaseGroup?.position.z ?? -14;
     this.lobbyGarageRig.root.position.set(pedX, pedY, pedZ);
-    this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.35;
-    this.lobbyGarageRig.root.scale.setScalar(0.82);
+    this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.42;
+    this.lobbyGarageRig.root.scale.setScalar(kind === 'monster_truck' ? 0.68 : kind === 'motorcycle' || kind === 'moto_sidecar' ? 1.02 : 0.86);
     this.lobbyGarageRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby';
-
-    if (this.localRig && this.mode === 'title') this.localRig.root.visible = false;
-    if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
-    for (const slot of this.lobbyPartySlots) {
-      slot.rig.root.visible = false;
-    }
+    this.syncLobbySceneState();
 
     gsap.to(this.lobbyCamState, {
-      dist: 5.6,
-      height: 2.15,
-      camXOff: -0.22,
-      lookXOff: 0,
+      dist: kind === 'motorcycle' ? 4.3 : 5.4,
+      height: 1.88,
+      camXOff: 0.0,
+      lookXOff: 0.0,
       lookYOff: 0.72,
-      fov: 54,
-      duration: 0.65,
+      fov: 50,
+      duration: 0.6,
       ease: 'power3.out',
       overwrite: 'auto',
     });
@@ -2975,7 +3367,7 @@ export class GameEngine {
   public async loadSampleSoldierGlb(): Promise<boolean> {
     if (!this.glbController) return false;
     await preloadAllGlbTemplates();
-    this.glbController.useBuiltinOperator();
+    this.glbController.ensurePresetCreatureGlb(this.localCreature);
     this.syncGlbLoadout();
     return this.glbController.hasActiveModel();
   }
@@ -2994,6 +3386,12 @@ export class GameEngine {
     if (!this.glbController) return;
     const cur = this.glbController.getState();
     this.glbController.setFlip180(!cur.flip180);
+  }
+
+  private pausedForOverlay = false;
+
+  public setPausedForOverlay(paused: boolean): void {
+    this.pausedForOverlay = paused;
   }
 
   public setLocalAppearance(
@@ -3051,6 +3449,8 @@ export class GameEngine {
         this.lobbyGarageRig.setSkin(this.equippedVehicleSkins[this.lobbyGarageKind] ?? DEFAULT_VEHICLE_SKIN);
       }
     }
+    const activeXSuitLv = this.getEffectiveLobbyXSuitLevel(this.localEquippedSkins.xsuit);
+    this.localRig?.setXSuitLevel?.(activeXSuitLv);
     this.localRig?.setAppearance(skinId, creatureId, this.localEquippedSkins);
     this.localRig?.setFacePhoto(faceDataUrl);
     if (preferredWeapon && this.mode === 'title') {
@@ -3066,6 +3466,7 @@ export class GameEngine {
       const petChanged = nextPet !== this.localPet;
       this.localPet = nextPet;
       this.localPetVariant = nextVar;
+      this.lobbyPetPreviewKey = `${nextPet}:${nextVar}`;
       if (petChanged || (!this.lobbyPetRig && nextPet !== 'none')) {
         this.rebuildPetRigs();
       } else {
@@ -3076,14 +3477,17 @@ export class GameEngine {
 
     if (this.mode === 'title' && this.lobbyStage === 'lobby') {
       this.localRig?.setLobbyPose(true);
-      this.applyLobbyGearLevels();
-      this.updateLobbyAuraVisuals();
-      if (this.lobbyPetRig && !this.lobbyGarageRig?.root.visible) {
-        this.lobbyPetRig.root.visible = true;
-        if (characterLookChanged) {
-          this.lobbyPetAction = 'jump';
-          this.lobbyPetAnimUntil = this.elapsedSec + 1.1;
-        }
+      if (this.lobbyPreview) {
+        this.applyEffectiveLobbyAppearance();
+      } else {
+        this.applyLobbyGearLevels();
+        this.ensureLobbyXSuitVfx(this.localEquippedSkins.xsuit, activeXSuitLv);
+        this.updateLobbyAuraVisuals();
+        this.syncLobbySceneState();
+      }
+      if (this.lobbyPetRig && characterLookChanged && this.lobbyStageMode === 'lobby') {
+        this.lobbyPetAction = 'jump';
+        this.lobbyPetAnimUntil = this.elapsedSec + 1.1;
       }
       if (changed) {
         this.triggerEquipFlourish();
@@ -3096,11 +3500,26 @@ export class GameEngine {
 
   private applyLobbyGearLevels(): void {
     if (!this.localRig) return;
+    const eq = this.getEffectiveLobbySkins();
+    const hasXSuit = Boolean(eq.xsuit && eq.xsuit !== 'xsuit_none');
+    const previewingHelmet = Boolean(
+      this.lobbyPreview?.equippedSkins?.helmet &&
+        this.lobbyPreview.equippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet
+    );
     const showHelm =
-      this.localCreature === 'survivor_classic' ||
-      this.localEquippedSkins.helmet !== DEFAULT_EQUIPPED_SKINS.helmet;
-    const showBag = this.localEquippedSkins.bag !== DEFAULT_EQUIPPED_SKINS.bag ? 1 : 0;
+      !this.lobbyDisplayFlags.hideHelmet &&
+      (previewingHelmet ||
+        (!hasXSuit &&
+          (this.localCreature === 'survivor_classic' ||
+            eq.helmet !== DEFAULT_EQUIPPED_SKINS.helmet)));
+    const showBag =
+      !this.lobbyDisplayFlags.hideBag &&
+      !hasXSuit &&
+      eq.bag !== DEFAULT_EQUIPPED_SKINS.bag
+        ? 1
+        : 0;
     this.localRig.setGearLevels(0, showHelm ? 3 : 0, showBag, false);
+    this.localRig.gunGroup.visible = !this.lobbyDisplayFlags.hideWeapon;
     this.syncGlbLoadout();
   }
 
@@ -3193,6 +3612,15 @@ export class GameEngine {
 
     if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
     this.lobbyGarageKind = null;
+    this.lobbyPreview = null;
+    this.lobbyStageMode = 'lobby';
+    this.lobbyDrawerOffset = 0;
+    this.lobbyZoomFactor = 1;
+    this.clearLobbyViewOffset();
+    if (this.lobbyInspectGroup) this.lobbyInspectGroup.visible = false;
+    if (this.lobbyXSuitVfx) this.lobbyXSuitVfx.group.visible = false;
+    if (this.skyDomeMesh) this.skyDomeMesh.visible = true;
+    if (this.distantMountainMesh) this.distantMountainMesh.visible = true;
     this.localRig?.setLobbyPose(false);
     for (const slot of this.rigPool) {
       slot.rig.setLobbyPose(false);
@@ -6222,7 +6650,10 @@ export class GameEngine {
       if (this.liveWeather.isNight) {
         nearby.headlightsOn = true;
       }
-      const equippedSkin = this.equippedVehicleSkins[nearby.kind];
+      const equippedSkin =
+        this.equippedVehicleSkins[nearby.kind] ??
+        (nearby.kind === 'uaz' ? this.equippedVehicleSkins['uaz_closed'] : undefined) ??
+        (nearby.kind === 'uaz_open' ? this.equippedVehicleSkins['uaz_closed'] : undefined);
       if (equippedSkin && equippedSkin !== DEFAULT_VEHICLE_SKIN) {
         nearby.skinId = equippedSkin;
         this.vehicleMeshes.get(nearby.id)?.rig.setSkin(equippedSkin);
@@ -8353,16 +8784,33 @@ export class GameEngine {
         const pedY = this.lobbyShowcaseGroup.position.y + 0.095;
         const pedZ = this.lobbyShowcaseGroup.position.z;
         const cs = this.lobbyCamState;
-        const inGaragePreview = Boolean(this.lobbyGarageRig?.root.visible);
-        if (inGaragePreview && this.lobbyGarageRig) {
-          this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.35;
+        const inGaragePreview = Boolean(this.lobbyGarageRig?.root.visible) || this.lobbyStageMode === 'garage';
+        const inHangarPreview = this.lobbyStageMode === 'hangar' && Boolean(this.lobbyInspectModel);
+        const isForge = this.lobbyStageMode === 'xsuit_forge';
+        const showHero = !inGaragePreview && !inHangarPreview;
+        if (this.lobbyEnv) {
+          this.lobbyEnv.update(dt, this.elapsedSec);
+          if (this.lobbyEnv.usesOpaqueBackdrop()) {
+            if (this.snowPoints) this.snowPoints.visible = false;
+            if (this.rainLines) this.rainLines.visible = false;
+            if (this.skyWindLines) this.skyWindLines.visible = false;
+          }
         }
-        this.localRig.root.visible = !inGaragePreview;
+        if (inGaragePreview && this.lobbyGarageRig) {
+          this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.42;
+        }
+        if (inHangarPreview && this.lobbyInspectModel) {
+          this.lobbyInspectModel.group.rotation.y =
+            (this.lobbyInspectModel.initialYaw ?? 0.35) + this.lobbyYaw + this.elapsedSec * 0.25;
+          this.lobbyInspectModel.update?.(dt, this.elapsedSec);
+        }
+        this.localRig.root.visible = showHero;
+        this.localRig.gunGroup.visible = showHero && !this.lobbyDisplayFlags.hideWeapon;
         this.localRig.setTeamMarker(false, false, 1);
         this.localRig.root.position.set(pedX, pedY, pedZ);
         this.localRig.root.rotation.y = Math.PI + this.lobbyYaw + cs.spinOffset;
         this.localRig.root.scale.setScalar(cs.heroScale);
-        this.localRig.setProceduralBodyVisible?.(!inGaragePreview && !this.glbController?.hasActiveModel());
+        this.localRig.setProceduralBodyVisible?.(showHero && !this.glbController?.hasActiveModel());
         if (this.activeEmote) {
           this.emoteElapsedSec += dt;
           this.emoteRemainSec -= dt;
@@ -8402,6 +8850,14 @@ export class GameEngine {
           -1.24,
           -0.1
         );
+        if (this.lobbyXSuitVfx) {
+          const showVfx = showHero && (isForge || this.elapsedSec < this.lobbyXSuitVfxBurstUntil);
+          this.lobbyXSuitVfx.group.visible = showVfx;
+          if (showVfx) {
+            this.lobbyXSuitVfx.group.rotation.y = this.lobbyYaw * 0.25;
+            this.lobbyXSuitVfx.update(dt, this.elapsedSec);
+          }
+        }
         this.sunLight.position.set(
           pedX + this.skyDirVec.x * 75,
           pedY + Math.max(40, this.skyDirVec.y * 95),
@@ -8410,24 +8866,28 @@ export class GameEngine {
         this.sunLight.target.position.set(pedX, pedY, pedZ);
         this.sunLight.target.updateMatrixWorld();
         if (this.lobbyPetRig) {
-          this.lobbyPetRig.root.visible = !inGaragePreview;
-          const petOffX = 0.85;
-          const petOffZ = 0.18;
-          const sinL = Math.sin(this.lobbyYaw);
-          const cosL = Math.cos(this.lobbyYaw);
-          this.lobbyPetRig.root.position.set(
-            pedX + petOffX * cosL - petOffZ * sinL,
-            pedY + cs.petJumpY,
-            pedZ + petOffX * sinL + petOffZ * cosL
-          );
-          this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw - 0.38;
-          this.lobbyPetRig.root.scale.setScalar(cs.petScale);
-          const petReacting = this.elapsedSec < this.lobbyPetAnimUntil;
-          this.lobbyPetRig.animate(
-            this.elapsedSec,
-            petReacting ? this.lobbyPetAction : 'idle',
-            petReacting ? 1 : 0
-          );
+          this.lobbyPetRig.root.visible =
+            showHero && !isForge && !this.lobbyDisplayFlags.hidePet;
+          if (this.lobbyPetRig.root.visible) {
+            // Screen-right of hero (-X = screen right when camera looks -Z -> +Z)
+            const petOffX = -0.78;
+            const petOffZ = 0.28;
+            const sinL = Math.sin(this.lobbyYaw * 0.35);
+            const cosL = Math.cos(this.lobbyYaw * 0.35);
+            this.lobbyPetRig.root.position.set(
+              pedX + petOffX * cosL - petOffZ * sinL,
+              pedY + cs.petJumpY,
+              pedZ + petOffX * sinL + petOffZ * cosL
+            );
+            this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw * 0.35 + 0.32;
+            this.lobbyPetRig.root.scale.setScalar(cs.petScale);
+            const petReacting = this.elapsedSec < this.lobbyPetAnimUntil;
+            this.lobbyPetRig.animate(
+              this.elapsedSec,
+              petReacting ? this.lobbyPetAction : 'idle',
+              petReacting ? 1 : 0
+            );
+          }
         }
         const mateOffsets: Array<[number, number, number]> = [
           [-1.32, 0.45, 0.14],
@@ -8438,7 +8898,7 @@ export class GameEngine {
         const cosM = Math.cos(this.lobbyYaw);
         for (let mIdx = 0; mIdx < this.lobbyPartySlots.length; mIdx++) {
           const slot = this.lobbyPartySlots[mIdx];
-          slot.rig.root.visible = !inGaragePreview;
+          slot.rig.root.visible = showHero && !isForge && this.lobbyDrawerOffset <= 0.01;
           if (!slot.rig.root.visible) continue;
           const [ox, oz, yawAdj] = mateOffsets[mIdx % mateOffsets.length];
           slot.rig.root.position.set(
@@ -8489,18 +8949,37 @@ export class GameEngine {
         if (this.lobbyGoldEdgeMat) {
           this.lobbyGoldEdgeMat.emissiveIntensity = cs.goldEmissive;
         }
+        const domW = Math.max(1, this.renderer.domElement.width);
+        const domH = Math.max(1, this.renderer.domElement.height);
+        const wantOffset = Math.abs(this.lobbyDrawerOffset) > 0.001;
+        const offsetKey = wantOffset
+          ? `${domW}x${domH}:${this.lobbyDrawerOffset.toFixed(3)}:${cs.fov.toFixed(1)}`
+          : '';
         if (Math.abs(this.camera.fov - cs.fov) > 0.05) {
           this.camera.fov = cs.fov;
-          this.camera.updateProjectionMatrix();
+          if (!wantOffset) {
+            this.camera.updateProjectionMatrix();
+          }
         }
+        if (offsetKey !== this.lastViewOffsetKey) {
+          if (wantOffset) {
+            this.camera.setViewOffset(domW, domH, domW * this.lobbyDrawerOffset, 0, domW, domH);
+          } else {
+            this.camera.clearViewOffset();
+          }
+          this.camera.updateProjectionMatrix();
+          this.lastViewOffsetKey = offsetKey;
+        }
+        const effDist = cs.dist / Math.max(0.6, this.lobbyZoomFactor);
         this.camera.position.set(
           pedX + cs.camXOff + cs.parallaxX,
           pedY + cs.height + cs.parallaxY,
-          pedZ - cs.dist
+          pedZ - effDist
         );
         this.camera.lookAt(pedX + cs.lookXOff, pedY + cs.lookYOff, pedZ);
         return;
       }
+      this.clearLobbyViewOffset();
       if (this.localRig) this.localRig.root.visible = false;
       if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
       for (const slot of this.lobbyPartySlots) {
@@ -11534,6 +12013,11 @@ export class GameEngine {
       const tierFps = this.settings.graphics?.fpsTier ?? this.settings.fpsCap ?? 60;
       const effectiveFps = this.settings.graphics?.batterySaver ? Math.min(30, tierFps) : tierFps;
       const minInterval = effectiveFps < 110 ? Math.max(0, Math.floor(1000 / effectiveFps) - 2) : 0;
+      if (this.pausedForOverlay) {
+        this.lastTimeMs = now;
+        this.frameId = window.setTimeout(tick, 140);
+        return;
+      }
       if (minInterval > 0 && now - this.lastRenderMs < minInterval) {
         this.frameId = this.isSoftwareGl ? window.setTimeout(tick, 16) : requestAnimationFrame(tick);
         return;
@@ -11938,6 +12422,22 @@ export class GameEngine {
     this.previewRenderTarget?.dispose();
     this.previewRenderTarget = null;
     this.mapPreviewCache.clear();
+    this.lobbyEnv?.dispose();
+    this.lobbyEnv = null;
+    this.lobbyXSuitVfx?.dispose();
+    this.lobbyXSuitVfx = null;
+    this.lobbyInspectModel?.dispose();
+    this.lobbyInspectModel = null;
+    if (this.lobbyParkedVehicleRig) {
+      this.lobbyShowcaseGroup?.remove(this.lobbyParkedVehicleRig.root);
+      disposeObject3D(this.lobbyParkedVehicleRig.root);
+      this.lobbyParkedVehicleRig = null;
+    }
+    if (this.lobbyGarageRig) {
+      this.scene?.remove(this.lobbyGarageRig.root);
+      disposeObject3D(this.lobbyGarageRig.root);
+      this.lobbyGarageRig = null;
+    }
     if (this.lobbyPetRig) {
       this.scene?.remove(this.lobbyPetRig.root);
       this.lobbyPetRig.dispose?.();

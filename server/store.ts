@@ -14,11 +14,23 @@ import {
   PET_CATALOG,
   PREMIUM_CRATE_COST,
   ROYAL_PASS_COST,
+  ROYAL_PASS_PLUS_COST,
+  ROYALE_PASS_TIERS,
+  RP_ELITE_PLUS_BONUS_LEVELS,
+  RP_LEVEL_BUY_COST,
+  RP_MISSION_CATALOG,
+  RP_POINTS_PER_LEVEL,
+  RP_SHOP_CATALOG,
   SPIN_UNIT_COST,
   VEHICLE_SKIN_CATALOG,
   VEHICLE_SPEC_MAP,
+  XSUIT_CATALOG,
   computeLevelProgress,
+  computeRpLevel,
   getLevelMilestoneReward,
+  getRpMissionProgress,
+  getWorkshopUpgradeCost,
+  isFemaleCreature,
   normalizeEquippedSkins,
   type AuthProvider,
   type CreatureId,
@@ -26,6 +38,7 @@ import {
   type EmoteId,
   type EquippedSkins,
   type GameModeVariant,
+  type GrantedReward,
   type HimachalDistrict,
   type LeaderboardEntry,
   type MatchModeId,
@@ -33,6 +46,7 @@ import {
   type PetVariantId,
   type PlayerProfile,
   type PlayerSearchEntry,
+  type RoyalePassRewardEntry,
   type SkinCategory,
   type SkinItem,
   type SquadInviteItem,
@@ -47,7 +61,11 @@ const VALID_DISTRICTS: Set<HimachalDistrict> = new Set(
 const VALID_CREATURES: Set<CreatureId> = new Set(CREATURE_CATALOG.map((c) => c.id));
 const VALID_WEAPONS: Set<WeaponId> = new Set(ALL_WEAPON_IDS);
 const ALL_FREE_SKINS = COSMETIC_CATALOG.map((c) => c.id);
-const STARTER_SKIN_IDS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id);
+const STARTER_VEHICLE_SKIN_IDS = VEHICLE_SKIN_CATALOG.filter((v) => v.unlockSource === 'starter').map((v) => v.id);
+const STARTER_SKIN_IDS = [
+  ...ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id),
+  ...STARTER_VEHICLE_SKIN_IDS,
+];
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
@@ -90,7 +108,7 @@ const VALID_EMOTES = new Set<EmoteId>(EMOTE_CATALOG.map((e) => e.id));
 
 function sanitizePet(raw: unknown): PetId {
   if (typeof raw === 'string' && VALID_PETS.has(raw as PetId)) return raw as PetId;
-  return 'snow_leopard';
+  return 'bastet_cat';
 }
 
 function sanitizePetVariant(petId: PetId, raw: unknown): PetVariantId {
@@ -106,6 +124,7 @@ function sanitizePetVariant(petId: PetId, raw: unknown): PetVariantId {
 function toPublicProfile(u: StoredUser): PlayerProfile {
   const { passwordHash: _ignored, ...rest } = u;
   const prog = computeLevelProgress(rest.xp ?? 0);
+  const rp = computeRpLevel({ ...rest, level: prog.level });
   const pet = sanitizePet(rest.equippedPet);
   return {
     ...rest,
@@ -116,6 +135,16 @@ function toPublicProfile(u: StoredUser): PlayerProfile {
     xpForNextLevel: prog.xpForNextLevel,
     coins: Math.max(0, Math.floor(rest.coins ?? 0)),
     royalPassUnlocked: Boolean(rest.royalPassUnlocked),
+    royalPassPlus: Boolean(rest.royalPassPlus),
+    rpPoints: rp.rpPoints,
+    claimedFreeRpLevels: Array.isArray(rest.claimedFreeRpLevels) ? rest.claimedFreeRpLevels : [],
+    claimedEliteRpLevels: Array.isArray(rest.claimedEliteRpLevels) ? rest.claimedEliteRpLevels : [],
+    claimedRpMissions: Array.isArray(rest.claimedRpMissions) ? rest.claimedRpMissions : [],
+    classicCrateCoupons: Math.max(0, Math.floor(rest.classicCrateCoupons ?? 0)),
+    premiumCrateCoupons: Math.max(0, Math.floor(rest.premiumCrateCoupons ?? 0)),
+    rpPointCards: Math.max(0, Math.floor(rest.rpPointCards ?? 0)),
+    xpCards: Math.max(0, Math.floor(rest.xpCards ?? 0)),
+    cratesOpened: Math.max(0, Math.floor(rest.cratesOpened ?? 0)),
     unlockedSkins: Array.from(new Set([...STARTER_SKIN_IDS, ...(rest.unlockedSkins ?? [])])),
     equippedSkins: normalizeEquippedSkins(rest.equippedSkins),
     equippedVehicleSkins: rest.equippedVehicleSkins ?? {},
@@ -132,6 +161,16 @@ function toPublicProfile(u: StoredUser): PlayerProfile {
   };
 }
 
+function sanitizeLevelList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<number>();
+  for (const v of raw) {
+    const n = Math.floor(Number(v));
+    if (Number.isFinite(n) && n >= 1 && n <= MAX_LEVEL) out.add(n);
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}
+
 function hydrateStoredUser(raw: StoredUser): StoredUser {
   const prog = computeLevelProgress(raw.xp ?? 0);
   raw.registered = Boolean(raw.registered);
@@ -142,7 +181,25 @@ function hydrateStoredUser(raw: StoredUser): StoredUser {
   raw.xpForNextLevel = prog.xpForNextLevel;
   raw.coins = Math.max(0, Math.floor(raw.coins ?? 0));
   raw.royalPassUnlocked = Boolean(raw.royalPassUnlocked);
-  raw.unlockedSkins = Array.from(new Set([...STARTER_SKIN_IDS, ...(raw.unlockedSkins ?? [])]));
+  raw.royalPassPlus = Boolean(raw.royalPassPlus);
+  const rp = computeRpLevel({ ...raw, level: prog.level });
+  raw.rpPoints = rp.rpPoints;
+  raw.claimedFreeRpLevels = sanitizeLevelList(raw.claimedFreeRpLevels);
+  raw.claimedEliteRpLevels = sanitizeLevelList(raw.claimedEliteRpLevels);
+  raw.claimedRpMissions = Array.isArray(raw.claimedRpMissions)
+    ? Array.from(new Set(raw.claimedRpMissions.filter((m): m is string => typeof m === 'string')))
+    : [];
+  raw.classicCrateCoupons = Math.max(0, Math.floor(raw.classicCrateCoupons ?? 0));
+  raw.premiumCrateCoupons = Math.max(0, Math.floor(raw.premiumCrateCoupons ?? 0));
+  raw.rpPointCards = Math.max(0, Math.floor(raw.rpPointCards ?? 0));
+  raw.xpCards = Math.max(0, Math.floor(raw.xpCards ?? 0));
+  raw.cratesOpened = Math.max(0, Math.floor(raw.cratesOpened ?? 0));
+  const legacyEquippedVehs = Object.values(raw.equippedVehicleSkins ?? {}).filter((id) =>
+    VEHICLE_SKIN_CATALOG.some((v) => v.id === id)
+  );
+  raw.unlockedSkins = Array.from(
+    new Set([...STARTER_SKIN_IDS, ...legacyEquippedVehs, ...(raw.unlockedSkins ?? [])])
+  );
   raw.equippedSkins = normalizeEquippedSkins(raw.equippedSkins);
   raw.equippedVehicleSkins = raw.equippedVehicleSkins ?? {};
   raw.equippedEmotes =
@@ -315,16 +372,27 @@ export function registerUser(params: {
     xp: 0,
     xpIntoLevel: prog.xpIntoLevel,
     xpForNextLevel: prog.xpForNextLevel,
-    coins: 500, // starter coins to explore crates & spin
+    coins: 1200, // starter coins to explore Royale Pass, X-Suit Forge & crates
     royalPassUnlocked: false,
+    royalPassPlus: false,
+    rpPoints: 0,
+    claimedFreeRpLevels: [],
+    claimedEliteRpLevels: [],
+    claimedRpMissions: [],
+    classicCrateCoupons: 2,
+    premiumCrateCoupons: 1,
+    rpPointCards: 2,
+    xpCards: 1,
+    cratesOpened: 0,
     unlockedSkins: [...STARTER_SKIN_IDS],
     equippedSkins: { ...DEFAULT_EQUIPPED_SKINS },
+    equippedVehicleSkins: { coupe_rb: 'veh_azure_roadster' },
     ownedSkins: [...ALL_FREE_SKINS],
     equippedSkin: 'default',
     creatureId: 'commando',
     preferredWeapon: 'm416lite',
-    equippedPet: 'snow_leopard',
-    equippedPetVariant: 'snow',
+    equippedPet: 'bastet_cat',
+    equippedPetVariant: 'default',
     wins: 0,
     kills: 0,
     matches: 0,
@@ -377,16 +445,27 @@ export function createOrUpdateUser(params: {
     xp: 0,
     xpIntoLevel: prog.xpIntoLevel,
     xpForNextLevel: prog.xpForNextLevel,
-    coins: 350,
+    coins: 1200,
     royalPassUnlocked: false,
+    royalPassPlus: false,
+    rpPoints: 0,
+    claimedFreeRpLevels: [],
+    claimedEliteRpLevels: [],
+    claimedRpMissions: [],
+    classicCrateCoupons: 2,
+    premiumCrateCoupons: 1,
+    rpPointCards: 2,
+    xpCards: 1,
+    cratesOpened: 0,
     unlockedSkins: [...STARTER_SKIN_IDS],
     equippedSkins: { ...DEFAULT_EQUIPPED_SKINS },
+    equippedVehicleSkins: { coupe_rb: 'veh_azure_roadster' },
     ownedSkins: [...ALL_FREE_SKINS],
     equippedSkin: 'default',
     creatureId: 'commando',
     preferredWeapon: 'm416lite',
-    equippedPet: 'snow_leopard',
-    equippedPetVariant: 'snow',
+    equippedPet: 'bastet_cat',
+    equippedPetVariant: 'default',
     wins: 0,
     kills: 0,
     matches: 0,
@@ -436,7 +515,13 @@ export function updateUserCustomization(
     user.equippedSkin = updates.skinId;
   }
   if (updates.creatureId) {
-    user.creatureId = sanitizeCreature(updates.creatureId);
+    const nextCreature = sanitizeCreature(updates.creatureId);
+    user.creatureId = nextCreature;
+    if (isFemaleCreature(nextCreature)) {
+      user.lastFemaleCreatureId = nextCreature;
+    } else {
+      user.lastMaleCreatureId = nextCreature;
+    }
   }
   if (updates.preferredWeapon) {
     user.preferredWeapon = sanitizeWeapon(updates.preferredWeapon);
@@ -458,6 +543,7 @@ export function updateUserCustomization(
       'pants',
       'parachute',
       'plane',
+      'throwable',
     ];
     for (const cat of categories) {
       const candidateId = updates.equippedSkins[cat];
@@ -470,7 +556,7 @@ export function updateUserCustomization(
     }
     if (typeof updates.equippedSkins.vehicle === 'string') {
       const vehSkin = VEHICLE_SKIN_CATALOG.find((v) => v.id === updates.equippedSkins?.vehicle);
-      if (vehSkin) {
+      if (vehSkin && (vehSkin.unlockSource === 'starter' || user.unlockedSkins.includes(vehSkin.id))) {
         user.equippedSkins.vehicle = vehSkin.id;
       }
     }
@@ -478,8 +564,15 @@ export function updateUserCustomization(
   if (updates.equippedVehicleSkins && typeof updates.equippedVehicleSkins === 'object') {
     const nextMap: Record<string, string> = { ...(user.equippedVehicleSkins ?? {}) };
     for (const [k, v] of Object.entries(updates.equippedVehicleSkins)) {
-      if (VEHICLE_SPEC_MAP[k as VehicleKind] && VEHICLE_SKIN_CATALOG.some((s) => s.id === v)) {
+      const spec = VEHICLE_SKIN_CATALOG.find((s) => s.id === v);
+      const isOwned =
+        spec &&
+        (spec.unlockSource === 'starter' ||
+          user.unlockedSkins.includes(spec.id) ||
+          nextMap[k] === spec.id);
+      if (VEHICLE_SPEC_MAP[k as VehicleKind] && isOwned) {
         nextMap[k] = v;
+        if (k === 'uaz_closed') nextMap['uaz'] = v;
       }
     }
     user.equippedVehicleSkins = nextMap;
@@ -504,20 +597,29 @@ export function upgradeWorkshopItem(
   if (!user) return { ok: false, error: 'Account not found.' };
   hydrateStoredUser(user);
 
+  const validItem =
+    kind === 'xsuit'
+      ? XSUIT_CATALOG.some((x) => x.id === itemId && x.id !== 'xsuit_none')
+      : ALL_SKIN_CATALOG.some((s) => s.id === itemId && s.category === 'gun' && s.id !== 'gun_factory');
+  if (!validItem) {
+    return { ok: false, error: 'Invalid workshop item.' };
+  }
+
+  const isOwned = user.unlockedSkins.includes(itemId);
   const map = kind === 'xsuit' ? (user.xSuitLevels ?? {}) : (user.weaponLabLevels ?? {});
   const curLv = Math.max(1, Math.min(5, Math.floor(map[itemId] ?? 1)));
-  if (curLv >= 5) {
+  if (isOwned && curLv >= 5) {
     return { ok: false, error: 'Already upgraded to Max Level 5!' };
   }
-  const cost = curLv * 180;
+  const cost = getWorkshopUpgradeCost(kind, curLv, isOwned);
   if (user.coins < cost) {
-    return { ok: false, error: `Need ${cost} Coins for Lv.${curLv + 1} upgrade.` };
+    return { ok: false, error: `Need ${cost} Coins for ${isOwned ? `Lv.${curLv + 1} upgrade` : 'forge unlock'}.` };
   }
   user.coins -= cost;
-  if (!user.unlockedSkins.includes(itemId)) {
+  if (!isOwned) {
     user.unlockedSkins.push(itemId);
   }
-  const nextLv = curLv + 1;
+  const nextLv = isOwned ? curLv + 1 : 1;
   if (kind === 'xsuit') {
     user.xSuitLevels = { ...(user.xSuitLevels ?? {}), [itemId]: nextLv };
   } else {
@@ -626,40 +728,383 @@ export function manageCrew(
   return { ok: true, user: toPublicProfile(user) };
 }
 
+function duplicateRefundForRarity(rarity: SkinItem['rarity']): number {
+  switch (rarity) {
+    case 'Conqueror':
+      return 280;
+    case 'Mythic':
+      return 180;
+    case 'Epic':
+      return 110;
+    case 'Rare':
+      return 65;
+    default:
+      return 35;
+  }
+}
+
+function grantRewardEntry(
+  user: StoredUser,
+  entry: RoyalePassRewardEntry,
+  source: string
+): GrantedReward {
+  const amt = Math.max(1, Math.floor(entry.amount || 1));
+  if (entry.kind === 'coins') {
+    user.coins += amt;
+    return { id: entry.id, kind: 'coins', label: entry.label, rarity: entry.rarity, amount: amt, source };
+  }
+  if (entry.kind === 'classic_coupon') {
+    user.classicCrateCoupons = (user.classicCrateCoupons ?? 0) + amt;
+    return { id: entry.id, kind: 'classic_coupon', label: entry.label, rarity: entry.rarity, amount: amt, source };
+  }
+  if (entry.kind === 'premium_coupon') {
+    user.premiumCrateCoupons = (user.premiumCrateCoupons ?? 0) + amt;
+    return { id: entry.id, kind: 'premium_coupon', label: entry.label, rarity: entry.rarity, amount: amt, source };
+  }
+  if (entry.kind === 'rp_card') {
+    user.rpPointCards = (user.rpPointCards ?? 0) + amt;
+    return { id: entry.id, kind: 'rp_card', label: entry.label, rarity: entry.rarity, amount: amt, source };
+  }
+  if (entry.kind === 'xp_card') {
+    user.xpCards = (user.xpCards ?? 0) + amt;
+    return { id: entry.id, kind: 'xp_card', label: entry.label, rarity: entry.rarity, amount: amt, source };
+  }
+  if (entry.kind === 'emote' && entry.emoteId) {
+    const existing = user.equippedEmotes ?? [];
+    if (!existing.includes(entry.emoteId) && existing.length < 6) {
+      user.equippedEmotes = [...existing, entry.emoteId];
+    }
+    return {
+      id: entry.id,
+      kind: 'emote',
+      label: entry.label,
+      rarity: entry.rarity,
+      amount: 1,
+      emoteId: entry.emoteId,
+      source,
+    };
+  }
+  if (entry.kind === 'vehicle_skin' && entry.vehicleSkinId) {
+    const spec = VEHICLE_SKIN_CATALOG.find((v) => v.id === entry.vehicleSkinId);
+    const isDuplicate = user.unlockedSkins.includes(entry.vehicleSkinId);
+    const coinRefund = isDuplicate ? duplicateRefundForRarity(spec?.rarity ?? entry.rarity) : 0;
+    if (isDuplicate) {
+      user.coins += coinRefund;
+    } else {
+      user.unlockedSkins.push(entry.vehicleSkinId);
+    }
+    return {
+      id: entry.id,
+      kind: 'vehicle_skin',
+      label: spec?.name ?? entry.label,
+      rarity: spec?.rarity ?? entry.rarity,
+      amount: 1,
+      vehicleSkinId: entry.vehicleSkinId,
+      vehicleKind: entry.vehicleKind ?? spec?.preferredVehicleKind ?? 'thar',
+      isDuplicate,
+      coinRefund,
+      source,
+    };
+  }
+  const skin = ALL_SKIN_CATALOG.find((s) => s.id === entry.skinId);
+  const skinId = skin?.id ?? entry.skinId ?? '';
+  const isDuplicate = Boolean(skinId) && user.unlockedSkins.includes(skinId);
+  const coinRefund = isDuplicate ? duplicateRefundForRarity(skin?.rarity ?? entry.rarity) : 0;
+  if (isDuplicate) {
+    user.coins += coinRefund;
+  } else if (skinId) {
+    user.unlockedSkins.push(skinId);
+  }
+  return {
+    id: entry.id,
+    kind: 'skin',
+    label: skin?.name ?? entry.label,
+    rarity: skin?.rarity ?? entry.rarity,
+    amount: 1,
+    skinId,
+    gender: skin?.gender ?? entry.gender,
+    isDuplicate,
+    coinRefund,
+    source,
+  };
+}
+
 export function buyRoyalPass(
-  userId: string
-): { ok: true; user: PlayerProfile; unlockedItems: string[]; bonusCoins: number } | { ok: false; error: string } {
+  userId: string,
+  tier: 'elite' | 'elite_plus' = 'elite'
+):
+  | { ok: true; user: PlayerProfile; unlockedItems: string[]; bonusCoins: number; rewards: GrantedReward[]; tier: 'elite' | 'elite_plus' }
+  | { ok: false; error: string } {
   const data = ensureStore();
   const user = data.users[userId];
   if (!user) return { ok: false, error: 'Account not found.' };
   hydrateStoredUser(user);
-  if (user.royalPassUnlocked) {
-    return { ok: false, error: 'Royal Pass is already active on your account!' };
+  if (user.royalPassPlus) {
+    return { ok: false, error: 'Elite Pass Plus is already active on your account!' };
   }
-  if (user.coins < ROYAL_PASS_COST) {
-    return { ok: false, error: `Need ${ROYAL_PASS_COST} Coins to unlock Royal Pass.` };
+  if (tier === 'elite' && user.royalPassUnlocked) {
+    return { ok: false, error: 'Elite Pass is already active! You can upgrade to Elite Pass Plus.' };
   }
-  user.coins -= ROYAL_PASS_COST;
+  const cost =
+    tier === 'elite'
+      ? ROYAL_PASS_COST
+      : user.royalPassUnlocked
+      ? Math.max(0, ROYAL_PASS_PLUS_COST - ROYAL_PASS_COST)
+      : ROYAL_PASS_PLUS_COST;
+  if (user.coins < cost) {
+    return { ok: false, error: `Need ${cost} Coins to activate ${tier === 'elite_plus' ? 'Elite Pass Plus' : 'Elite Pass'}.` };
+  }
+  user.coins -= cost;
   user.royalPassUnlocked = true;
+  if (tier === 'elite_plus') {
+    user.royalPassPlus = true;
+    const curRp = computeRpLevel(user).rpPoints;
+    const maxPts = (MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL;
+    user.rpPoints = Math.min(maxPts, curRp + RP_ELITE_PLUS_BONUS_LEVELS * RP_POINTS_PER_LEVEL);
+  }
 
-  const unlockedItems: string[] = [];
-  let bonusCoins = 0;
-  for (let lv = 1; lv <= user.level; lv++) {
-    const rew = getLevelMilestoneReward(lv);
-    bonusCoins += rew.passBonusCoins;
-    if (rew.passSkinId && !user.unlockedSkins.includes(rew.passSkinId)) {
-      user.unlockedSkins.push(rew.passSkinId);
-      unlockedItems.push(rew.passSkinId);
+  const rewards: GrantedReward[] = [];
+  const claimedElite = new Set(user.claimedEliteRpLevels ?? []);
+  const tier1 = ROYALE_PASS_TIERS[0];
+  if (tier1 && !claimedElite.has(1)) {
+    claimedElite.add(1);
+    rewards.push(grantRewardEntry(user, tier1.eliteTop, 'Elite Pass Lv.1'));
+    if (tier1.eliteBottom) {
+      rewards.push(grantRewardEntry(user, tier1.eliteBottom, 'Elite Pass Lv.1'));
+    }
+    user.claimedEliteRpLevels = Array.from(claimedElite).sort((a, b) => a - b);
+  }
+  if (tier === 'elite_plus') {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: 'ep_bonus_pc', kind: 'premium_coupon', label: 'Premium Crate Coupon', rarity: 'Epic', amount: 2 },
+        'Elite Pass Plus Bonus'
+      )
+    );
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: 'ep_bonus_coins', kind: 'coins', label: '300 Bonus Coins', rarity: 'Mythic', amount: 300 },
+        'Elite Pass Plus Bonus'
+      )
+    );
+  } else if (rewards.length === 0) {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: 'e_bonus_pc', kind: 'premium_coupon', label: 'Premium Crate Coupon', rarity: 'Epic', amount: 1 },
+        'Elite Pass Bonus'
+      )
+    );
+  }
+
+  const unlockedItems = rewards
+    .map((r) => r.skinId ?? r.vehicleSkinId)
+    .filter((id): id is string => Boolean(id));
+  const bonusCoins = rewards.reduce((sum, r) => sum + (r.kind === 'coins' ? r.amount : 0) + (r.coinRefund ?? 0), 0);
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), unlockedItems, bonusCoins, rewards, tier };
+}
+
+export function claimRoyalePassReward(
+  userId: string,
+  opts: { level?: number; track?: 'free' | 'elite'; claimAll?: boolean }
+): { ok: true; user: PlayerProfile; rewards: GrantedReward[] } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const { rpLevel } = computeRpLevel(user);
+  const claimedFree = new Set(user.claimedFreeRpLevels ?? []);
+  const claimedElite = new Set(user.claimedEliteRpLevels ?? []);
+  const rewards: GrantedReward[] = [];
+
+  if (opts.claimAll) {
+    for (let lv = 1; lv <= rpLevel; lv++) {
+      const row = ROYALE_PASS_TIERS[lv - 1];
+      if (!row) continue;
+      if (!claimedFree.has(lv)) {
+        claimedFree.add(lv);
+        rewards.push(grantRewardEntry(user, row.free, `RP Lv.${lv} Free`));
+      }
+      if (user.royalPassUnlocked && !claimedElite.has(lv)) {
+        claimedElite.add(lv);
+        rewards.push(grantRewardEntry(user, row.eliteTop, `RP Lv.${lv} Elite`));
+        if (row.eliteBottom) {
+          rewards.push(grantRewardEntry(user, row.eliteBottom, `RP Lv.${lv} Elite`));
+        }
+      }
+    }
+    if (rewards.length === 0) {
+      return { ok: false, error: 'No claimable Royale Pass rewards right now.' };
+    }
+  } else {
+    const lv = Math.floor(Number(opts.level ?? 0));
+    const track = opts.track === 'elite' ? 'elite' : 'free';
+    if (!Number.isFinite(lv) || lv < 1 || lv > MAX_LEVEL) {
+      return { ok: false, error: 'Invalid Royale Pass level.' };
+    }
+    if (lv > rpLevel) {
+      return { ok: false, error: `Reach RP Lv.${lv} first to claim this reward.` };
+    }
+    const row = ROYALE_PASS_TIERS[lv - 1];
+    if (!row) return { ok: false, error: 'Invalid Royale Pass tier.' };
+    if (track === 'free') {
+      if (claimedFree.has(lv)) return { ok: false, error: 'Already claimed.' };
+      claimedFree.add(lv);
+      rewards.push(grantRewardEntry(user, row.free, `RP Lv.${lv} Free`));
+    } else {
+      if (!user.royalPassUnlocked) {
+        return { ok: false, error: 'Upgrade to Elite Pass to claim this reward.' };
+      }
+      if (claimedElite.has(lv)) return { ok: false, error: 'Already claimed.' };
+      claimedElite.add(lv);
+      rewards.push(grantRewardEntry(user, row.eliteTop, `RP Lv.${lv} Elite`));
+      if (row.eliteBottom) {
+        rewards.push(grantRewardEntry(user, row.eliteBottom, `RP Lv.${lv} Elite`));
+      }
     }
   }
-  // Instant Royal Pass welcome skin: Kullu Royal Shera or Phoenix Parachute
-  if (!user.unlockedSkins.includes('chute_phoenix')) {
-    user.unlockedSkins.push('chute_phoenix');
-    unlockedItems.push('chute_phoenix');
-  }
-  user.coins += bonusCoins;
+
+  user.claimedFreeRpLevels = Array.from(claimedFree).sort((a, b) => a - b);
+  user.claimedEliteRpLevels = Array.from(claimedElite).sort((a, b) => a - b);
   saveStore();
-  return { ok: true, user: toPublicProfile(user), unlockedItems, bonusCoins };
+  return { ok: true, user: toPublicProfile(user), rewards };
+}
+
+export function purchaseRoyalePassLevels(
+  userId: string,
+  requestedCount: number
+): { ok: true; user: PlayerProfile; levelsAdded: number; cost: number } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const rp = computeRpLevel(user);
+  const remaining = Math.max(0, MAX_LEVEL - rp.rpLevel);
+  if (remaining <= 0) return { ok: false, error: 'You have already reached RP Lv.100!' };
+  const count = Math.max(1, Math.min(remaining, Math.min(50, Math.floor(Number(requestedCount) || 1))));
+  const cost = count * RP_LEVEL_BUY_COST;
+  if (user.coins < cost) {
+    return { ok: false, error: `Need ${cost} Coins to purchase ${count} RP level(s).` };
+  }
+  user.coins -= cost;
+  const maxPts = (MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL;
+  user.rpPoints = Math.min(maxPts, rp.rpPoints + count * RP_POINTS_PER_LEVEL);
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), levelsAdded: count, cost };
+}
+
+export function redeemRpPointCard(
+  userId: string,
+  requestedCount = 1
+): { ok: true; user: PlayerProfile; cardsUsed: number; rpAdded: number } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const owned = Math.max(0, Math.floor(user.rpPointCards ?? 0));
+  if (owned <= 0) return { ok: false, error: 'No RP Point Cards in your bag.' };
+  const rp = computeRpLevel(user);
+  if (rp.rpLevel >= MAX_LEVEL) return { ok: false, error: 'Already at RP Lv.100!' };
+  const maxNeeded = Math.ceil(((MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL - rp.rpPoints) / RP_POINTS_PER_LEVEL);
+  const used = Math.max(1, Math.min(owned, maxNeeded, Math.floor(Number(requestedCount) || 1)));
+  user.rpPointCards = owned - used;
+  const rpAdded = used * RP_POINTS_PER_LEVEL;
+  user.rpPoints = Math.min((MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL, rp.rpPoints + rpAdded);
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), cardsUsed: used, rpAdded };
+}
+
+export function claimRpMission(
+  userId: string,
+  missionId: string
+): { ok: true; user: PlayerProfile; rewards: GrantedReward[]; rpEarned: number } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const mission = RP_MISSION_CATALOG.find((m) => m.id === missionId);
+  if (!mission) return { ok: false, error: 'Mission not found.' };
+  const claimed = new Set(user.claimedRpMissions ?? []);
+  if (claimed.has(mission.id)) return { ok: false, error: 'Mission already claimed.' };
+  if (getRpMissionProgress(user, mission) < mission.target) {
+    return { ok: false, error: 'Complete this mission objective first.' };
+  }
+
+  claimed.add(mission.id);
+  user.claimedRpMissions = Array.from(claimed);
+  const curRp = computeRpLevel(user).rpPoints;
+  user.rpPoints = Math.min((MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL, curRp + mission.rpReward);
+
+  const rewards: GrantedReward[] = [];
+  if (mission.coinReward > 0) {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: `mc_${mission.id}`, kind: 'coins', label: `${mission.coinReward} Coins`, rarity: 'Rare', amount: mission.coinReward },
+        'RP Mission'
+      )
+    );
+  }
+  if (mission.classicCoupons) {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: `mcc_${mission.id}`, kind: 'classic_coupon', label: 'Classic Crate Coupon', rarity: 'Rare', amount: mission.classicCoupons },
+        'RP Mission'
+      )
+    );
+  }
+  if (mission.premiumCoupons) {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: `mpc_${mission.id}`, kind: 'premium_coupon', label: 'Premium Crate Coupon', rarity: 'Epic', amount: mission.premiumCoupons },
+        'RP Mission'
+      )
+    );
+  }
+  if (mission.rpCards) {
+    rewards.push(
+      grantRewardEntry(
+        user,
+        { id: `mrc_${mission.id}`, kind: 'rp_card', label: 'RP Point Card (100)', rarity: 'Rare', amount: mission.rpCards },
+        'RP Mission'
+      )
+    );
+  }
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), rewards, rpEarned: mission.rpReward };
+}
+
+export function redeemRpShopItem(
+  userId: string,
+  itemId: string
+): { ok: true; user: PlayerProfile; reward: GrantedReward } | { ok: false; error: string } {
+  const data = ensureStore();
+  const user = data.users[userId];
+  if (!user) return { ok: false, error: 'Account not found.' };
+  hydrateStoredUser(user);
+
+  const item = RP_SHOP_CATALOG.find((x) => x.id === itemId);
+  if (!item) return { ok: false, error: 'Shop item not found.' };
+  const targetId = item.reward.skinId ?? item.reward.vehicleSkinId;
+  if (!item.repeatable && targetId && user.unlockedSkins.includes(targetId)) {
+    return { ok: false, error: 'You already own this item.' };
+  }
+  if (user.coins < item.cost) {
+    return { ok: false, error: `Need ${item.cost} Coins to redeem this item.` };
+  }
+  user.coins -= item.cost;
+  const reward = grantRewardEntry(user, item.reward, 'RP Redeem Shop');
+  saveStore();
+  return { ok: true, user: toPublicProfile(user), reward };
 }
 
 function pickWeightedCrateSkin(crateType: 'classic' | 'premium'): SkinItem {
@@ -667,12 +1112,12 @@ function pickWeightedCrateSkin(crateType: 'classic' | 'premium'): SkinItem {
   const roll = Math.random();
   let targetRarity: SkinItem['rarity'][] = ['Rare', 'Common'];
   if (crateType === 'classic') {
-    if (roll > 0.94) targetRarity = ['Mythic'];
-    else if (roll > 0.68) targetRarity = ['Epic'];
+    if (roll > 0.9) targetRarity = ['Mythic'];
+    else if (roll > 0.62) targetRarity = ['Epic'];
     else targetRarity = ['Rare', 'Common'];
   } else {
-    if (roll > 0.91) targetRarity = ['Conqueror', 'Mythic'];
-    else if (roll > 0.45) targetRarity = ['Mythic', 'Epic'];
+    if (roll > 0.88) targetRarity = ['Conqueror', 'Mythic'];
+    else if (roll > 0.4) targetRarity = ['Mythic', 'Epic'];
     else targetRarity = ['Epic', 'Rare'];
   }
   const filtered = pool.filter((s) => targetRarity.includes(s.rarity));
@@ -682,32 +1127,105 @@ function pickWeightedCrateSkin(crateType: 'classic' | 'premium'): SkinItem {
 
 export function openCrate(
   userId: string,
-  crateType: 'classic' | 'premium'
+  crateType: 'classic' | 'premium',
+  useCoupon = false,
+  requestedCount = 1
 ):
-  | { ok: true; user: PlayerProfile; item: SkinItem; isDuplicate: boolean; coinRefund: number }
+  | {
+      ok: true;
+      user: PlayerProfile;
+      item: SkinItem | null;
+      rewards: GrantedReward[];
+      isDuplicate: boolean;
+      coinRefund: number;
+      couponsUsed: number;
+      coinsSpent: number;
+    }
   | { ok: false; error: string } {
   const data = ensureStore();
   const user = data.users[userId];
   if (!user) return { ok: false, error: 'Account not found.' };
   hydrateStoredUser(user);
 
-  const cost = crateType === 'premium' ? PREMIUM_CRATE_COST : CLASSIC_CRATE_COST;
-  if (user.coins < cost) {
-    return { ok: false, error: `Need ${cost} Coins to open ${crateType} crate.` };
+  const count = requestedCount === 10 ? 10 : 1;
+  const unitCost = crateType === 'premium' ? PREMIUM_CRATE_COST : CLASSIC_CRATE_COST;
+  const ownedCoupons =
+    crateType === 'premium'
+      ? Math.max(0, Math.floor(user.premiumCrateCoupons ?? 0))
+      : Math.max(0, Math.floor(user.classicCrateCoupons ?? 0));
+  const couponsUsed = useCoupon ? Math.min(count, ownedCoupons) : 0;
+  const coinOpens = count - couponsUsed;
+  const coinsSpent = coinOpens === 10 ? Math.round(unitCost * 9) : coinOpens * unitCost;
+  if (user.coins < coinsSpent) {
+    return {
+      ok: false,
+      error: `Need ${coinsSpent} Coins${couponsUsed > 0 ? ` (after ${couponsUsed} coupon)` : ''} to open ${count}x ${crateType} crate.`,
+    };
   }
-  user.coins -= cost;
-
-  const item = pickWeightedCrateSkin(crateType);
-  const isDuplicate = user.unlockedSkins.includes(item.id);
-  let coinRefund = 0;
-  if (isDuplicate) {
-    coinRefund = crateType === 'premium' ? 140 : 65;
-    user.coins += coinRefund;
+  if (crateType === 'premium') {
+    user.premiumCrateCoupons = ownedCoupons - couponsUsed;
   } else {
-    user.unlockedSkins.push(item.id);
+    user.classicCrateCoupons = ownedCoupons - couponsUsed;
   }
+  user.coins -= coinsSpent;
+  user.cratesOpened = (user.cratesOpened ?? 0) + count;
+
+  const vehPool = VEHICLE_SKIN_CATALOG.filter((v) => v.unlockSource !== 'starter');
+  const rewards: GrantedReward[] = [];
+  let firstSkin: SkinItem | null = null;
+
+  for (let i = 0; i < count; i++) {
+    const rollVeh = Math.random() < (crateType === 'premium' ? 0.2 : 0.14) && vehPool.length > 0;
+    if (rollVeh) {
+      const vs = vehPool[Math.floor(Math.random() * vehPool.length)];
+      rewards.push(
+        grantRewardEntry(
+          user,
+          {
+            id: `crate_v_${Date.now()}_${i}`,
+            kind: 'vehicle_skin',
+            label: vs.name,
+            rarity: vs.rarity,
+            amount: 1,
+            vehicleSkinId: vs.id,
+            vehicleKind: vs.preferredVehicleKind ?? 'thar',
+          },
+          crateType === 'premium' ? 'Premium Crate' : 'Classic Crate'
+        )
+      );
+    } else {
+      const skin = pickWeightedCrateSkin(crateType);
+      if (!firstSkin) firstSkin = skin;
+      rewards.push(
+        grantRewardEntry(
+          user,
+          {
+            id: `crate_s_${Date.now()}_${i}`,
+            kind: 'skin',
+            label: skin.name,
+            rarity: skin.rarity,
+            amount: 1,
+            skinId: skin.id,
+            gender: skin.gender,
+          },
+          crateType === 'premium' ? 'Premium Crate' : 'Classic Crate'
+        )
+      );
+    }
+  }
+
   saveStore();
-  return { ok: true, user: toPublicProfile(user), item, isDuplicate, coinRefund };
+  const lead = rewards[0];
+  return {
+    ok: true,
+    user: toPublicProfile(user),
+    item: firstSkin,
+    rewards,
+    isDuplicate: Boolean(lead?.isDuplicate),
+    coinRefund: rewards.reduce((s, r) => s + (r.coinRefund ?? 0), 0),
+    couponsUsed,
+    coinsSpent,
+  };
 }
 
 export interface SpinSingleResult {
@@ -722,7 +1240,7 @@ export function spinLuckyWheel(
   userId: string,
   requestedCount: number
 ):
-  | { ok: true; user: PlayerProfile; spins: SpinSingleResult[]; totalCost: number }
+  | { ok: true; user: PlayerProfile; spins: SpinSingleResult[]; rewards: GrantedReward[]; totalCost: number }
   | { ok: false; error: string } {
   const data = ensureStore();
   const user = data.users[userId];
@@ -730,7 +1248,7 @@ export function spinLuckyWheel(
   hydrateStoredUser(user);
 
   const count = Math.max(1, Math.min(10, Math.floor(Number(requestedCount) || 1)));
-  const totalCost = count * SPIN_UNIT_COST;
+  const totalCost = count === 10 ? Math.round(count * SPIN_UNIT_COST * 0.9) : count * SPIN_UNIT_COST;
   if (user.coins < totalCost) {
     return { ok: false, error: `Need ${totalCost} Coins for ${count}x Spin.` };
   }
@@ -739,44 +1257,83 @@ export function spinLuckyWheel(
   const spinSkins = ALL_SKIN_CATALOG.filter(
     (s) => s.unlockSource === 'spin' || s.unlockSource === 'crate' || s.rarity === 'Mythic' || s.rarity === 'Epic'
   );
+  const vehPool = VEHICLE_SKIN_CATALOG.filter((v) => v.unlockSource === 'spin' || v.unlockSource === 'crate');
   const spins: SpinSingleResult[] = [];
+  const rewards: GrantedReward[] = [];
 
   for (let i = 0; i < count; i++) {
     const r = Math.random();
-    if (r < 0.42) {
-      // Skin spin reward
+    if (r < 0.1 && vehPool.length > 0) {
+      const vs = vehPool[Math.floor(Math.random() * vehPool.length)];
+      const granted = grantRewardEntry(
+        user,
+        {
+          id: `sp_v_${Date.now()}_${i}`,
+          kind: 'vehicle_skin',
+          label: vs.name,
+          rarity: vs.rarity,
+          amount: 1,
+          vehicleSkinId: vs.id,
+          vehicleKind: vs.preferredVehicleKind ?? 'coupe_rb',
+        },
+        'Lucky Spin'
+      );
+      rewards.push(granted);
+      spins.push({ kind: 'skin', label: vs.name, coinsWon: granted.coinRefund ?? 0, isDuplicate: Boolean(granted.isDuplicate) });
+    } else if (r < 0.44) {
       const skin = spinSkins[Math.floor(Math.random() * spinSkins.length)];
-      const isDuplicate = user.unlockedSkins.includes(skin.id);
-      const coinsWon = isDuplicate ? 110 : 0;
-      if (isDuplicate) {
-        user.coins += coinsWon;
-      } else {
-        user.unlockedSkins.push(skin.id);
-      }
-      spins.push({
-        kind: 'skin',
-        label: skin.name,
-        skin,
-        coinsWon,
-        isDuplicate,
-      });
+      const granted = grantRewardEntry(
+        user,
+        {
+          id: `sp_s_${Date.now()}_${i}`,
+          kind: 'skin',
+          label: skin.name,
+          rarity: skin.rarity,
+          amount: 1,
+          skinId: skin.id,
+          gender: skin.gender,
+        },
+        'Lucky Spin'
+      );
+      rewards.push(granted);
+      spins.push({ kind: 'skin', label: skin.name, skin, coinsWon: granted.coinRefund ?? 0, isDuplicate: Boolean(granted.isDuplicate) });
+    } else if (r < 0.62) {
+      const isPrem = r > 0.56;
+      const granted = grantRewardEntry(
+        user,
+        {
+          id: `sp_c_${Date.now()}_${i}`,
+          kind: isPrem ? 'premium_coupon' : 'classic_coupon',
+          label: isPrem ? 'Premium Crate Coupon' : 'Classic Crate Coupon',
+          rarity: isPrem ? 'Epic' : 'Rare',
+          amount: 1,
+        },
+        'Lucky Spin'
+      );
+      rewards.push(granted);
+      spins.push({ kind: 'coins', label: granted.label, coinsWon: 0, isDuplicate: false });
     } else {
-      // Coin jackpot / pouch
       const coinRoll = Math.random();
       const coinsWon =
         coinRoll > 0.94 ? 450 : coinRoll > 0.78 ? 220 : coinRoll > 0.45 ? 120 : 60;
-      user.coins += coinsWon;
-      spins.push({
-        kind: 'coins',
-        label: `+${coinsWon} Coins Jackpot`,
-        coinsWon,
-        isDuplicate: false,
-      });
+      const granted = grantRewardEntry(
+        user,
+        {
+          id: `sp_j_${Date.now()}_${i}`,
+          kind: 'coins',
+          label: `+${coinsWon} Coins Jackpot`,
+          rarity: coinsWon >= 400 ? 'Conqueror' : coinsWon >= 200 ? 'Epic' : 'Rare',
+          amount: coinsWon,
+        },
+        'Lucky Spin'
+      );
+      rewards.push(granted);
+      spins.push({ kind: 'coins', label: granted.label, coinsWon, isDuplicate: false });
     }
   }
 
   saveStore();
-  return { ok: true, user: toPublicProfile(user), spins, totalCost };
+  return { ok: true, user: toPublicProfile(user), spins, rewards, totalCost };
 }
 
 export interface MatchProgressDelta {
@@ -871,6 +1428,11 @@ export function recordMatchResult(params: {
         }
       }
       stored.coins += coinsEarned;
+      const rpGain = Math.round(
+        45 + kills * 18 + (params.won ? 90 : Math.max(0, 40 - placement * 0.5))
+      );
+      const curRp = computeRpLevel(stored).rpPoints;
+      stored.rpPoints = Math.min((MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL, curRp + rpGain);
     } else {
       newLevel = stored.level;
     }

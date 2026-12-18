@@ -40,6 +40,9 @@ import {
   EMOTE_CATALOG,
   GAME_MODE_VARIANTS,
   computeRankTier,
+  computeRpLevel,
+  countClaimableRpRewards,
+  LOBBY_THEMES,
   MATCH_MODES,
   PET_CATALOG,
   type EmoteId,
@@ -47,6 +50,7 @@ import {
   type GameSettings,
   type HimachalDistrict,
   type LobbyPartyState,
+  type LobbyThemeId,
   type MatchModeId,
   type PetId,
   type PlayerProfile,
@@ -83,8 +87,10 @@ interface LobbyHudProps {
   roomCode: string;
   isOnline: boolean;
   activeLobbyFocus: LobbyCameraFocus;
+  activeLobbyTheme?: LobbyThemeId;
   isRotatedPortrait?: boolean;
   onSelectLobbyFocus: (focus: LobbyCameraFocus) => void;
+  onCycleLobbyTheme?: () => void;
   onRotateLobby: (deltaX: number) => void;
   onLobbyTap: (clientX: number, clientY: number) => void;
   onLobbyHover?: (clientX: number, clientY: number) => 'none' | 'hero' | 'pet';
@@ -139,8 +145,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   roomCode,
   isOnline,
   activeLobbyFocus,
+  activeLobbyTheme = 'golden_waterfall',
   isRotatedPortrait = false,
   onSelectLobbyFocus,
+  onCycleLobbyTheme,
   onRotateLobby,
   onLobbyTap,
   onLobbyHover,
@@ -215,8 +223,9 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   const rankPts = user?.rankPoints ?? 1200;
   const rankTier = computeRankTier(rankPts);
   const activePetSpec = PET_CATALOG.find((p) => p.id === selectedPet);
-  const rpTier = Math.min(100, Math.max(1, user?.level ?? 1));
-  const rpPoints = rpTier * 100 + ((user?.xp ?? 0) % 100);
+  const rpProgress = computeRpLevel(user);
+  const rpTier = rpProgress.rpLevel;
+  const claimableRp = countClaimableRpRewards(user);
   const WeatherIcon =
     liveWeather.condition === 'storm'
       ? CloudLightning
@@ -425,10 +434,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             type="button"
             onClick={onOpenShop}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-400/80 bg-slate-950/95 px-1.5 py-1 text-[10.5px] font-black uppercase text-amber-300 shadow-lg hover:border-amber-300 hover:bg-slate-900 wide:px-2 wide:text-[11px]"
-            title="Royal Pass"
+            title="Royale Pass"
           >
             <Crown className="h-3 w-3 text-amber-400 wide:h-3.5 wide:w-3.5" />
-            <span className="font-mono tabular-nums">{rpPoints}</span>
+            <span className="font-mono tabular-nums">Lv.{rpTier}</span>
           </button>
 
           <PWAInstallButton compact />
@@ -612,15 +621,22 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               onClick={onOpenShop}
               className="flex w-full items-center justify-between bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 px-2 py-1 text-left text-slate-950 transition hover:brightness-105 desktop:py-1.5 compact:py-0.5"
             >
-              <div className="leading-tight">
-                <div className="font-display text-xs font-extrabold uppercase tracking-wider sm:text-sm">
-                  Prize Path
+              <div className="min-w-0 leading-tight">
+                <div className="font-display truncate text-xs font-extrabold uppercase tracking-wider sm:text-sm">
+                  Royale Pass
                 </div>
-                <div className="text-[8.5px] font-black uppercase text-slate-900/80">
-                  {user?.royalPassUnlocked ? 'Elite' : 'Free'} · T{rpTier}
+                <div className="text-[8.5px] font-black uppercase text-slate-900/80 tabular-nums">
+                  {user?.royalPassPlus ? 'Elite+' : user?.royalPassUnlocked ? 'Elite' : 'Free'} · Lv.{rpTier}
                 </div>
               </div>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-950" />
+              <div className="flex shrink-0 items-center gap-1">
+                {claimableRp > 0 && (
+                  <span className="rounded-sm bg-rose-600 px-1 text-[9px] font-black leading-[14px] text-white tabular-nums">
+                    {claimableRp > 99 ? '99' : claimableRp}
+                  </span>
+                )}
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-950" />
+              </div>
             </button>
 
             <div className="grid grid-cols-2 divide-x divide-slate-800 border-t border-amber-500/30 bg-slate-950/95">
@@ -696,6 +712,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               { id: 'hero', label: 'Hero' },
               { id: 'face', label: 'Close' },
               { id: 'weapon', label: 'Weapon' },
+              { id: 'car', label: 'Car' },
               { id: 'pet', label: 'Pet', disabled: selectedPet === 'none' },
               { id: 'wide', label: 'Wide' },
             ] as Array<{ id: LobbyCameraFocus; label: string; disabled?: boolean }>
@@ -812,67 +829,39 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 e.currentTarget.value = '';
               }}
             />
-            {glbAvatarState && (
-              <div className="hr-no-scrollbar hidden min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded border border-slate-700/90 bg-slate-950/92 px-1.5 py-0.5 text-[9.5px] font-bold text-slate-200 shadow wide:flex">
+            {glbAvatarState && glbAvatarState.sourceType === 'custom' && glbAvatarState.enabled && (
+              <div className="hidden items-center gap-1 rounded border border-slate-700/90 bg-slate-950/92 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 shadow wide:flex">
+                <span className="max-w-[90px] truncate">{glbAvatarState.sourceLabel}</span>
                 <button
                   type="button"
-                  onClick={() => glbInputRef.current?.click()}
-                  title="Upload your own rigged .glb character model"
-                  className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300 transition hover:bg-amber-500/35"
+                  onClick={onToggleGlbFlip}
+                  title="Rotate custom .glb 180°"
+                  className="rounded bg-slate-800 px-1 py-0.5 text-slate-200 hover:bg-slate-700"
                 >
-                  <Upload className="h-3 w-3 text-amber-400" />
-                  <span className="uppercase tracking-wider">
-                    {glbAvatarState.status === 'loading' ? 'Loading...' : 'Upload .GLB'}
-                  </span>
+                  <RotateCw className="h-2.5 w-2.5 text-sky-400" />
                 </button>
-                {glbAvatarState.enabled ? (
-                  <>
-                    <span
-                      className="hidden max-w-[92px] truncate text-[9px] text-emerald-300 sm:inline"
-                      title={
-                        glbAvatarState.clipNames.length > 0
-                          ? `Clips: ${glbAvatarState.clipNames.join(', ')}`
-                          : glbAvatarState.sourceLabel
-                      }
-                    >
-                      {glbAvatarState.sourceLabel}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onToggleGlbFlip}
-                      title="Rotate .glb character 180°"
-                      className="flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-200 transition hover:bg-slate-700"
-                    >
-                      <RotateCw className="h-2.5 w-2.5 text-sky-400" />
-                      <span>180°</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onUseBuiltinHero}
-                      title="Reset back to active creature GLB preset"
-                      className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300 transition hover:bg-slate-700 hover:text-amber-300"
-                    >
-                      Preset .GLB
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onUseSampleSoldierGlb}
-                    title={glbAvatarState.errorMessage || 'Load Creature .GLB 3D model'}
-                    className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-sky-300 transition hover:bg-slate-700"
-                  >
-                    Creature .GLB
-                  </button>
-                )}
-                {glbAvatarState.errorMessage &&
-                  (glbAvatarState.errorMessage.startsWith('Failed') ||
-                    glbAvatarState.errorMessage.startsWith('Invalid')) && (
-                    <span className="max-w-[140px] truncate text-[8.5px] text-rose-400">
-                      {glbAvatarState.errorMessage}
-                    </span>
-                  )}
+                <button
+                  type="button"
+                  onClick={onUseBuiltinHero}
+                  title="Switch back to sculpted operator"
+                  className="rounded bg-slate-800 px-1 py-0.5 text-slate-200 hover:text-amber-300"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
               </div>
+            )}
+            {onCycleLobbyTheme && (
+              <button
+                type="button"
+                onClick={onCycleLobbyTheme}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700/90 bg-slate-950/88 px-2 py-1 text-[9.5px] font-bold text-sky-300 shadow hover:border-amber-400 hover:text-amber-300"
+                title="Switch 3D Lobby Stage Theme"
+              >
+                <Palette className="h-3 w-3 shrink-0" />
+                <span className="hidden uppercase tracking-wider sm:inline">
+                  {LOBBY_THEMES.find((t) => t.id === activeLobbyTheme)?.label ?? 'Theme'}
+                </span>
+              </button>
             )}
             <div className="relative">
               {activeEmote && (() => {

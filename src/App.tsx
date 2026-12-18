@@ -32,6 +32,7 @@ import { ShopAndPassModal, type ShopTab } from './components/ShopAndPassModal.ts
 import { CrewModal, SeasonModal } from './components/CrewAndSeasonModals.tsx';
 import { LobbyInvitePopup } from './components/LobbyInvitePopup.tsx';
 import { MatchLoadingScreen } from './components/MatchLoadingScreen.tsx';
+import { BgmiXSuitShowcaseModal } from './components/BgmiXSuitShowcaseModal.tsx';
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
 import type { GlbAvatarState } from './game/glbCharacter.ts';
@@ -49,7 +50,11 @@ import {
   DEFAULT_EQUIPPED_ATTACHMENTS,
   DEFAULT_GAME_SETTINGS,
   DEFAULT_VEHICLE_SKIN,
+  LOBBY_THEMES,
+  VEHICLE_SKIN_CATALOG,
+  getCompatibleCreatureForGender,
   getMatchTierForLevel,
+  isFemaleCreature,
   normalizeEquippedSkins,
   normalizeGameSettings,
   xpForLevel,
@@ -63,6 +68,7 @@ import {
   type KillFeedItem,
   type LeaderboardEntry,
   type LobbyPartyState,
+  type LobbyThemeId,
   type LootNodeState,
   type MatchEndResult,
   type MatchModeId,
@@ -86,9 +92,11 @@ import {
   type LiveWeatherState,
 } from './shared/weather.ts';
 
-const DEFAULT_UNLOCKED_SKINS = ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map(
-  (s) => s.id
-);
+const DEFAULT_UNLOCKED_SKINS = [
+  ...ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id),
+  ...VEHICLE_SKIN_CATALOG.filter((v) => v.unlockSource === 'starter').map((v) => v.id),
+];
+const LOBBY_THEME_CACHE_KEY = 'himachal_royale_lobby_theme_v1';
 
 const INITIAL_HUD: HudSnapshot = {
   mapName: 'Himachal Pradesh',
@@ -307,25 +315,37 @@ export default function App() {
     normalizeEquippedSkins(user?.equippedSkins)
   );
   const [equippedVehicleSkins, setEquippedVehicleSkins] = useState<Record<string, string>>(() => {
+    const base: Record<string, string> = { coupe_rb: 'veh_azure_roadster' };
     if (user?.equippedVehicleSkins && Object.keys(user.equippedVehicleSkins).length > 0) {
-      return user.equippedVehicleSkins;
+      return { ...base, ...user.equippedVehicleSkins };
     }
     try {
       const raw = localStorage.getItem(VEHICLE_SKINS_CACHE_KEY);
-      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      return raw ? { ...base, ...(JSON.parse(raw) as Record<string, string>) } : base;
     } catch {
-      return {};
+      return base;
     }
   });
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>(
     () => user?.preferredWeapon ?? 'm416lite'
   );
   const [selectedPet, setSelectedPet] = useState<PetId>(
-    () => user?.equippedPet ?? 'snow_leopard'
+    () => user?.equippedPet ?? 'bastet_cat'
   );
   const [selectedPetVariant, setSelectedPetVariant] = useState<PetVariantId>(
-    () => user?.equippedPetVariant ?? 'snow'
+    () => user?.equippedPetVariant ?? 'default'
   );
+  const [lobbyTheme, setLobbyTheme] = useState<LobbyThemeId>(() => {
+    try {
+      const raw = localStorage.getItem(LOBBY_THEME_CACHE_KEY) as LobbyThemeId | null;
+      if (raw && LOBBY_THEMES.some((t) => t.id === raw)) return raw;
+    } catch {
+      // ignore
+    }
+    return 'golden_waterfall';
+  });
+  const [xsuitShowcaseOpen, setXsuitShowcaseOpen] = useState(false);
+  const [xsuitShowcaseInitialId, setXsuitShowcaseInitialId] = useState<string | undefined>(undefined);
   const [faceDataUrl, setFaceDataUrl] = useState<string | undefined>(() => {
     try {
       return localStorage.getItem(FACE_CACHE_KEY) ?? undefined;
@@ -340,11 +360,11 @@ export default function App() {
   const [lobbyFocus, setLobbyFocus] = useState<LobbyCameraFocus>('hero');
   const [glbAvatarState, setGlbAvatarState] = useState<GlbAvatarState>({
     enabled: false,
-    sourceType: 'sample',
-    sourceLabel: 'Soldier.glb',
-    status: 'loading',
+    sourceType: 'builtin',
+    sourceLabel: 'Sculpted Operator',
+    status: 'idle',
     clipNames: [],
-    flip180: true,
+    flip180: false,
   });
   const [renderError, setRenderError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
@@ -631,11 +651,45 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    engineRef.current?.setPausedForOverlay(shopModalOpen);
+    return () => {
+      engineRef.current?.setPausedForOverlay(false);
+    };
+  }, [shopModalOpen]);
+
+  useEffect(() => {
+    engineRef.current?.setLobbyTheme(lobbyTheme);
+    try {
+      localStorage.setItem(LOBBY_THEME_CACHE_KEY, lobbyTheme);
+    } catch {
+      // ignore
+    }
+  }, [lobbyTheme]);
+
+  const handleCycleLobbyTheme = useCallback(() => {
+    setLobbyTheme((cur) => {
+      const idx = LOBBY_THEMES.findIndex((t) => t.id === cur);
+      return LOBBY_THEMES[(idx + 1) % LOBBY_THEMES.length].id;
+    });
+  }, []);
+
+  const resetLobbyShowcaseView = useCallback(() => {
+    engineRef.current?.previewGarageVehicle(null);
+    engineRef.current?.setLobbyPreviewOverrides(null);
+    engineRef.current?.setLobbyStageMode('lobby');
+    engineRef.current?.setLobbyDrawerOffset(0);
+    engineRef.current?.setLobbyZoomFactor(1);
+    engineRef.current?.setLobbyCameraFocus('hero');
+    setLobbyFocus('hero');
+  }, []);
+
+  useEffect(() => {
     engineRef.current?.setLobbyStage(screenMode === 'title' ? entryStage : 'lobby');
     if (screenMode === 'title' && entryStage === 'lobby') {
+      engineRef.current?.setLobbyTheme(lobbyTheme);
       setLobbyFocus('hero');
     }
-  }, [entryStage, screenMode]);
+  }, [entryStage, screenMode, lobbyTheme]);
 
   useEffect(() => {
     if (screenMode !== 'title' || entryStage !== 'lobby') return;
@@ -1110,10 +1164,15 @@ export default function App() {
       xp: 0,
       xpIntoLevel: 0,
       xpForNextLevel: xpForLevel(1),
-      coins: 0,
+      coins: 1200,
       royalPassUnlocked: false,
+      classicCrateCoupons: 2,
+      premiumCrateCoupons: 1,
+      rpPointCards: 2,
+      xpCards: 1,
       unlockedSkins: DEFAULT_UNLOCKED_SKINS,
       equippedSkins,
+      equippedVehicleSkins,
       ownedSkins: ['default', 'kullu_topi', 'snow_leopard', 'shimla_crimson', 'kangra_obsidian'],
       equippedSkin: selectedSkin,
       creatureId: selectedCreature,
@@ -1241,22 +1300,69 @@ export default function App() {
   };
 
   const handleEquipSlotSkin = (category: SkinCategory, skinId: string) => {
-    const next: EquippedSkins = { ...equippedSkins, [category]: skinId };
+    const clearXsuit = category === 'outfit' && Boolean(equippedSkins.xsuit && equippedSkins.xsuit !== 'xsuit_none');
+    const skinPatch: Partial<EquippedSkins> = {
+      [category]: skinId,
+      ...(clearXsuit ? { xsuit: 'xsuit_none' } : {}),
+    };
+    const next: EquippedSkins = { ...equippedSkins, ...skinPatch };
     setEquippedSkins(next);
-    if (user) {
-      setUser({ ...user, equippedSkins: next });
+
+    const skinSpec = ALL_SKIN_CATALOG.find((s) => s.id === skinId);
+    const shouldSwitchGender =
+      (category === 'outfit' || (category === 'xsuit' && Boolean(skinSpec?.linkedCreatureId))) &&
+      (skinSpec?.gender === 'female' || skinSpec?.gender === 'male' || Boolean(skinSpec?.linkedCreatureId));
+    let nextCreature = selectedCreature;
+    let nextLastMale = user?.lastMaleCreatureId;
+    let nextLastFemale = user?.lastFemaleCreatureId;
+
+    if (shouldSwitchGender) {
+      if (isFemaleCreature(selectedCreature)) nextLastFemale = selectedCreature;
+      else nextLastMale = selectedCreature;
+      if (category === 'xsuit' && skinSpec?.linkedCreatureId) {
+        nextCreature = skinSpec.linkedCreatureId;
+      } else {
+        nextCreature = getCompatibleCreatureForGender(
+          selectedCreature,
+          skinSpec?.gender,
+          skinSpec?.linkedCreatureId,
+          nextLastMale,
+          nextLastFemale
+        );
+      }
+      if (nextCreature !== selectedCreature) {
+        setSelectedCreature(nextCreature);
+      }
     }
-    syncCustomization({ equippedSkins: { [category]: skinId } });
+
+    if (user) {
+      setUser({
+        ...user,
+        equippedSkins: next,
+        creatureId: nextCreature,
+        lastMaleCreatureId: nextLastMale,
+        lastFemaleCreatureId: nextLastFemale,
+      });
+    }
+    syncCustomization({
+      equippedSkins: skinPatch,
+      ...(nextCreature !== selectedCreature ? { creatureId: nextCreature } : {}),
+    });
   };
 
   const handleEquipVehicleSkin = (kind: VehicleKind, skinId: string) => {
-    const next = { ...equippedVehicleSkins, [kind]: skinId };
+    const patch: Record<string, string> = { [kind]: skinId };
+    if (kind === 'uaz_closed' || kind === 'uaz') {
+      patch.uaz_closed = skinId;
+      patch.uaz = skinId;
+    }
+    const next = { ...equippedVehicleSkins, ...patch };
     setEquippedVehicleSkins(next);
     if (user) {
       setUser({ ...user, equippedVehicleSkins: next });
     }
     engineRef.current?.previewGarageVehicle(kind, skinId);
-    syncCustomization({ equippedVehicleSkins: { [kind]: skinId } });
+    syncCustomization({ equippedVehicleSkins: patch });
   };
 
   const handleEquipEmoteWheel = (emotes: EmoteId[]) => {
@@ -2542,7 +2648,7 @@ export default function App() {
         />
       )}
 
-      {screenMode === 'title' && entryStage === 'lobby' && (
+      {screenMode === 'title' && entryStage === 'lobby' && !armoryModalOpen && !xsuitShowcaseOpen && (
         <LobbyHud
           user={user}
           settings={settings}
@@ -2557,11 +2663,13 @@ export default function App() {
           roomCode={roomCode}
           isOnline={isOnline}
           activeLobbyFocus={lobbyFocus}
+          activeLobbyTheme={lobbyTheme}
           isRotatedPortrait={isRotatedPortrait}
           onSelectLobbyFocus={(focus) => {
             setLobbyFocus(focus);
             engineRef.current?.setLobbyCameraFocus(focus);
           }}
+          onCycleLobbyTheme={handleCycleLobbyTheme}
           onRotateLobby={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
           onLobbyTap={(x, y) => {
             const res = engineRef.current?.handleLobbyTap(x, y);
@@ -2589,10 +2697,8 @@ export default function App() {
             setArmoryModalOpen(true);
           }}
           onOpenXSuits={() => {
-            setLobbyFocus('hero');
-            engineRef.current?.setLobbyCameraFocus('hero');
-            setArmoryTab('xsuits');
-            setArmoryModalOpen(true);
+            setXsuitShowcaseInitialId(undefined);
+            setXsuitShowcaseOpen(true);
           }}
           onOpenGarage={() => {
             setArmoryTab('garage');
@@ -2643,7 +2749,7 @@ export default function App() {
             void engineRef.current?.uploadCustomGlbFile(file);
           }}
           onUseSampleSoldierGlb={() => {
-            engineRef.current?.useBuiltinOperatorAvatar();
+            void engineRef.current?.loadSampleSoldierGlb();
           }}
           onUseBuiltinHero={() => {
             engineRef.current?.useBuiltinOperatorAvatar();
@@ -3196,6 +3302,15 @@ export default function App() {
               xpForNextLevel: xpForLevel(1),
               coins: 1200,
               royalPassUnlocked: false,
+              rpPoints: 0,
+              claimedFreeRpLevels: [],
+              claimedEliteRpLevels: [],
+              claimedRpMissions: [],
+              classicCrateCoupons: 1,
+              premiumCrateCoupons: 0,
+              rpPointCards: 1,
+              xpCards: 0,
+              cratesOpened: 0,
               unlockedSkins: DEFAULT_UNLOCKED_SKINS,
               equippedSkins,
               equippedVehicleSkins: { thar: DEFAULT_VEHICLE_SKIN, ...equippedVehicleSkins },
@@ -3212,8 +3327,20 @@ export default function App() {
           }
           authToken={authToken}
           initialTab={shopTab}
-          onUpdateUser={(next) => setUser(next)}
+          isRotatedPortrait={isRotatedPortrait}
+          onUpdateUser={(next) => {
+            setUser(next);
+            if (next.equippedSkins) {
+              setEquippedSkins(normalizeEquippedSkins(next.equippedSkins));
+            }
+          }}
           onEquipSlotSkin={handleEquipSlotSkin}
+          onEquipVehicleSkin={handleEquipVehicleSkin}
+          onOpenInventory={() => {
+            setShopModalOpen(false);
+            setArmoryTab('skins');
+            setArmoryModalOpen(true);
+          }}
           onOpenGarage={() => {
             setShopModalOpen(false);
             setArmoryTab('garage');
@@ -3364,13 +3491,54 @@ export default function App() {
         selectedZone={selectedZone}
         faceDataUrl={faceDataUrl}
         isRotatedPortrait={isRotatedPortrait}
+        lobbyTheme={lobbyTheme}
+        glbAvatarState={glbAvatarState}
         onRotateHero={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
         onPreviewVehicle={handlePreviewGarageVehicle}
         onEquipVehicleSkin={handleEquipVehicleSkin}
+        onSetLobbyParkedVehicle={(kind, skinId) =>
+          engineRef.current?.setLobbyParkedVehicle(kind, skinId)
+        }
         onPlayEmote={(emoteId) => engineRef.current?.playEmote(emoteId)}
         onEquipEmoteWheel={handleEquipEmoteWheel}
-        onClose={() => {
+        onCycleLobbyTheme={handleCycleLobbyTheme}
+        onSetLobbyStageMode={(m) => engineRef.current?.setLobbyStageMode(m)}
+        onSetLobbyDrawerOffset={(o) => engineRef.current?.setLobbyDrawerOffset(o)}
+        onSetLobbyZoomFactor={(z) => engineRef.current?.setLobbyZoomFactor(z)}
+        onSetLobbyCameraFocus={(f) => {
+          setLobbyFocus(f);
+          engineRef.current?.setLobbyCameraFocus(f);
+        }}
+        onSetLobbyDisplayFlags={(fl) => engineRef.current?.setLobbyDisplayFlags(fl)}
+        onSetLobbyPreviewOverrides={(pv) => engineRef.current?.setLobbyPreviewOverrides(pv)}
+        onTriggerXSuitBurst={(k) => engineRef.current?.triggerXSuitVfxBurst(k)}
+        onSetPetAction={(act) => engineRef.current?.setLobbyPetAction(act)}
+        onOpenXSuitShowcase={(xsId) => {
           handlePreviewGarageVehicle(null);
+          setArmoryModalOpen(false);
+          setXsuitShowcaseInitialId(xsId);
+          setXsuitShowcaseOpen(true);
+        }}
+        onOpenShopTab={(tab) => {
+          resetLobbyShowcaseView();
+          setArmoryModalOpen(false);
+          setShopTab(tab);
+          setShopModalOpen(true);
+        }}
+        onUploadGlbFile={(file) => {
+          void engineRef.current?.uploadCustomGlbFile(file);
+        }}
+        onUseSampleSoldierGlb={() => {
+          void engineRef.current?.loadSampleSoldierGlb();
+        }}
+        onUseBuiltinHero={() => {
+          engineRef.current?.useBuiltinOperatorAvatar();
+        }}
+        onToggleGlbFlip={() => {
+          engineRef.current?.toggleGlbFlip();
+        }}
+        onClose={() => {
+          resetLobbyShowcaseView();
           setArmoryModalOpen(false);
         }}
         onSelectZone={setSelectedZone}
@@ -3429,6 +3597,28 @@ export default function App() {
         }}
         onUpdateFace={handleUpdateFace}
         onRenamePlayer={handleRenamePlayer}
+      />
+
+      <BgmiXSuitShowcaseModal
+        open={xsuitShowcaseOpen}
+        initialXSuitId={xsuitShowcaseInitialId}
+        user={user}
+        authToken={authToken}
+        equippedSkins={equippedSkins}
+        isRotatedPortrait={isRotatedPortrait}
+        onUpdateUser={(next) => setUser(next)}
+        onEquipSlotSkin={handleEquipSlotSkin}
+        onPlayEmote={(emoteId) => engineRef.current?.playEmote(emoteId)}
+        onRotateHero={(dx) => engineRef.current?.rotateLobbyYaw(dx)}
+        onSetLobbyStageMode={(m) => engineRef.current?.setLobbyStageMode(m)}
+        onSetLobbyDrawerOffset={(o) => engineRef.current?.setLobbyDrawerOffset(o)}
+        onSetLobbyZoomFactor={(z) => engineRef.current?.setLobbyZoomFactor(z)}
+        onSetLobbyPreviewOverrides={(pv) => engineRef.current?.setLobbyPreviewOverrides(pv)}
+        onTriggerXSuitBurst={(k) => engineRef.current?.triggerXSuitVfxBurst(k)}
+        onClose={() => {
+          resetLobbyShowcaseView();
+          setXsuitShowcaseOpen(false);
+        }}
       />
 
       <BgmiSettingsModal

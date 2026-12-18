@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import type { HudSnapshot } from '../game/GameEngine.ts';
+import { BgmiInventoryModal, type BgmiInventoryModalProps } from './BgmiInventoryModal.tsx';
 import {
   ALL_SKIN_CATALOG,
   ALL_WEAPON_IDS,
@@ -51,6 +52,7 @@ import {
   WEAPON_SPECS,
   XSUIT_CATALOG,
   computeRankTier,
+  isFemaleCreature,
   type ControlLayoutItem,
   type CreatureId,
   type EmoteId,
@@ -70,6 +72,7 @@ import {
   type WeaponId,
 } from '../shared/types.ts';
 import { CreaturePortraitIcon, EmoteIcon, PetPortraitIcon, SkinItemIcon } from './GameItemIcons.tsx';
+import { RewardThumb } from './RewardThumb.tsx';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
 
 interface AuthProvidersStatus {
@@ -526,7 +529,12 @@ export type ArmoryTabId =
   | 'operators'
   | 'pets'
   | 'emotes'
+  | 'supplies'
   | 'face';
+
+export const ArmoryModal: React.FC<BgmiInventoryModalProps> = (props) => (
+  <BgmiInventoryModal {...props} />
+);
 
 interface ArmoryModalProps {
   open: boolean;
@@ -603,7 +611,7 @@ const RARITY_STYLES: Record<string, { border: string; accent: string; text: stri
   },
 };
 
-export const ArmoryModal: React.FC<ArmoryModalProps> = ({
+const _LegacyArmoryModal: React.FC<ArmoryModalProps> = ({
   open,
   initialTab,
   user,
@@ -635,6 +643,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 }) => {
   const [tab, setTab] = useState<ArmoryTabId>(initialTab ?? 'skins');
   const [skinCategory, setSkinCategory] = useState<SkinCategory>('outfit');
+  const [outfitGenderFilter, setOutfitGenderFilter] = useState<'all' | 'female' | 'male'>('all');
   const [garageVehicle, setGarageVehicle] = useState<VehicleKind>('thar');
   const [charFilter, setCharFilter] = useState<'all' | 'woman' | 'man' | 'girl' | 'boy'>('all');
   const [renameDraft, setRenameDraft] = useState(user?.name ?? '');
@@ -672,6 +681,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   const unlockedSet = new Set([
     ...ALL_SKIN_CATALOG.filter((s) => s.unlockSource === 'starter').map((s) => s.id),
+    ...VEHICLE_SKIN_CATALOG.filter((v) => v.unlockSource === 'starter').map((v) => v.id),
     ...(user?.unlockedSkins ?? []),
   ]);
   const activeCreatureSpec = CREATURE_CATALOG.find((c) => c.id === selectedCreature) ?? CREATURE_CATALOG[0];
@@ -1087,11 +1097,69 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   })}
                 </div>
 
+                {skinCategory === 'outfit' && (
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'All Outfits' },
+                        { id: 'female', label: 'Girl / Woman' },
+                        { id: 'male', label: 'Man / Boy' },
+                      ] as const
+                    ).map((gf) => (
+                      <button
+                        key={gf.id}
+                        type="button"
+                        onClick={() => setOutfitGenderFilter(gf.id)}
+                        className={`rounded border px-2 py-0.5 text-[9.5px] font-extrabold uppercase transition ${
+                          outfitGenderFilter === gf.id
+                            ? 'border-amber-300 bg-amber-400/20 text-amber-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {gf.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
-                  {ALL_SKIN_CATALOG.filter((s) => s.category === skinCategory).map((skin) => {
+                  {ALL_SKIN_CATALOG.filter((s) => {
+                    if (s.category !== skinCategory) return false;
+                    if (skinCategory === 'outfit' && outfitGenderFilter !== 'all') {
+                      return s.gender === outfitGenderFilter || !s.gender || s.gender === 'unisex';
+                    }
+                    return true;
+                  }).map((skin) => {
                     const unlocked = unlockedSet.has(skin.id);
                     const equipped = equippedSkins[skin.category] === skin.id;
                     const rar = RARITY_STYLES[skin.rarity] ?? RARITY_STYLES.Common;
+                    const curFemale = isFemaleCreature(selectedCreature);
+                    const switchesGender =
+                      skin.category === 'outfit' &&
+                      unlocked &&
+                      ((skin.gender === 'female' && !curFemale) ||
+                        (skin.gender === 'male' && curFemale));
+                    const genderLabel =
+                      skin.gender === 'female'
+                        ? 'Female'
+                        : skin.gender === 'male'
+                        ? 'Male'
+                        : skin.category === 'outfit'
+                        ? 'Unisex'
+                        : null;
+                    const sourceLabel = unlocked
+                      ? null
+                      : skin.unlockSource === 'pass'
+                      ? `RP Lv.${skin.unlockLevel ?? 1}`
+                      : skin.unlockSource === 'level'
+                      ? `Lv.${skin.unlockLevel ?? 1}`
+                      : skin.unlockSource === 'rp_shop'
+                      ? 'RP Shop'
+                      : skin.unlockSource === 'crate'
+                      ? 'Crate'
+                      : skin.unlockSource === 'spin'
+                      ? 'Spin'
+                      : null;
                     return (
                       <button
                         key={skin.id}
@@ -1107,11 +1175,18 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         }`}
                       >
                         <span className={`absolute inset-x-0 top-0 h-1 ${rar.accent}`} />
+                        {genderLabel && (
+                          <span className="absolute left-1.5 top-2 z-10 rounded-sm bg-black/75 px-1 text-[7.5px] font-extrabold uppercase text-slate-200">
+                            {genderLabel}
+                          </span>
+                        )}
                         <div className="mt-1 flex items-center justify-center">
-                          <SkinItemIcon
-                            skin={skin}
-                            weaponId={selectedWeapon}
-                            className={skin.category === 'gun' ? 'h-12 w-full' : 'h-14 w-14'}
+                          <RewardThumb
+                            kind="skin"
+                            skinId={skin.id}
+                            rarity={skin.rarity}
+                            alt={skin.name}
+                            className={skin.category === 'gun' ? 'h-14 w-full' : 'h-16 w-16'}
                           />
                         </div>
                         <div className="mt-1.5 flex items-center justify-between gap-1">
@@ -1124,9 +1199,12 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             <Lock className="h-3 w-3 shrink-0 text-slate-400" />
                           ) : null}
                         </div>
-                        <div className={`text-[8.5px] font-black uppercase ${rar.text}`}>
+                        <div className={`truncate text-[8.5px] font-black uppercase ${rar.text}`}>
                           {skin.rarity}
-                          {!unlocked && skin.unlockSource === 'level' ? ` · Lv.${skin.unlockLevel}` : ''}
+                          {sourceLabel ? ` · ${sourceLabel}` : ''}
+                          {switchesGender
+                            ? ` · Switches to ${skin.gender === 'female' ? 'Girl' : 'Man'}`
+                            : ''}
                         </div>
                       </button>
                     );
@@ -1163,7 +1241,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
-                          <SkinItemIcon skinId={xs.id} category="xsuit" className="h-12 w-12 shrink-0" />
+                          {xs.id === 'xsuit_none' ? (
+                            <SkinItemIcon skinId={xs.id} category="xsuit" className="h-12 w-12 shrink-0" />
+                          ) : (
+                            <RewardThumb kind="skin" skinId={xs.id} rarity={xs.rarity} className="h-14 w-14 shrink-0" />
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
                               <span className="truncate text-xs font-black text-white">{xs.name}</span>
@@ -1223,34 +1305,57 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   {VEHICLE_SKIN_CATALOG.map((vs) => {
                     const currentSkin = equippedVehicleSkins[garageVehicle] ?? DEFAULT_VEHICLE_SKIN;
                     const active = currentSkin === vs.id;
+                    const owned = vs.unlockSource === 'starter' || unlockedSet.has(vs.id) || active;
                     const rar = RARITY_STYLES[vs.rarity] ?? RARITY_STYLES.Common;
+                    const lockHint =
+                      vs.unlockSource === 'pass'
+                        ? 'Royale Pass'
+                        : vs.unlockSource === 'crate'
+                        ? 'Crate'
+                        : vs.unlockSource === 'rp_shop'
+                        ? 'RP Shop'
+                        : vs.unlockSource === 'spin'
+                        ? 'Lucky Spin'
+                        : 'Locked';
                     return (
                       <button
                         key={vs.id}
                         type="button"
+                        disabled={!owned}
                         onClick={() => {
+                          if (!owned) return;
                           onEquipVehicleSkin?.(garageVehicle, vs.id);
                           onPreviewVehicle?.(garageVehicle, vs.id);
                         }}
-                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2.5 text-left transition ${
+                        className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-2 text-left transition ${
                           active
                             ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
-                            : `${rar.border} bg-slate-900/90 hover:border-amber-300`
+                            : owned
+                            ? `${rar.border} bg-slate-900/90 hover:border-amber-300`
+                            : 'cursor-not-allowed border-slate-800 bg-slate-950/60 opacity-55'
                         }`}
                       >
                         <span className={`absolute inset-x-0 top-0 h-1 ${rar.accent}`} />
                         <div className="mt-1 flex items-center gap-2">
-                          <span
-                            className="h-7 w-7 shrink-0 rounded-md border border-white/25 shadow-inner"
-                            style={{ backgroundColor: vs.cssColor }}
-                          />
+                          <div className="h-10 w-12 shrink-0 rounded border border-white/15 bg-slate-950/85 p-0.5">
+                            <RewardThumb
+                              kind="vehicle_skin"
+                              vehicleSkinId={vs.id}
+                              vehicleKind={vs.preferredVehicleKind ?? garageVehicle}
+                              rarity={vs.rarity}
+                            />
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[10.5px] font-extrabold text-white">{vs.name}</div>
-                            <div className={`text-[8.5px] font-black uppercase ${rar.text}`}>
-                              {vs.rarity} · Clearcoat {Math.round((vs.clearcoat ?? 0.45) * 100)}%
+                            <div className={`truncate text-[8.5px] font-black uppercase ${rar.text}`}>
+                              {vs.rarity} · {owned ? `Clearcoat ${Math.round((vs.clearcoat ?? 0.45) * 100)}%` : lockHint}
                             </div>
                           </div>
-                          {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                          {active ? (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          ) : !owned ? (
+                            <Lock className="h-3 w-3 shrink-0 text-slate-400" />
+                          ) : null}
                         </div>
                       </button>
                     );

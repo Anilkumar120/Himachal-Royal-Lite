@@ -2875,127 +2875,356 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* Backpack & Optics Drawer Modal */}
-      {bagOpen && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="hr-modal-backdrop pointer-events-auto z-40 bg-slate-950/80"
-        >
-          <div className="hr-modal-panel flex max-h-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 p-3 shadow-2xl desktop:p-4">
-            <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 pb-2 desktop:mb-3">
-              <div className="flex min-w-0 items-center gap-2 text-xs font-black uppercase text-amber-300 wide:text-sm">
-                <Backpack className="h-4 w-4 shrink-0" />
-                <span className="truncate">Tactical Backpack (Lv.{hud.bagLevel})</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBagOpen(false)}
-                className="shrink-0 rounded bg-slate-800 px-2 py-1 text-xs font-bold text-slate-300 hover:text-white"
-              >
-                Close
-              </button>
+      {/* BGMI-Style In-Match Backpack, Weapons & Gear Overlay */}
+      {bagOpen && (() => {
+        const maxWeight = 150 + Math.min(3, Math.max(0, hud.bagLevel)) * 150;
+        const usedWeight = Math.min(
+          maxWeight,
+          Math.round(
+            hud.reserveAmmo * 0.55 +
+              hud.medkits * 20 +
+              hud.firstAids * 10 +
+              hud.bandages * 2 +
+              hud.coolDrinks * 4 +
+              hud.painkillers * 10 +
+              (hud.fragCount + hud.smokeCount + hud.molotovCount) * 14 +
+              hud.jerryCans * 20 +
+              hud.repairKits * 12
+          )
+        );
+        const slotCards: Array<{ slot: ActiveWeaponSlot; weaponId: WeaponId | null; label: string }> = [
+          { slot: 1, weaponId: hud.weaponSlots.slot1, label: 'SLOT 1' },
+          { slot: 2, weaponId: hud.weaponSlots.slot2, label: 'SLOT 2' },
+          { slot: 3, weaponId: hud.weaponSlots.slot3, label: 'SIDEARM' },
+        ];
+        const activeWeaponSpec = WEAPON_SPECS[hud.weapon];
+        const ammoLabel = activeWeaponSpec?.caliber ?? '5.56mm';
+        const bagRows: Array<{
+          key: string;
+          label: string;
+          count: number;
+          iconKind: LootKind;
+          onClick?: () => void;
+        }> = [
+          ...(hud.reserveAmmo > 0
+            ? [{ key: 'ammo', label: ammoLabel, count: hud.reserveAmmo, iconKind: 'ammo' as LootKind }]
+            : []),
+          ...(hud.fragCount > 0
+            ? [
+                {
+                  key: 'frag',
+                  label: 'Frag Grenade',
+                  count: hud.fragCount,
+                  iconKind: 'frag' as LootKind,
+                  onClick: () => {
+                    onThrowGrenade('frag');
+                    setBagOpen(false);
+                  },
+                },
+              ]
+            : []),
+          ...(hud.smokeCount > 0
+            ? [
+                {
+                  key: 'smoke',
+                  label: 'Smoke Grenade',
+                  count: hud.smokeCount,
+                  iconKind: 'smoke' as LootKind,
+                  onClick: () => {
+                    onThrowGrenade('smoke');
+                    setBagOpen(false);
+                  },
+                },
+              ]
+            : []),
+          ...(hud.molotovCount > 0
+            ? [
+                {
+                  key: 'molotov',
+                  label: 'Molotov Cocktail',
+                  count: hud.molotovCount,
+                  iconKind: 'molotov' as LootKind,
+                  onClick: () => {
+                    onThrowGrenade('molotov');
+                    setBagOpen(false);
+                  },
+                },
+              ]
+            : []),
+          ...(hud.medkits > 0
+            ? [
+                {
+                  key: 'medkit',
+                  label: 'Med Kit',
+                  count: hud.medkits,
+                  iconKind: 'medkit' as LootKind,
+                  onClick: () => onUseConsumable('medkit'),
+                },
+              ]
+            : []),
+          ...(hud.firstAids > 0
+            ? [
+                {
+                  key: 'firstaid',
+                  label: 'First Aid Kit',
+                  count: hud.firstAids,
+                  iconKind: 'firstaid' as LootKind,
+                  onClick: () => onUseConsumable('firstaid'),
+                },
+              ]
+            : []),
+          ...(hud.bandages > 0
+            ? [
+                {
+                  key: 'bandage',
+                  label: 'Bandage',
+                  count: hud.bandages,
+                  iconKind: 'bandage' as LootKind,
+                  onClick: () => onUseConsumable('bandage'),
+                },
+              ]
+            : []),
+          ...(hud.painkillers > 0
+            ? [
+                {
+                  key: 'painkiller',
+                  label: 'Painkiller',
+                  count: hud.painkillers,
+                  iconKind: 'painkiller' as LootKind,
+                  onClick: () => onUseConsumable('painkiller'),
+                },
+              ]
+            : []),
+          ...(hud.coolDrinks > 0
+            ? [
+                {
+                  key: 'cooldrink',
+                  label: 'Energy Drink',
+                  count: hud.coolDrinks,
+                  iconKind: 'cooldrink' as LootKind,
+                  onClick: () => onUseConsumable('cooldrink'),
+                },
+              ]
+            : []),
+        ];
+
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto fixed inset-0 z-40 flex h-full w-full justify-end"
+          >
+            {/* Click-outside left stage area */}
+            <button
+              type="button"
+              aria-label="Close Backpack"
+              onClick={() => setBagOpen(false)}
+              className="h-full min-w-0 flex-1 bg-transparent"
+            />
+
+            {/* Left vertical Helmet / Vest / Bag durability strip */}
+            <div className="flex shrink-0 flex-col items-center gap-2 pt-3 pr-2">
+              {[
+                {
+                  id: 'helm',
+                  lv: hud.helmetLevel,
+                  kind: (hud.helmetLevel >= 3 ? 'helmet3' : hud.helmetLevel === 2 ? 'helmet2' : 'helmet1') as LootKind,
+                  pct: Math.min(100, Math.round((hud.helmetHp / Math.max(1, hud.helmetLevel * 80 || 80)) * 100)),
+                },
+                {
+                  id: 'vest',
+                  lv: hud.vestLevel,
+                  kind: (hud.vestLevel >= 3 ? 'vest3' : hud.vestLevel === 2 ? 'vest2' : 'vest1') as LootKind,
+                  pct: Math.min(100, Math.round((hud.armor / 100) * 100)),
+                },
+                {
+                  id: 'bag',
+                  lv: hud.bagLevel,
+                  kind: (hud.bagLevel >= 3 ? 'bag3' : hud.bagLevel === 2 ? 'bag2' : 'bag1') as LootKind,
+                  pct: Math.min(100, Math.round((usedWeight / Math.max(1, maxWeight)) * 100)),
+                },
+              ].map((g) => (
+                <div
+                  key={g.id}
+                  className={`relative flex h-12 w-12 flex-col items-center justify-center rounded-[2px] border bg-[#0f141e]/86 ${
+                    g.lv > 0 ? 'border-white/25' : 'border-white/10 opacity-45'
+                  }`}
+                >
+                  <MatchItemIcon kind={g.kind} className="h-8 w-8" />
+                  <span className="absolute -left-1.5 -top-1 rounded-[2px] bg-[#1e2636] px-1 text-[8px] font-black text-amber-300 border border-white/15">
+                    L{g.lv}
+                  </span>
+                  <div className="absolute inset-x-1 bottom-0.5 h-1 overflow-hidden rounded-full bg-black/70">
+                    <div
+                      className={`h-full ${g.id === 'bag' ? 'bg-amber-400' : 'bg-emerald-400'}`}
+                      style={{ width: `${g.lv > 0 ? g.pct : 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
 
-            <div className="hr-scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto text-xs desktop:space-y-3">
-              <div className="grid grid-cols-3 gap-1.5 desktop:gap-2">
-                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-                  <MatchItemIcon
-                    kind={hud.bagLevel >= 3 ? 'bag3' : hud.bagLevel === 2 ? 'bag2' : 'bag1'}
-                    className="h-7 w-7 shrink-0"
-                  />
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Bag</div>
-                    <div className="font-mono font-black text-amber-300">Lv.{hud.bagLevel}</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-                  <MatchItemIcon
-                    kind={hud.vestLevel >= 3 ? 'vest3' : hud.vestLevel === 2 ? 'vest2' : 'vest1'}
-                    className="h-7 w-7 shrink-0"
-                  />
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Vest L{hud.vestLevel}</div>
-                    <div className="font-mono font-black text-sky-300">{hud.armor}</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-                  <MatchItemIcon
-                    kind={hud.helmetLevel >= 3 ? 'helmet3' : hud.helmetLevel === 2 ? 'helmet2' : 'helmet1'}
-                    className="h-7 w-7 shrink-0"
-                  />
-                  <div>
-                    <div className="text-[9px] uppercase text-slate-400">Helm L{hud.helmetLevel}</div>
-                    <div className="font-mono font-black text-amber-200">{hud.helmetHp}</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-5 gap-1.5">
-                {(
-                  [
-                    { kind: 'medkit', count: hud.medkits },
-                    { kind: 'firstaid', count: hud.firstAids },
-                    { kind: 'bandage', count: hud.bandages },
-                    { kind: 'cooldrink', count: hud.coolDrinks },
-                    { kind: 'painkiller', count: hud.painkillers },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.kind}
-                    type="button"
-                    disabled={item.count <= 0}
-                    onClick={() => onUseConsumable(item.kind)}
-                    className={`flex flex-col items-center justify-center rounded-lg border p-1.5 ${
-                      item.count > 0
-                        ? 'border-slate-700 bg-slate-950 hover:border-amber-400'
-                        : 'border-slate-800/60 bg-slate-950/40 opacity-40'
-                    }`}
-                  >
-                    <MatchItemIcon kind={item.kind} className="h-6 w-6" />
-                    <span className="mt-0.5 font-mono text-[10px] font-black text-white">
-                      {item.count}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <div>
-                <div className="mb-1.5 text-[11px] font-black uppercase text-sky-300">
-                  Optics
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {SCOPE_MAGNIFICATIONS.map((sc) => (
+            {/* Center Dark Weapon Slots & Attachments Column */}
+            <div className="flex h-full w-[38%] max-w-[330px] min-w-[205px] shrink-0 flex-col border-l border-white/15 bg-[rgba(16,20,28,0.92)] text-white">
+              <div className="hr-scroll-thin min-h-0 flex-1 space-y-1.5 overflow-y-auto p-1.5">
+                {slotCards.map(({ slot, weaponId, label }) => {
+                  const spec = weaponId ? WEAPON_SPECS[weaponId] : null;
+                  const isEq = hud.activeSlot === slot && Boolean(weaponId);
+                  return (
                     <button
-                      key={sc.id}
+                      key={slot}
                       type="button"
-                      onClick={() => onSelectScope(sc.id)}
-                      className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-black uppercase ${
-                        hud.activeScope === sc.id && !hud.cantedActive
-                          ? 'border-amber-400 bg-amber-500 text-slate-950'
-                          : 'border-slate-700 bg-slate-950 text-slate-300'
+                      disabled={!weaponId}
+                      onClick={() => onSelectSlot(slot)}
+                      className={`relative flex w-full flex-col rounded-[2px] border p-1.5 text-left transition ${
+                        isEq
+                          ? 'border-amber-400/90 bg-[rgba(32,38,50,0.96)]'
+                          : 'border-white/10 bg-[rgba(22,27,36,0.86)] hover:border-white/25'
                       }`}
                     >
-                      <MatchItemIcon kind="scope_4x" className="h-4 w-4" />
-                      <span>{sc.label}</span>
+                      <div className="flex items-center justify-between text-[10px] font-black uppercase">
+                        <span className="truncate text-white">
+                          {spec ? spec.name : label}
+                        </span>
+                        <span className="font-mono text-[9px] text-slate-300 tabular-nums">
+                          {spec
+                            ? isEq
+                              ? `${spec.caliber} ${hud.ammoInMag}/${hud.reserveAmmo}`
+                              : `${spec.caliber} ${spec.magSize}`
+                            : 'EMPTY'}
+                        </span>
+                      </div>
+                      <div className="relative my-1 flex h-12 items-center justify-center">
+                        {isEq && (
+                          <span className="absolute left-0 top-0 text-[9.5px] font-extrabold text-amber-400">
+                            Equipped
+                          </span>
+                        )}
+                        {weaponId ? (
+                          <WeaponSilhouette weaponId={weaponId} className="h-11 w-full text-slate-100" />
+                        ) : (
+                          <span className="text-[9px] font-bold uppercase text-slate-500">No Weapon</span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-5 gap-1">
+                        {(
+                          [
+                            { slotKey: 'optic', fallback: 'Optic' },
+                            { slotKey: 'muzzle', fallback: 'Muzzle' },
+                            { slotKey: 'grip', fallback: 'Grip' },
+                            { slotKey: 'magazine', fallback: 'Mag' },
+                            { slotKey: 'stock', fallback: 'Stock' },
+                          ] as const
+                        ).map((att) => {
+                          const attId = isEq ? hud.attachments[att.slotKey] : null;
+                          const attSpec = attId ? getAttachmentSpec(attId) : undefined;
+                          return (
+                            <div
+                              key={att.slotKey}
+                              className={`truncate rounded-[1px] border px-0.5 py-0.5 text-center text-[7.5px] font-bold ${
+                                attSpec
+                                  ? 'border-amber-400/55 bg-slate-800 text-amber-200'
+                                  : 'border-white/10 bg-black/40 text-slate-500'
+                              }`}
+                              title={attSpec?.name ?? att.fallback}
+                            >
+                              {attSpec ? attSpec.shortLabel : att.fallback}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={onToggleCanted}
-                    className={`rounded border px-2.5 py-1 text-[11px] font-black uppercase ${
-                      hud.cantedActive
-                        ? 'border-cyan-400 bg-cyan-500 text-slate-950'
-                        : 'border-slate-700 bg-slate-950 text-cyan-300'
-                    }`}
-                  >
-                    Canted
-                  </button>
+                  );
+                })}
+
+                {/* Quick Optics Strip */}
+                <div className="rounded-[2px] border border-white/10 bg-black/35 p-1.5">
+                  <div className="mb-1 text-[8.5px] font-black uppercase tracking-wider text-amber-300">
+                    Quick Optics
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {SCOPE_MAGNIFICATIONS.map((sc) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => onSelectScope(sc.id)}
+                        className={`rounded-[2px] border px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                          hud.activeScope === sc.id && !hud.cantedActive
+                            ? 'border-amber-400 bg-amber-400 text-slate-950'
+                            : 'border-white/15 bg-slate-900 text-slate-300'
+                        }`}
+                      >
+                        {sc.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={onToggleCanted}
+                      className={`rounded-[2px] border px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                        hud.cantedActive
+                          ? 'border-cyan-400 bg-cyan-400 text-slate-950'
+                          : 'border-white/15 bg-slate-900 text-cyan-300'
+                      }`}
+                    >
+                      Canted
+                    </button>
+                  </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Far-Right Light-Grey Backpack X/600 Column */}
+            <div className="flex h-full w-[24%] max-w-[205px] min-w-[140px] shrink-0 flex-col border-l border-slate-500/50 bg-[rgba(22,26,34,0.94)]">
+              <div className="flex shrink-0 items-center justify-between border-b border-white/15 px-2 py-1.5 text-white">
+                <div className="leading-tight">
+                  <div className="text-[11px] font-black">Backpack</div>
+                  <div className="font-mono text-[10px] font-bold text-slate-300 tabular-nums">
+                    {usedWeight}/{maxWeight}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBagOpen(false)}
+                  aria-label="Close Backpack"
+                  className="flex h-6 w-6 items-center justify-center rounded text-slate-200 hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="hr-scroll-thin min-h-0 flex-1 overflow-y-auto bg-[rgba(218,222,228,0.92)] p-1 text-slate-900">
+                {bagRows.length === 0 ? (
+                  <div className="py-8 text-center text-[10px] font-bold text-slate-600">
+                    Backpack Empty
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-400/60 border border-slate-400/70 bg-white/80">
+                    {bagRows.map((row) => (
+                      <button
+                        key={row.key}
+                        type="button"
+                        disabled={!row.onClick}
+                        onClick={row.onClick}
+                        className={`flex w-full items-center gap-2 px-1.5 py-1.5 text-left ${
+                          row.onClick ? 'hover:bg-amber-100' : 'cursor-default'
+                        }`}
+                      >
+                        <MatchItemIcon kind={row.iconKind} className="h-7 w-7 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[10px] font-extrabold text-slate-900">
+                            {row.label}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] font-black text-slate-900 tabular-nums">
+                          {row.count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

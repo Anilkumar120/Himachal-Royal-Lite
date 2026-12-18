@@ -1048,6 +1048,10 @@ export type ActiveWeaponSlot = 0 | 1 | 2 | 3;
 
 export type PetId =
   | 'none'
+  | 'bastet_cat'
+  | 'frost_kitty'
+  | 'mini_dino'
+  | 'astro_bot'
   | 'snow_leopard'
   | 'parrot'
   | 'flamingo'
@@ -1076,6 +1080,59 @@ export interface PetSpec {
 }
 
 export const PET_CATALOG: PetSpec[] = [
+  {
+    id: 'bastet_cat',
+    name: 'Royal Bastet Cat',
+    glbModel: 'BastetCat.3d',
+    tagline: 'Sleek obsidian Egyptian temple cat with gilded turquoise collar & amber slit eyes.',
+    abilities: ['Pharaoh Lobby Aura', 'Alert chirp on nearby loot'],
+    animations: ['Idle', 'Jump', 'Dance', 'Love'],
+    variants: [
+      { id: 'default', label: 'Obsidian Gold', bodyHex: 0x17181d, scarfHex: 0xe6b83a, accentHex: 0x2dd4bf, cssColor: '#1f2937' },
+      { id: 'snow', label: 'Alabaster', bodyHex: 0xf1f5f9, scarfHex: 0xd97706, accentHex: 0x38bdf8, cssColor: '#e2e8f0' },
+      { id: 'gold', label: 'Sun Gilded', bodyHex: 0x92400e, scarfHex: 0xfde047, accentHex: 0x22d3ee, cssColor: '#d97706' },
+      { id: 'shadow', label: 'Amethyst', bodyHex: 0x2e1065, scarfHex: 0xf59e0b, accentHex: 0xc084fc, cssColor: '#6d28d9' },
+    ],
+  },
+  {
+    id: 'frost_kitty',
+    name: 'Crimson Hood Kitty',
+    glbModel: 'HoodKitty.3d',
+    tagline: 'Plush white winter kitten wrapped in a royal crimson & gold-trimmed mantle.',
+    abilities: ['Cozy Victory Cheer', 'Playful pounce emote'],
+    animations: ['Idle', 'Jump', 'Dance', 'Love'],
+    variants: [
+      { id: 'default', label: 'Crimson Cloak', bodyHex: 0xf8fafc, scarfHex: 0xb91c1c, accentHex: 0xfacc15, cssColor: '#dc2626' },
+      { id: 'ice', label: 'Frost Cloak', bodyHex: 0xf0f9ff, scarfHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8' },
+      { id: 'shadow', label: 'Velvet Violet', bodyHex: 0xf8fafc, scarfHex: 0x6d28d9, accentHex: 0xf472b6, cssColor: '#7c3aed' },
+    ],
+  },
+  {
+    id: 'mini_dino',
+    name: 'Rexy Mini Kaiju',
+    glbModel: 'MiniDino.3d',
+    tagline: 'Chibi upright olive-emerald dino buddy with ribbed cream belly & dorsal spines.',
+    abilities: ['Mini Roar Victory Emote', 'Squad morale boost'],
+    animations: ['Idle', 'Run', 'Jump', 'Dance'],
+    variants: [
+      { id: 'default', label: 'Jade Rex', bodyHex: 0x4d7c3f, scarfHex: 0xe7dec8, accentHex: 0x84cc16, cssColor: '#4d7c3f' },
+      { id: 'amber', label: 'Magma Rex', bodyHex: 0x991b1b, scarfHex: 0xfde68a, accentHex: 0xf97316, cssColor: '#dc2626' },
+      { id: 'ice', label: 'Glacier Rex', bodyHex: 0x0369a1, scarfHex: 0xe0f2fe, accentHex: 0x67e8f9, cssColor: '#0284c7' },
+    ],
+  },
+  {
+    id: 'astro_bot',
+    name: 'Aero Astro-Bot',
+    glbModel: 'AstroBot.3d',
+    tagline: 'Hovering red-and-white orb astronaut companion with glossy visor & glowing cyan eyes.',
+    abilities: ['Hovering Jetpack Trail', 'Wave & Scan Emote'],
+    animations: ['Idle', 'Fly', 'Jump', 'Dance'],
+    variants: [
+      { id: 'default', label: 'Crimson Aero', bodyHex: 0xf8fafc, scarfHex: 0xdc2626, accentHex: 0x38bdf8, cssColor: '#ef4444' },
+      { id: 'gold', label: 'Solar Prime', bodyHex: 0xfef3c7, scarfHex: 0xd97706, accentHex: 0x22d3ee, cssColor: '#f59e0b' },
+      { id: 'shadow', label: 'Stealth Nova', bodyHex: 0x1e293b, scarfHex: 0x7c3aed, accentHex: 0xa855f7, cssColor: '#6d28d9' },
+    ],
+  },
   {
     id: 'snow_leopard',
     name: 'Snow Leopard Cub',
@@ -2167,18 +2224,30 @@ export interface VehicleSkinItem {
   roughness: number;
   clearcoat?: number;
   emissiveHex?: number;
-  unlockSource?: 'starter' | 'pass' | 'crate' | 'spin';
+  unlockSource?: 'starter' | 'pass' | 'crate' | 'spin' | 'rp_shop';
+  preferredVehicleKind?: VehicleKind;
 }
 
 export const VEHICLE_SKIN_CATALOG: VehicleSkinItem[] = [
-  { id: 'veh_factory', name: 'Factory Matte Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45, clearcoat: 0.45, unlockSource: 'starter' },
-  { id: 'veh_alpine_olive', name: 'Pahadi Spec-Ops Olive', rarity: 'Rare', primaryHex: 0x365314, accentHex: 0x84cc16, cssColor: '#4d7c0f', metalness: 0.3, roughness: 0.52, clearcoat: 0.35, unlockSource: 'starter' },
-  { id: 'veh_crimson_carbon', name: 'Shimla Crimson Carbon', rarity: 'Epic', primaryHex: 0xb91c1c, accentHex: 0x18181b, cssColor: '#dc2626', metalness: 0.62, roughness: 0.22, clearcoat: 1.0, unlockSource: 'pass' },
-  { id: 'veh_glacier_blue', name: 'Spiti Glacier Metallic', rarity: 'Mythic', primaryHex: 0x0284c7, accentHex: 0xe0f2fe, cssColor: '#38bdf8', metalness: 0.78, roughness: 0.16, clearcoat: 1.0, emissiveHex: 0x0369a1, unlockSource: 'crate' },
-  { id: 'veh_cyber_violet', name: 'Chamba Cyber Neon GT', rarity: 'Mythic', primaryHex: 0x5b21b6, accentHex: 0x22d3ee, cssColor: '#8b5cf6', metalness: 0.74, roughness: 0.18, clearcoat: 1.0, emissiveHex: 0x4c1d95, unlockSource: 'spin' },
-  { id: 'veh_papaya_gt', name: 'Solang McLaren Papaya', rarity: 'Mythic', primaryHex: 0xea580c, accentHex: 0x111827, cssColor: '#f97316', metalness: 0.76, roughness: 0.15, clearcoat: 1.0, unlockSource: 'pass' },
-  { id: 'veh_emerald_carbon', name: 'Dharamshala Emerald V12', rarity: 'Mythic', primaryHex: 0x059669, accentHex: 0xfacc15, cssColor: '#10b981', metalness: 0.75, roughness: 0.17, clearcoat: 1.0, unlockSource: 'crate' },
-  { id: 'veh_pharaoh_gold', name: 'Kangra Pharaoh 24K Gold', rarity: 'Conqueror', primaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#f59e0b', metalness: 0.92, roughness: 0.12, clearcoat: 1.0, emissiveHex: 0x78350f, unlockSource: 'spin' },
+  { id: 'veh_factory', name: 'Factory Matte Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45, clearcoat: 0.45, unlockSource: 'starter', preferredVehicleKind: 'thar' },
+  { id: 'veh_azure_roadster', name: 'Azure Horizon Roadster', rarity: 'Mythic', primaryHex: 0x0ea5e9, accentHex: 0xdc2626, cssColor: '#0ea5e9', metalness: 0.82, roughness: 0.14, clearcoat: 1.0, emissiveHex: 0x0369a1, unlockSource: 'starter', preferredVehicleKind: 'coupe_rb' },
+  { id: 'veh_pearl_ev', name: 'Aero Pearl EV SUV', rarity: 'Mythic', primaryHex: 0xf8fafc, accentHex: 0xbef264, cssColor: '#e2e8f0', metalness: 0.72, roughness: 0.16, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'zima' },
+  { id: 'veh_legacy_mirado', name: 'Graphite Legacy Mirado', rarity: 'Epic', primaryHex: 0x3f4652, accentHex: 0xe2e8f0, cssColor: '#475569', metalness: 0.8, roughness: 0.18, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'mirado_open' },
+  { id: 'veh_inferno_flame', name: 'Inferno Flame Muscle', rarity: 'Mythic', primaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#f97316', metalness: 0.78, roughness: 0.16, clearcoat: 1.0, emissiveHex: 0x7c2d12, unlockSource: 'starter', preferredVehicleKind: 'mirado' },
+  { id: 'veh_venom_buggy', name: 'Venom Blitz Buggy', rarity: 'Epic', primaryHex: 0x84cc16, accentHex: 0x1e293b, cssColor: '#84cc16', metalness: 0.68, roughness: 0.22, clearcoat: 0.9, emissiveHex: 0x365314, unlockSource: 'starter', preferredVehicleKind: 'buggy' },
+  { id: 'veh_capsule_moto', name: 'Aero Capsule Bike', rarity: 'Epic', primaryHex: 0xf1f5f9, accentHex: 0xdc2626, cssColor: '#f8fafc', metalness: 0.7, roughness: 0.18, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'motorcycle' },
+  { id: 'veh_glacier_uaz', name: 'Wintertime Glacier UAZ', rarity: 'Mythic', primaryHex: 0x7dd3fc, accentHex: 0x1e3a5f, cssColor: '#38bdf8', metalness: 0.74, roughness: 0.2, clearcoat: 1.0, emissiveHex: 0x0c4a6e, unlockSource: 'starter', preferredVehicleKind: 'uaz_closed' },
+  { id: 'veh_alpine_olive', name: 'Pahadi Spec-Ops Olive', rarity: 'Rare', primaryHex: 0x365314, accentHex: 0x84cc16, cssColor: '#4d7c0f', metalness: 0.3, roughness: 0.52, clearcoat: 0.35, unlockSource: 'starter', preferredVehicleKind: 'uaz_closed' },
+  { id: 'veh_crimson_carbon', name: 'Shimla Crimson Carbon', rarity: 'Epic', primaryHex: 0xb91c1c, accentHex: 0x18181b, cssColor: '#dc2626', metalness: 0.62, roughness: 0.22, clearcoat: 1.0, unlockSource: 'pass', preferredVehicleKind: 'coupe_rb' },
+  { id: 'veh_glacier_blue', name: 'Spiti Glacier Metallic', rarity: 'Mythic', primaryHex: 0x0284c7, accentHex: 0xe0f2fe, cssColor: '#38bdf8', metalness: 0.78, roughness: 0.16, clearcoat: 1.0, emissiveHex: 0x0369a1, unlockSource: 'crate', preferredVehicleKind: 'dacia' },
+  { id: 'veh_cyber_violet', name: 'Chamba Cyber Neon GT', rarity: 'Mythic', primaryHex: 0x5b21b6, accentHex: 0x22d3ee, cssColor: '#8b5cf6', metalness: 0.74, roughness: 0.18, clearcoat: 1.0, emissiveHex: 0x4c1d95, unlockSource: 'spin', preferredVehicleKind: 'mirado' },
+  { id: 'veh_papaya_gt', name: 'Solang McLaren Papaya', rarity: 'Mythic', primaryHex: 0xea580c, accentHex: 0x111827, cssColor: '#f97316', metalness: 0.76, roughness: 0.15, clearcoat: 1.0, unlockSource: 'pass', preferredVehicleKind: 'coupe_rb' },
+  { id: 'veh_emerald_carbon', name: 'Dharamshala Emerald V12', rarity: 'Mythic', primaryHex: 0x059669, accentHex: 0xfacc15, cssColor: '#10b981', metalness: 0.75, roughness: 0.17, clearcoat: 1.0, unlockSource: 'crate', preferredVehicleKind: 'mirado' },
+  { id: 'veh_pharaoh_gold', name: 'Kangra Pharaoh 24K Gold', rarity: 'Conqueror', primaryHex: 0xd97706, accentHex: 0xfef08a, cssColor: '#f59e0b', metalness: 0.92, roughness: 0.12, clearcoat: 1.0, emissiveHex: 0x78350f, unlockSource: 'spin', preferredVehicleKind: 'coupe_rb' },
+  { id: 'veh_rp_uaz_sovereign', name: 'Sovereign Royal UAZ', rarity: 'Mythic', primaryHex: 0x1e3a8a, accentHex: 0xf59e0b, cssColor: '#2563eb', metalness: 0.78, roughness: 0.16, clearcoat: 1.0, emissiveHex: 0x172554, unlockSource: 'pass', preferredVehicleKind: 'uaz_closed' },
+  { id: 'veh_rp_coupe_valkyrie', name: 'Radiant Valkyrie Coupe', rarity: 'Mythic', primaryHex: 0xf8fafc, accentHex: 0xfacc15, cssColor: '#facc15', metalness: 0.82, roughness: 0.14, clearcoat: 1.0, emissiveHex: 0x713f12, unlockSource: 'pass', preferredVehicleKind: 'coupe_rb' },
+  { id: 'veh_rp_thar_obsidian', name: 'Bone Protocol Thar', rarity: 'Epic', primaryHex: 0x18181b, accentHex: 0xf43f5e, cssColor: '#e11d48', metalness: 0.68, roughness: 0.2, clearcoat: 0.95, emissiveHex: 0x4c0519, unlockSource: 'pass', preferredVehicleKind: 'thar' },
+  { id: 'veh_rp_moto_inferno', name: 'Solang Frost Moto', rarity: 'Epic', primaryHex: 0x0ea5e9, accentHex: 0x09090b, cssColor: '#0ea5e9', metalness: 0.74, roughness: 0.18, clearcoat: 1.0, emissiveHex: 0x0c4a6e, unlockSource: 'rp_shop', preferredVehicleKind: 'motorcycle' },
 ];
 
 export const DEFAULT_VEHICLE_SKIN = 'veh_factory';
@@ -2360,6 +2429,21 @@ export const COSMETIC_CATALOG: CosmeticItem[] = [
 // =========================================================================
 // 9-CATEGORY SKIN SYSTEM, MYTHIC X-SUITS, PLANE SKINS & LEVEL 1-100 TRACK
 // =========================================================================
+export type LobbyThemeId =
+  | 'golden_waterfall'
+  | 'twilight_citadel'
+  | 'verdant_shrine'
+  | 'alpine_station'
+  | 'himachal_ridge';
+
+export const LOBBY_THEMES: Array<{ id: LobbyThemeId; label: string; accent: string }> = [
+  { id: 'golden_waterfall', label: 'Golden Temple', accent: '#f59e0b' },
+  { id: 'twilight_citadel', label: 'Twilight Citadel', accent: '#f43f5e' },
+  { id: 'verdant_shrine', label: 'Verdant Shrine', accent: '#4ade80' },
+  { id: 'alpine_station', label: 'Alpine Station', accent: '#38bdf8' },
+  { id: 'himachal_ridge', label: 'Himachal Ridge', accent: '#a3e635' },
+];
+
 export type SkinCategory =
   | 'xsuit'
   | 'outfit'
@@ -2369,9 +2453,12 @@ export type SkinCategory =
   | 'cap'
   | 'pants'
   | 'parachute'
-  | 'plane';
+  | 'plane'
+  | 'throwable';
 
 export type SkinRarity = 'Common' | 'Rare' | 'Epic' | 'Mythic' | 'Conqueror';
+
+export type SkinGender = 'unisex' | 'male' | 'female';
 
 export interface SkinItem {
   id: string;
@@ -2382,8 +2469,13 @@ export interface SkinItem {
   secondaryHex: number;
   accentHex: number;
   cssColor: string;
-  unlockSource: 'starter' | 'level' | 'pass' | 'crate' | 'spin';
+  unlockSource: 'starter' | 'level' | 'pass' | 'crate' | 'spin' | 'rp_shop';
   unlockLevel?: number;
+  gender?: SkinGender;
+  linkedCreatureId?: CreatureId;
+  previewWeaponId?: WeaponId;
+  upgradable?: boolean;
+  description?: string;
 }
 
 export interface XSuitSpec {
@@ -2395,10 +2487,11 @@ export interface XSuitSpec {
   secondaryHex: number;
   accentHex: number;
   auraHex: number;
-  wingStyle: 'pharaoh' | 'raven' | 'poseidon' | 'ignis' | 'jester' | 'none';
+  wingStyle: 'pharaoh' | 'raven' | 'poseidon' | 'ignis' | 'jester' | 'verdant' | 'twilight' | 'none';
   cssColor: string;
   unlockSource: 'starter' | 'pass' | 'crate' | 'spin';
   unlockLevel?: number;
+  linkedCreatureId?: CreatureId;
 }
 
 export const XSUIT_CATALOG: XSuitSpec[] = [
@@ -2418,14 +2511,41 @@ export const XSUIT_CATALOG: XSuitSpec[] = [
   {
     id: 'xsuit_pharaoh',
     name: 'Golden Pharaoh X-Suit',
-    title: 'Lv.1-5 Sun Wings & Gold Reactor',
+    title: 'Lv.1-5 Sun Wings & Solar Falcon Aura',
     rarity: 'Conqueror',
-    primaryHex: 0xd97706,
-    secondaryHex: 0x18181b,
-    accentHex: 0xfef08a,
-    auraHex: 0xfbbf24,
+    primaryHex: 0xd9a838,
+    secondaryHex: 0x1a2c6b,
+    accentHex: 0xf7d87c,
+    auraHex: 0xffd15c,
     wingStyle: 'pharaoh',
     cssColor: '#f59e0b',
+    unlockSource: 'starter',
+  },
+  {
+    id: 'xsuit_verdant',
+    name: 'Verdant Sylvan X-Suit',
+    title: 'Lv.1-5 Antler Diadem & Spirit Stag VFX',
+    rarity: 'Conqueror',
+    primaryHex: 0xf2f0e8,
+    secondaryHex: 0x2b7a4b,
+    accentHex: 0x9bff4d,
+    auraHex: 0x52ff8a,
+    wingStyle: 'verdant',
+    cssColor: '#4ade80',
+    unlockSource: 'starter',
+    linkedCreatureId: 'woman_solar_valkyrie',
+  },
+  {
+    id: 'xsuit_twilight',
+    name: 'Twilight Sovereign X-Suit',
+    title: 'Lv.1-5 Horned Crown & Runic Twin Blades',
+    rarity: 'Conqueror',
+    primaryHex: 0x1b2133,
+    secondaryHex: 0x2b4d96,
+    accentHex: 0xe2b659,
+    auraHex: 0x5aaeff,
+    wingStyle: 'twilight',
+    cssColor: '#60a5fa',
     unlockSource: 'spin',
   },
   {
@@ -2495,19 +2615,21 @@ export interface EquippedSkins {
   vehicle?: string;
   xsuit?: string;
   plane?: string;
+  throwable?: string;
 }
 
 export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
   bag: 'bag_ranger',
-  gun: 'gun_factory',
+  gun: 'gun_m416_glacier',
   cap: 'cap_olive',
   helmet: 'helm_ranger',
   outfit: 'outfit_ranger',
   pants: 'pants_cargo',
   parachute: 'chute_snow_peak',
-  vehicle: 'veh_factory',
-  xsuit: 'xsuit_none',
+  vehicle: 'veh_azure_roadster',
+  xsuit: 'xsuit_pharaoh',
   plane: 'plane_hercules',
+  throwable: 'throw_golden_melody',
 };
 
 export const SKIN_CATEGORY_LABELS: Record<SkinCategory, string> = {
@@ -2520,6 +2642,7 @@ export const SKIN_CATEGORY_LABELS: Record<SkinCategory, string> = {
   pants: 'Pants & Belt',
   parachute: 'Parachutes',
   plane: 'Drop Planes',
+  throwable: 'Throwables',
 };
 
 export const ALL_SKIN_CATALOG: SkinItem[] = [
@@ -2535,48 +2658,79 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
     cssColor: xs.cssColor,
     unlockSource: xs.unlockSource,
     unlockLevel: xs.unlockLevel,
+    linkedCreatureId: xs.linkedCreatureId,
   })),
 
   // 1. OUTFIT / RP SUITS
-  { id: 'outfit_ranger', name: 'Character Signature Look', category: 'outfit', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x65a30d, cssColor: '#4d7c0f', unlockSource: 'starter' },
-  { id: 'outfit_shimla_coat', name: 'Shimla Heritage Coat', category: 'outfit', rarity: 'Rare', primaryHex: 0x991b1b, secondaryHex: 0x1e293b, accentHex: 0xf59e0b, cssColor: '#b91c1c', unlockSource: 'level', unlockLevel: 5 },
-  { id: 'outfit_snow_leopard', name: 'Manali Snow Leopard', category: 'outfit', rarity: 'Epic', primaryHex: 0xe2e8f0, secondaryHex: 0x475569, accentHex: 0x38bdf8, cssColor: '#cbd5e1', unlockSource: 'level', unlockLevel: 25 },
-  { id: 'outfit_royal_shera', name: 'Kullu Royal Shera (RP)', category: 'outfit', rarity: 'Mythic', primaryHex: 0x7f1d1d, secondaryHex: 0x0f172a, accentHex: 0xfbbf24, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 40 },
-  { id: 'outfit_rp_winter_monarch', name: 'RP Frost Monarch Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0369a1, secondaryHex: 0xe0f2fe, accentHex: 0x38bdf8, cssColor: '#0ea5e9', unlockSource: 'pass', unlockLevel: 10 },
-  { id: 'outfit_rp_cyber_kunoichi', name: 'RP Neon Kunoichi Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x86198f, secondaryHex: 0x111827, accentHex: 0x22d3ee, cssColor: '#d946ef', unlockSource: 'pass', unlockLevel: 80 },
-  { id: 'outfit_spiti_phantom', name: 'Spiti Ice Phantom', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0f172a, secondaryHex: 0x1e3a8a, accentHex: 0x22d3ee, cssColor: '#22d3ee', unlockSource: 'crate' },
-  { id: 'outfit_conqueror_gold', name: 'Pahadi Conqueror Suit', category: 'outfit', rarity: 'Conqueror', primaryHex: 0x18181b, secondaryHex: 0x78350f, accentHex: 0xfde047, cssColor: '#eab308', unlockSource: 'level', unlockLevel: 100 },
+  { id: 'outfit_ranger', name: 'Character Signature Look', category: 'outfit', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x65a30d, cssColor: '#4d7c0f', unlockSource: 'starter', gender: 'unisex' },
+  { id: 'outfit_ronin_white', name: 'Alpine Ronin White Coat', category: 'outfit', rarity: 'Mythic', primaryHex: 0xf1f5f9, secondaryHex: 0x27272a, accentHex: 0xd97706, cssColor: '#f8fafc', unlockSource: 'starter', gender: 'unisex' },
+  { id: 'outfit_obsidian_shadow', name: 'Obsidian Shadow Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x18181b, secondaryHex: 0x312e81, accentHex: 0x38bdf8, cssColor: '#27272a', unlockSource: 'starter', gender: 'unisex' },
+  { id: 'outfit_royal_gold_tunic', name: 'Royal Gold Dynasty Tunic', category: 'outfit', rarity: 'Mythic', primaryHex: 0xd9a838, secondaryHex: 0xf8fafc, accentHex: 0xfde047, cssColor: '#eab308', unlockSource: 'starter', gender: 'unisex' },
+  { id: 'outfit_shimla_coat', name: 'Shimla Heritage Coat', category: 'outfit', rarity: 'Rare', primaryHex: 0x991b1b, secondaryHex: 0x1e293b, accentHex: 0xf59e0b, cssColor: '#b91c1c', unlockSource: 'level', unlockLevel: 5, gender: 'unisex' },
+  { id: 'outfit_snow_leopard', name: 'Manali Snow Leopard', category: 'outfit', rarity: 'Epic', primaryHex: 0xe2e8f0, secondaryHex: 0x475569, accentHex: 0x38bdf8, cssColor: '#cbd5e1', unlockSource: 'level', unlockLevel: 25, gender: 'unisex' },
+  { id: 'outfit_rp_valkyrie_bloom', name: 'Radiant Valkyrie Set', category: 'outfit', rarity: 'Mythic', primaryHex: 0xf8fafc, secondaryHex: 0x18181b, accentHex: 0xfacc15, cssColor: '#facc15', unlockSource: 'pass', unlockLevel: 1, gender: 'female', linkedCreatureId: 'woman_solar_valkyrie', description: 'Ivory and 24K gold winged A19 starter set tailored for female operators.' },
+  { id: 'outfit_rp_vanguard_warden', name: 'Vanguard Warden Set', category: 'outfit', rarity: 'Epic', primaryHex: 0xe2e8f0, secondaryHex: 0x0f172a, accentHex: 0xf59e0b, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 1, gender: 'male', linkedCreatureId: 'man_white_tactical', description: 'Armored ivory-charcoal ridge coat crafted for male operators.' },
+  { id: 'outfit_rp_winter_monarch', name: 'Frost Monarch Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0369a1, secondaryHex: 0xe0f2fe, accentHex: 0x38bdf8, cssColor: '#0ea5e9', unlockSource: 'pass', unlockLevel: 10, gender: 'male', linkedCreatureId: 'commando', description: 'Glacier-forged battle mantle with crystalline pauldrons.' },
+  { id: 'outfit_rp_ridge_scout', name: 'Ridge Sentinel Kit', category: 'outfit', rarity: 'Rare', primaryHex: 0x1e293b, secondaryHex: 0x365314, accentHex: 0xf59e0b, cssColor: '#64748b', unlockSource: 'pass', unlockLevel: 20, gender: 'unisex', description: 'Free Royale Pass tactical field jacket built for every operator.' },
+  { id: 'outfit_royal_shera', name: 'Kullu Royal Shera', category: 'outfit', rarity: 'Mythic', primaryHex: 0x7f1d1d, secondaryHex: 0x0f172a, accentHex: 0xfbbf24, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 30, gender: 'male', linkedCreatureId: 'kullu_shera', description: 'Ceremonial crimson-gold royal battle coat.' },
+  { id: 'outfit_rp_bone_striker_f', name: 'Fearless Battlestriker Set', category: 'outfit', rarity: 'Mythic', primaryHex: 0x334155, secondaryHex: 0x09090b, accentHex: 0xf43f5e, cssColor: '#f43f5e', unlockSource: 'pass', unlockLevel: 40, gender: 'female', linkedCreatureId: 'woman_crimson_tactical', description: 'Slate-steel gothic combat dress with crimson tactical harness.' },
+  { id: 'outfit_rp_bone_reaper_m', name: 'Bone Protocol Reaper Set', category: 'outfit', rarity: 'Mythic', primaryHex: 0xe7e5e4, secondaryHex: 0x09090b, accentHex: 0xdc2626, cssColor: '#dc2626', unlockSource: 'pass', unlockLevel: 40, gender: 'male', linkedCreatureId: 'man_red_fury', description: 'Obsidian exoskeleton layered with bleached bone armor plates.' },
+  { id: 'outfit_rp_lotus_duelist_f', name: 'Crimson Lotus Duelist', category: 'outfit', rarity: 'Epic', primaryHex: 0x881337, secondaryHex: 0x111827, accentHex: 0xfda4af, cssColor: '#fb7185', unlockSource: 'pass', unlockLevel: 60, gender: 'female', linkedCreatureId: 'girl_pink_hoodie', description: 'Rose-gold silk-trim striker jacket and dark fitted harness.' },
+  { id: 'outfit_rp_alpine_trench_m', name: 'Alpine Phantom Trench', category: 'outfit', rarity: 'Epic', primaryHex: 0x172554, secondaryHex: 0x0f172a, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'pass', unlockLevel: 60, gender: 'male', linkedCreatureId: 'alpine_wolf', description: 'Midnight navy storm trench with glowing glacier trim.' },
+  { id: 'outfit_rp_glacier_seraph_f', name: 'Glacier Seraph Set', category: 'outfit', rarity: 'Mythic', primaryHex: 0xbae6fd, secondaryHex: 0x1e3a8a, accentHex: 0xf472b6, cssColor: '#7dd3fc', unlockSource: 'pass', unlockLevel: 70, gender: 'female', linkedCreatureId: 'woman_neon_idol', description: 'Frost-blue ceremonial gown with lotus blossom crest.' },
+  { id: 'outfit_rp_crimson_shark_m', name: 'Crimson Tide Raider', category: 'outfit', rarity: 'Mythic', primaryHex: 0xb91c1c, secondaryHex: 0xf8fafc, accentHex: 0xfbbf24, cssColor: '#ef4444', unlockSource: 'pass', unlockLevel: 70, gender: 'male', linkedCreatureId: 'boy_gold_biker', description: 'Crimson-white armored hooded combat rig.' },
+  { id: 'outfit_rp_cyber_kunoichi', name: 'Neon Kunoichi Suit', category: 'outfit', rarity: 'Mythic', primaryHex: 0x86198f, secondaryHex: 0x111827, accentHex: 0x22d3ee, cssColor: '#d946ef', unlockSource: 'pass', unlockLevel: 80, gender: 'female', linkedCreatureId: 'cyber_pahadi', description: 'High-contrast magenta and cyan stealth shinobi suit.' },
+  { id: 'outfit_rp_sovereign_empress_f', name: 'Sovereign Empress Set', category: 'outfit', rarity: 'Conqueror', primaryHex: 0xfef3c7, secondaryHex: 0x450a0a, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'pass', unlockLevel: 100, gender: 'female', linkedCreatureId: 'woman_pahadi_royal', description: 'Rank 100 alabaster, crimson velvet, and radiant 24K gold empress armor.' },
+  { id: 'outfit_rp_sovereign_lord_m', name: 'Sovereign Emperor Set', category: 'outfit', rarity: 'Conqueror', primaryHex: 0x111827, secondaryHex: 0x7f1d1d, accentHex: 0xfde047, cssColor: '#eab308', unlockSource: 'pass', unlockLevel: 100, gender: 'male', linkedCreatureId: 'man_charcoal_suit', description: 'Rank 100 imperial obsidian and crimson regal battle suit.' },
+  { id: 'outfit_spiti_phantom', name: 'Spiti Ice Phantom', category: 'outfit', rarity: 'Mythic', primaryHex: 0x0f172a, secondaryHex: 0x1e3a8a, accentHex: 0x22d3ee, cssColor: '#22d3ee', unlockSource: 'crate', gender: 'unisex' },
+  { id: 'outfit_conqueror_gold', name: 'Pahadi Conqueror Suit', category: 'outfit', rarity: 'Conqueror', primaryHex: 0x18181b, secondaryHex: 0x78350f, accentHex: 0xfde047, cssColor: '#eab308', unlockSource: 'level', unlockLevel: 100, gender: 'unisex' },
 
   // 2. GUN SKINS
-  { id: 'gun_factory', name: 'Standard Matte Steel', category: 'gun', rarity: 'Common', primaryHex: 0x27272a, secondaryHex: 0x18181b, accentHex: 0x64748b, cssColor: '#475569', unlockSource: 'starter' },
-  { id: 'gun_m416_glacier', name: 'Glacier Crystal M416', category: 'gun', rarity: 'Mythic', primaryHex: 0xbae6fd, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'starter' },
-  { id: 'gun_arcane_gold', name: 'Arcane Sovereign Gold', category: 'gun', rarity: 'Mythic', primaryHex: 0xfbbf24, secondaryHex: 0xa855f7, accentHex: 0x22d3ee, cssColor: '#f59e0b', unlockSource: 'starter' },
-  { id: 'gun_beas_cobalt', name: 'Beas River Cobalt', category: 'gun', rarity: 'Rare', primaryHex: 0x1d4ed8, secondaryHex: 0x0f172a, accentHex: 0x38bdf8, cssColor: '#2563eb', unlockSource: 'level', unlockLevel: 10 },
-  { id: 'gun_glacier_frost', name: 'Rohtang Glacier M4', category: 'gun', rarity: 'Epic', primaryHex: 0xe0f2fe, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'crate' },
-  { id: 'gun_kangra_gold', name: 'Kangra Pharaoh Gold', category: 'gun', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'level', unlockLevel: 50 },
-  { id: 'gun_chamba_neon', name: 'Chamba Cyber Dragon', category: 'gun', rarity: 'Mythic', primaryHex: 0x7c3aed, secondaryHex: 0x0f172a, accentHex: 0xf43f5e, cssColor: '#a855f7', unlockSource: 'spin' },
-  { id: 'gun_rp_crimson_byte', name: 'RP Crimson Viper AKM', category: 'gun', rarity: 'Mythic', primaryHex: 0xb91c1c, secondaryHex: 0x18181b, accentHex: 0xfacc15, cssColor: '#ef4444', unlockSource: 'pass', unlockLevel: 30 },
-  { id: 'gun_deodar_emperor', name: 'Himalayan Bloodwood', category: 'gun', rarity: 'Conqueror', primaryHex: 0x991b1b, secondaryHex: 0x451a03, accentHex: 0xfde047, cssColor: '#dc2626', unlockSource: 'level', unlockLevel: 90 },
+  { id: 'gun_factory', name: 'Standard Matte Steel', category: 'gun', rarity: 'Common', primaryHex: 0x27272a, secondaryHex: 0x18181b, accentHex: 0x64748b, cssColor: '#475569', unlockSource: 'starter', previewWeaponId: 'm416lite' },
+  { id: 'gun_m416_glacier', name: 'Glacier Crystal M416', category: 'gun', rarity: 'Mythic', primaryHex: 0xbae6fd, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'starter', previewWeaponId: 'm416lite', upgradable: true },
+  { id: 'gun_arcane_gold', name: 'Arcane Sovereign SCAR-L', category: 'gun', rarity: 'Mythic', primaryHex: 0xfbbf24, secondaryHex: 0xa855f7, accentHex: 0x22d3ee, cssColor: '#f59e0b', unlockSource: 'starter', previewWeaponId: 'scarl', upgradable: true },
+  { id: 'gun_verdant_akm', name: 'Verdant Sylvan AKM', category: 'gun', rarity: 'Mythic', primaryHex: 0xdbeafe, secondaryHex: 0x14532d, accentHex: 0x86efac, cssColor: '#4ade80', unlockSource: 'starter', previewWeaponId: 'akm47', upgradable: true },
+  { id: 'gun_beas_cobalt', name: 'Beas River Cobalt DP-28', category: 'gun', rarity: 'Rare', primaryHex: 0x1d4ed8, secondaryHex: 0x0f172a, accentHex: 0x38bdf8, cssColor: '#2563eb', unlockSource: 'level', unlockLevel: 10, previewWeaponId: 'dp28' },
+  { id: 'gun_glacier_frost', name: 'Rohtang Glacier M416', category: 'gun', rarity: 'Epic', primaryHex: 0xe0f2fe, secondaryHex: 0x0284c7, accentHex: 0x7dd3fc, cssColor: '#38bdf8', unlockSource: 'crate', previewWeaponId: 'm416lite', upgradable: true },
+  { id: 'gun_kangra_gold', name: 'Kangra Pharaoh AWM', category: 'gun', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'level', unlockLevel: 50, previewWeaponId: 'awm', upgradable: true },
+  { id: 'gun_chamba_neon', name: 'Chamba Cyber Dragon UMP', category: 'gun', rarity: 'Mythic', primaryHex: 0x7c3aed, secondaryHex: 0x0f172a, accentHex: 0xf43f5e, cssColor: '#a855f7', unlockSource: 'spin', previewWeaponId: 'ump45', upgradable: true },
+  { id: 'gun_rp_ump_bone', name: 'Bone Protocol UMP45', category: 'gun', rarity: 'Epic', primaryHex: 0xe7e5e4, secondaryHex: 0x18181b, accentHex: 0xa855f7, cssColor: '#c084fc', unlockSource: 'pass', unlockLevel: 10, previewWeaponId: 'ump45', upgradable: true, description: 'Sculpted bone-ivory chassis with violet plasma accents.' },
+  { id: 'gun_rp_scarl_valkyrie', name: 'Radiant Bloom SCAR-L', category: 'gun', rarity: 'Epic', primaryHex: 0xfef3c7, secondaryHex: 0x3b0764, accentHex: 0xfacc15, cssColor: '#facc15', unlockSource: 'pass', unlockLevel: 25, previewWeaponId: 'scarl', description: 'Gilded pearl finish from the Radiant Valkyrie line.' },
+  { id: 'gun_rp_crimson_byte', name: 'Crimson Viper AKM', category: 'gun', rarity: 'Mythic', primaryHex: 0xb91c1c, secondaryHex: 0x18181b, accentHex: 0xfacc15, cssColor: '#ef4444', unlockSource: 'pass', unlockLevel: 30, previewWeaponId: 'akm47', upgradable: true, description: 'Anodized crimson receiver with gilded tactical rails.' },
+  { id: 'gun_rp_kar98_glacier', name: 'Kar98K Frost Sakura', category: 'gun', rarity: 'Mythic', primaryHex: 0xe0f2fe, secondaryHex: 0x0f172a, accentHex: 0xf43f5e, cssColor: '#38bdf8', unlockSource: 'pass', unlockLevel: 50, previewWeaponId: 'kar98k', upgradable: true, description: 'Rank 50 upgradeable bolt-action rifle with frost-cyan and crimson inlay.' },
+  { id: 'gun_rp_m416_sovereign', name: 'M416 Himalayan Sovereign', category: 'gun', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x450a0a, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'pass', unlockLevel: 90, previewWeaponId: 'm416lite', upgradable: true, description: 'Rank 90 forged 24K gold and imperial crimson rifle.' },
+  { id: 'gun_rp_awm_obsidian', name: 'AWM Obsidian Crest', category: 'gun', rarity: 'Mythic', primaryHex: 0x18181b, secondaryHex: 0x78350f, accentHex: 0xfbbf24, cssColor: '#f59e0b', unlockSource: 'rp_shop', previewWeaponId: 'awm', upgradable: true },
+  { id: 'gun_rp_beryl_fury', name: 'Beryl M762 Inferno', category: 'gun', rarity: 'Epic', primaryHex: 0x991b1b, secondaryHex: 0x1c1917, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'crate', previewWeaponId: 'beryl_m762' },
+  { id: 'gun_deodar_emperor', name: 'Himalayan Bloodwood M24', category: 'gun', rarity: 'Conqueror', primaryHex: 0x991b1b, secondaryHex: 0x451a03, accentHex: 0xfde047, cssColor: '#dc2626', unlockSource: 'level', unlockLevel: 90, previewWeaponId: 'm24', upgradable: true },
 
   // 3. BACKPACK SKINS
   { id: 'bag_ranger', name: 'Olive Field Pack', category: 'bag', rarity: 'Common', primaryHex: 0x365314, secondaryHex: 0x1e293b, accentHex: 0x84cc16, cssColor: '#4d7c0f', unlockSource: 'starter' },
+  { id: 'bag_verdant_bloom', name: 'Verdant Bloom Pack', category: 'bag', rarity: 'Mythic', primaryHex: 0xd4b058, secondaryHex: 0x2b7a4b, accentHex: 0xf9a8d4, cssColor: '#4ade80', unlockSource: 'starter' },
   { id: 'bag_solang_alpine', name: 'Solang Alpine Rucksack', category: 'bag', rarity: 'Rare', primaryHex: 0x0369a1, secondaryHex: 0xe2e8f0, accentHex: 0x38bdf8, cssColor: '#0ea5e9', unlockSource: 'level', unlockLevel: 15 },
+  { id: 'bag_rp_bone_pack', name: 'Bone Protocol Pack', category: 'bag', rarity: 'Epic', primaryHex: 0x18181b, secondaryHex: 0xe7e5e4, accentHex: 0xf43f5e, cssColor: '#f43f5e', unlockSource: 'pass', unlockLevel: 15 },
+  { id: 'bag_rp_marble_crest', name: 'Marble Lion Backpack', category: 'bag', rarity: 'Mythic', primaryHex: 0xf1f5f9, secondaryHex: 0x1e3a8a, accentHex: 0xf59e0b, cssColor: '#60a5fa', unlockSource: 'pass', unlockLevel: 35 },
   { id: 'bag_kullu_weave', name: 'Kullu Heritage Pack', category: 'bag', rarity: 'Epic', primaryHex: 0xb91c1c, secondaryHex: 0x1e293b, accentHex: 0xfacc15, cssColor: '#ef4444', unlockSource: 'level', unlockLevel: 40 },
-  { id: 'bag_rp_pharaoh', name: 'RP Pharaoh Wing Pack', category: 'bag', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 60 },
+  { id: 'bag_rp_pharaoh', name: 'Pharaoh Wing Pack', category: 'bag', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 60 },
   { id: 'bag_obsidian_dragon', name: 'Obsidian Dragon Bag', category: 'bag', rarity: 'Mythic', primaryHex: 0x18181b, secondaryHex: 0x7f1d1d, accentHex: 0xf59e0b, cssColor: '#f59e0b', unlockSource: 'crate' },
   { id: 'bag_spiti_cyber', name: 'Spiti Neon Shell Bag', category: 'bag', rarity: 'Conqueror', primaryHex: 0x0f172a, secondaryHex: 0x4c1d95, accentHex: 0x22d3ee, cssColor: '#22d3ee', unlockSource: 'spin' },
 
   // 4. HELMET SKINS
   { id: 'helm_ranger', name: 'Standard Kevlar Helm', category: 'helmet', rarity: 'Common', primaryHex: 0x3f6212, secondaryHex: 0x1e293b, accentHex: 0x64748b, cssColor: '#4d7c0f', unlockSource: 'starter' },
   { id: 'helm_lv3_spetsnaz', name: 'Lv.3 Spetsnaz Visor Helm', category: 'helmet', rarity: 'Epic', primaryHex: 0x334155, secondaryHex: 0x0f172a, accentHex: 0x94a3b8, cssColor: '#475569', unlockSource: 'starter' },
+  { id: 'helm_verdant_antler', name: 'Verdant Antler Crown Helm', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd4b058, secondaryHex: 0x14532d, accentHex: 0x9bff4d, cssColor: '#4ade80', unlockSource: 'starter' },
+  { id: 'helm_rp_valkyrie_crown', name: 'Valkyrie Winged Circlet', category: 'helmet', rarity: 'Mythic', primaryHex: 0xf8fafc, secondaryHex: 0x1e293b, accentHex: 0xfacc15, cssColor: '#facc15', unlockSource: 'pass', unlockLevel: 1, gender: 'female' },
   { id: 'helm_snow_visor', name: 'Kinnaur Frost Visor', category: 'helmet', rarity: 'Rare', primaryHex: 0xf1f5f9, secondaryHex: 0x334155, accentHex: 0x38bdf8, cssColor: '#e2e8f0', unlockSource: 'level', unlockLevel: 20 },
   { id: 'helm_glacier_crystal', name: 'Glacier Ice Spetsnaz', category: 'helmet', rarity: 'Mythic', primaryHex: 0x0284c7, secondaryHex: 0xe0f2fe, accentHex: 0x67e8f9, cssColor: '#38bdf8', unlockSource: 'crate' },
+  { id: 'helm_rp_bone_mask', name: 'Bone Protocol Visor', category: 'helmet', rarity: 'Mythic', primaryHex: 0xe7e5e4, secondaryHex: 0x09090b, accentHex: 0xf43f5e, cssColor: '#f43f5e', unlockSource: 'pass', unlockLevel: 40 },
   { id: 'helm_flame_skull', name: 'Dharamshala Inferno', category: 'helmet', rarity: 'Epic', primaryHex: 0x18181b, secondaryHex: 0x991b1b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'level', unlockLevel: 60 },
-  { id: 'helm_royal_spiti', name: 'Royal Golden Crown (RP)', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x27272a, accentHex: 0xfef08a, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 70 },
+  { id: 'helm_royal_spiti', name: 'Royal Golden Crown', category: 'helmet', rarity: 'Mythic', primaryHex: 0xd97706, secondaryHex: 0x27272a, accentHex: 0xfef08a, cssColor: '#fbbf24', unlockSource: 'pass', unlockLevel: 70 },
+  { id: 'helm_rp_sovereign_helm', name: 'Sovereign Imperial Helm', category: 'helmet', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x450a0a, accentHex: 0xfef08a, cssColor: '#fde047', unlockSource: 'pass', unlockLevel: 85 },
   { id: 'helm_conqueror', name: 'Conqueror Titanium', category: 'helmet', rarity: 'Conqueror', primaryHex: 0x0f172a, secondaryHex: 0x7c2d12, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'level', unlockLevel: 95 },
 
   // 5. CAP SKINS
   { id: 'cap_olive', name: 'Tactical Patrol Cap', category: 'cap', rarity: 'Common', primaryHex: 0x365314, secondaryHex: 0x1e293b, accentHex: 0xa3e635, cssColor: '#65a30d', unlockSource: 'starter' },
+  { id: 'cap_ronin_hat', name: 'Woven Bamboo Ronin Hat', category: 'cap', rarity: 'Mythic', primaryHex: 0xc89b54, secondaryHex: 0x451a03, accentHex: 0xfde047, cssColor: '#d97706', unlockSource: 'starter' },
+  { id: 'cap_pharaoh_nemes', name: 'Pharaoh Gilded Nemes', category: 'cap', rarity: 'Conqueror', primaryHex: 0xd9a838, secondaryHex: 0x1a2c6b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'starter' },
   { id: 'cap_kullu_topi', name: 'Himachali Kullu Topi', category: 'cap', rarity: 'Epic', primaryHex: 0xdc2626, secondaryHex: 0x1e293b, accentHex: 0xfacc15, cssColor: '#dc2626', unlockSource: 'level', unlockLevel: 2 },
   { id: 'cap_bushahr_royal', name: 'Kinnauri Green Topi', category: 'cap', rarity: 'Rare', primaryHex: 0x15803d, secondaryHex: 0x1e293b, accentHex: 0xfde047, cssColor: '#16a34a', unlockSource: 'level', unlockLevel: 12 },
   { id: 'cap_manali_beanie', name: 'Manali Wool Beanie', category: 'cap', rarity: 'Epic', primaryHex: 0x0284c7, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'crate' },
@@ -2597,7 +2751,8 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'chute_amber', name: 'Himachal Sunset Canopy', category: 'parachute', rarity: 'Common', primaryHex: 0xf59e0b, secondaryHex: 0x1e293b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'starter' },
   { id: 'chute_glacier', name: 'Dhauladhar Ice Wing', category: 'parachute', rarity: 'Rare', primaryHex: 0x0284c7, secondaryHex: 0xf8fafc, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'level', unlockLevel: 8 },
   { id: 'chute_kullu_tricolor', name: 'Kullu Patti Festival Chute', category: 'parachute', rarity: 'Epic', primaryHex: 0xdc2626, secondaryHex: 0xfacc15, accentHex: 0x16a34a, cssColor: '#ef4444', unlockSource: 'level', unlockLevel: 30 },
-  { id: 'chute_phoenix', name: 'Shimla Crimson Phoenix (RP)', category: 'parachute', rarity: 'Mythic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'pass', unlockLevel: 20 },
+  { id: 'chute_phoenix', name: 'Shimla Crimson Phoenix', category: 'parachute', rarity: 'Mythic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#f97316', unlockSource: 'pass', unlockLevel: 20 },
+  { id: 'chute_rp_sovereign', name: 'A19 Sovereign Canopy', category: 'parachute', rarity: 'Epic', primaryHex: 0x7f1d1d, secondaryHex: 0xfef3c7, accentHex: 0xfacc15, cssColor: '#facc15', unlockSource: 'pass', unlockLevel: 30 },
   { id: 'chute_galaxy', name: 'Spiti Starlight Canopy', category: 'parachute', rarity: 'Mythic', primaryHex: 0x4c1d95, secondaryHex: 0x0f172a, accentHex: 0x22d3ee, cssColor: '#a855f7', unlockSource: 'spin' },
   { id: 'chute_conqueror', name: 'Golden Eagle Conqueror', category: 'parachute', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x0f172a, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'level', unlockLevel: 75 },
 
@@ -2605,12 +2760,23 @@ export const ALL_SKIN_CATALOG: SkinItem[] = [
   { id: 'plane_hercules', name: 'IAF C-130J Hercules', category: 'plane', rarity: 'Common', primaryHex: 0x3b4552, secondaryHex: 0x475569, accentHex: 0xd97706, cssColor: '#64748b', unlockSource: 'starter' },
   { id: 'plane_glacier_express', name: 'Rohtang Glacier Finish', category: 'plane', rarity: 'Mythic', primaryHex: 0x0284c7, secondaryHex: 0xe0f2fe, accentHex: 0x38bdf8, cssColor: '#38bdf8', unlockSource: 'pass', unlockLevel: 15 },
   { id: 'plane_pharaoh_gold', name: 'Royal Pharaoh Goldliner', category: 'plane', rarity: 'Conqueror', primaryHex: 0xd97706, secondaryHex: 0x18181b, accentHex: 0xfef08a, cssColor: '#f59e0b', unlockSource: 'pass', unlockLevel: 65 },
+  { id: 'plane_rp_sovereign', name: 'A19 Imperial Goldliner', category: 'plane', rarity: 'Conqueror', primaryHex: 0x7f1d1d, secondaryHex: 0x18181b, accentHex: 0xfde047, cssColor: '#fde047', unlockSource: 'pass', unlockLevel: 75 },
   { id: 'plane_crimson_phoenix', name: 'Shimla Crimson Squadron', category: 'plane', rarity: 'Epic', primaryHex: 0x991b1b, secondaryHex: 0x18181b, accentHex: 0xf97316, cssColor: '#ef4444', unlockSource: 'crate' },
   { id: 'plane_cyber_aurora', name: 'Spiti Neon Stealth Liner', category: 'plane', rarity: 'Mythic', primaryHex: 0x312e81, secondaryHex: 0x09090b, accentHex: 0x22d3ee, cssColor: '#a855f7', unlockSource: 'spin' },
+
+  // 9. THROWABLE SKINS
+  { id: 'throw_frag_std', name: 'Standard Frag Grenade', category: 'throwable', rarity: 'Common', primaryHex: 0x4b5c43, secondaryHex: 0x1f2937, accentHex: 0xd6b84c, cssColor: '#4b5c43', unlockSource: 'starter' },
+  { id: 'throw_golden_melody', name: 'Golden Melody Grenade', category: 'throwable', rarity: 'Epic', primaryHex: 0xf2c14e, secondaryHex: 0x78350f, accentHex: 0xffe066, cssColor: '#f59e0b', unlockSource: 'starter', description: 'Gilded winged frag grenade forged with a resonant solar core.' },
+  { id: 'throw_glacier_smoke', name: 'Glacier Frost Smoke', category: 'throwable', rarity: 'Epic', primaryHex: 0x4cc9f0, secondaryHex: 0x0c4a6e, accentHex: 0xe0f7ff, cssColor: '#38bdf8', unlockSource: 'starter', description: 'Cryo-tinted tactical smoke canister with crystalline frost trim.' },
+  { id: 'throw_phoenix_molly', name: 'Phoenix Ember Molotov', category: 'throwable', rarity: 'Mythic', primaryHex: 0xff6a1a, secondaryHex: 0x7c2d12, accentHex: 0xfde047, cssColor: '#f97316', unlockSource: 'starter', description: 'Incendiary amber flask crowned with an eternal flame wick.' },
 ];
 
 export const MAX_LEVEL = 100;
-export const ROYAL_PASS_COST = 1200;
+export const ROYAL_PASS_COST = 720;
+export const ROYAL_PASS_PLUS_COST = 1920;
+export const RP_LEVEL_BUY_COST = 100;
+export const RP_POINTS_PER_LEVEL = 100;
+export const RP_ELITE_PLUS_BONUS_LEVELS = 25;
 export const CLASSIC_CRATE_COST = 120;
 export const PREMIUM_CRATE_COST = 300;
 export const SPIN_UNIT_COST = 80;
@@ -2705,7 +2871,506 @@ export function normalizeEquippedSkins(
     vehicle: partial?.vehicle ?? DEFAULT_EQUIPPED_SKINS.vehicle,
     xsuit: partial?.xsuit ?? DEFAULT_EQUIPPED_SKINS.xsuit,
     plane: partial?.plane ?? DEFAULT_EQUIPPED_SKINS.plane,
+    throwable: partial?.throwable ?? DEFAULT_EQUIPPED_SKINS.throwable,
   };
+}
+
+// =========================================================================
+// ROYALE PASS A19 — 100-TIER FREE/ELITE TRACK, MISSIONS, SHOP & HELPERS
+// =========================================================================
+export type RewardKind =
+  | 'skin'
+  | 'vehicle_skin'
+  | 'coins'
+  | 'classic_coupon'
+  | 'premium_coupon'
+  | 'rp_card'
+  | 'emote'
+  | 'xp_card';
+
+export interface RoyalePassRewardEntry {
+  id: string;
+  kind: RewardKind;
+  label: string;
+  rarity: SkinRarity;
+  amount: number;
+  skinId?: string;
+  vehicleSkinId?: string;
+  vehicleKind?: VehicleKind;
+  emoteId?: EmoteId;
+  gender?: SkinGender;
+  isRebate?: boolean;
+}
+
+export interface RoyalePassTierRow {
+  level: number;
+  free: RoyalePassRewardEntry;
+  eliteTop: RoyalePassRewardEntry;
+  eliteBottom?: RoyalePassRewardEntry;
+  isMilestone?: boolean;
+  milestoneTag?: string;
+}
+
+export interface GrantedReward {
+  id: string;
+  kind: RewardKind;
+  label: string;
+  rarity: SkinRarity;
+  amount: number;
+  skinId?: string;
+  vehicleSkinId?: string;
+  vehicleKind?: VehicleKind;
+  emoteId?: EmoteId;
+  gender?: SkinGender;
+  isDuplicate?: boolean;
+  coinRefund?: number;
+  source?: string;
+}
+
+export const RP_SEASON_INFO = {
+  code: 'A19',
+  title: 'HIMALAYAN SOVEREIGN',
+  subtitle: 'Season A19 · Bone & Gold',
+  daysLeft: 58,
+  hoursLeft: 14,
+  maxLevel: MAX_LEVEL,
+  eliteCost: ROYAL_PASS_COST,
+  elitePlusCost: ROYAL_PASS_PLUS_COST,
+  elitePlusBonusLevels: RP_ELITE_PLUS_BONUS_LEVELS,
+  totalCoinRebate: 1200,
+} as const;
+
+export const RP_RARITY_META: Record<
+  SkinRarity,
+  { hex: string; num: number; border: string; text: string; bgFrom: string; bgTo: string; glow: string }
+> = {
+  Common: {
+    hex: '#94a3b8',
+    num: 0x94a3b8,
+    border: 'border-slate-500/70',
+    text: 'text-slate-300',
+    bgFrom: 'from-slate-800/80',
+    bgTo: 'to-slate-950/95',
+    glow: 'rgba(148,163,184,0.28)',
+  },
+  Rare: {
+    hex: '#38bdf8',
+    num: 0x38bdf8,
+    border: 'border-sky-400/75',
+    text: 'text-sky-300',
+    bgFrom: 'from-sky-900/70',
+    bgTo: 'to-slate-950/95',
+    glow: 'rgba(56,189,248,0.34)',
+  },
+  Epic: {
+    hex: '#c084fc',
+    num: 0xc084fc,
+    border: 'border-purple-400/80',
+    text: 'text-purple-300',
+    bgFrom: 'from-purple-900/75',
+    bgTo: 'to-slate-950/95',
+    glow: 'rgba(192,132,252,0.4)',
+  },
+  Mythic: {
+    hex: '#fb7185',
+    num: 0xfb7185,
+    border: 'border-rose-400/90',
+    text: 'text-rose-300',
+    bgFrom: 'from-rose-900/80',
+    bgTo: 'to-slate-950/95',
+    glow: 'rgba(244,63,94,0.48)',
+  },
+  Conqueror: {
+    hex: '#facc15',
+    num: 0xfacc15,
+    border: 'border-amber-300/95',
+    text: 'text-amber-300',
+    bgFrom: 'from-amber-700/75',
+    bgTo: 'to-stone-950/95',
+    glow: 'rgba(250,204,21,0.52)',
+  },
+};
+
+function skinEntry(id: string, skinId: string): RoyalePassRewardEntry {
+  const s = ALL_SKIN_CATALOG.find((x) => x.id === skinId);
+  return {
+    id,
+    kind: 'skin',
+    label: s?.name ?? skinId,
+    rarity: s?.rarity ?? 'Epic',
+    amount: 1,
+    skinId,
+    gender: s?.gender,
+  };
+}
+
+function vehEntry(id: string, vehicleSkinId: string, vehicleKind: VehicleKind): RoyalePassRewardEntry {
+  const v = VEHICLE_SKIN_CATALOG.find((x) => x.id === vehicleSkinId);
+  return {
+    id,
+    kind: 'vehicle_skin',
+    label: v?.name ?? vehicleSkinId,
+    rarity: v?.rarity ?? 'Mythic',
+    amount: 1,
+    vehicleSkinId,
+    vehicleKind,
+  };
+}
+
+function emoteEntry(id: string, emoteId: EmoteId): RoyalePassRewardEntry {
+  const e = EMOTE_CATALOG.find((x) => x.id === emoteId);
+  return {
+    id,
+    kind: 'emote',
+    label: e?.name ?? emoteId,
+    rarity: 'Epic',
+    amount: 1,
+    emoteId,
+  };
+}
+
+function coinsEntry(id: string, amount: number, isRebate = false): RoyalePassRewardEntry {
+  return {
+    id,
+    kind: 'coins',
+    label: isRebate ? `${amount} Coins Rebate` : `${amount} Coins`,
+    rarity: isRebate ? 'Mythic' : amount >= 200 ? 'Epic' : amount >= 100 ? 'Rare' : 'Common',
+    amount,
+    isRebate,
+  };
+}
+
+function couponEntry(id: string, kind: 'classic_coupon' | 'premium_coupon', amount: number): RoyalePassRewardEntry {
+  return {
+    id,
+    kind,
+    label: kind === 'premium_coupon' ? 'Premium Crate Coupon' : 'Classic Crate Coupon',
+    rarity: kind === 'premium_coupon' ? 'Epic' : 'Rare',
+    amount,
+  };
+}
+
+function cardEntry(id: string, kind: 'rp_card' | 'xp_card', amount: number): RoyalePassRewardEntry {
+  return {
+    id,
+    kind,
+    label: kind === 'rp_card' ? 'RP Point Card (100)' : '2x XP Boost Card',
+    rarity: kind === 'rp_card' ? 'Rare' : 'Common',
+    amount,
+  };
+}
+
+function buildRoyalePassTiers(): RoyalePassTierRow[] {
+  const rows: RoyalePassTierRow[] = [];
+  for (let lv = 1; lv <= MAX_LEVEL; lv++) {
+    // Default Free track cycle (always meaningful currencies & crate tickets)
+    let free: RoyalePassRewardEntry =
+      lv % 10 === 2
+        ? coinsEntry(`f_${lv}`, 90)
+        : lv % 10 === 4
+        ? couponEntry(`f_${lv}`, 'classic_coupon', 1)
+        : lv % 10 === 6
+        ? cardEntry(`f_${lv}`, 'xp_card', 1)
+        : lv % 10 === 8
+        ? cardEntry(`f_${lv}`, 'rp_card', 1)
+        : lv % 2 === 1
+        ? coinsEntry(`f_${lv}`, 60)
+        : coinsEntry(`f_${lv}`, 120);
+
+    // Default Elite top & bottom (dual-tile BGMI structure + 20x 60 = 1200 Coins rebate!)
+    const isRebateLv = lv % 10 === 3 || lv % 10 === 7;
+    let eliteTop: RoyalePassRewardEntry = isRebateLv
+      ? coinsEntry(`et_${lv}`, 60, true)
+      : lv % 5 === 2
+      ? couponEntry(`et_${lv}`, 'classic_coupon', 1)
+      : lv % 5 === 4
+      ? couponEntry(`et_${lv}`, 'premium_coupon', 1)
+      : cardEntry(`et_${lv}`, 'rp_card', 1);
+
+    let eliteBottom: RoyalePassRewardEntry | undefined =
+      lv % 2 === 0 ? coinsEntry(`eb_${lv}`, 45) : undefined;
+
+    let isMilestone = lv % 10 === 0;
+    let milestoneTag: string | undefined;
+
+    // Curated signature BGMI-style tiers (outfits for Girl & Man, guns, cars, planes, bags, helmets, X-Suits!)
+    switch (lv) {
+      case 1:
+        free = couponEntry('f_1', 'classic_coupon', 1);
+        eliteTop = skinEntry('et_1', 'outfit_rp_valkyrie_bloom');
+        eliteBottom = skinEntry('eb_1', 'helm_rp_valkyrie_crown');
+        break;
+      case 2:
+        free = coinsEntry('f_2', 150);
+        eliteTop = cardEntry('et_2', 'rp_card', 1);
+        eliteBottom = couponEntry('eb_2', 'classic_coupon', 2);
+        break;
+      case 3:
+        free = cardEntry('f_3', 'rp_card', 1);
+        eliteTop = coinsEntry('et_3', 60, true);
+        eliteBottom = coinsEntry('eb_3', 100);
+        break;
+      case 5:
+        free = coinsEntry('f_5', 140);
+        eliteTop = skinEntry('et_5', 'outfit_rp_vanguard_warden');
+        eliteBottom = couponEntry('eb_5', 'premium_coupon', 1);
+        break;
+      case 10:
+        free = couponEntry('f_10', 'premium_coupon', 1);
+        eliteTop = skinEntry('et_10', 'outfit_rp_winter_monarch');
+        eliteBottom = skinEntry('eb_10', 'gun_rp_ump_bone');
+        milestoneTag = 'Frost Monarch & UMP45';
+        break;
+      case 15:
+        free = emoteEntry('f_15', 'wave');
+        eliteTop = skinEntry('et_15', 'plane_glacier_express');
+        eliteBottom = skinEntry('eb_15', 'bag_rp_bone_pack');
+        break;
+      case 20:
+        free = skinEntry('f_20', 'outfit_rp_ridge_scout');
+        eliteTop = vehEntry('et_20', 'veh_rp_thar_obsidian', 'thar');
+        eliteBottom = skinEntry('eb_20', 'chute_phoenix');
+        milestoneTag = 'Bone Protocol Thar';
+        break;
+      case 25:
+        free = coinsEntry('f_25', 180);
+        eliteTop = skinEntry('et_25', 'gun_rp_scarl_valkyrie');
+        eliteBottom = emoteEntry('eb_25', 'fire_attitude');
+        break;
+      case 30:
+        free = skinEntry('f_30', 'chute_rp_sovereign');
+        eliteTop = skinEntry('et_30', 'outfit_royal_shera');
+        eliteBottom = skinEntry('eb_30', 'gun_rp_crimson_byte');
+        milestoneTag = 'Crimson Viper AKM';
+        break;
+      case 35:
+        free = couponEntry('f_35', 'premium_coupon', 2);
+        eliteTop = skinEntry('et_35', 'bag_rp_marble_crest');
+        eliteBottom = skinEntry('eb_35', 'pants_crimson_gold');
+        break;
+      case 40:
+        free = cardEntry('f_40', 'rp_card', 2);
+        eliteTop = skinEntry('et_40', 'outfit_rp_bone_striker_f');
+        eliteBottom = skinEntry('eb_40', 'outfit_rp_bone_reaper_m');
+        milestoneTag = 'Girl & Man Dual Set';
+        break;
+      case 45:
+        free = skinEntry('f_45', 'cap_kullu_topi');
+        eliteTop = skinEntry('et_45', 'helm_rp_bone_mask');
+        eliteBottom = emoteEntry('eb_45', 'blade_katana');
+        break;
+      case 50:
+        free = couponEntry('f_50', 'premium_coupon', 2);
+        eliteTop = skinEntry('et_50', 'gun_rp_kar98_glacier');
+        eliteBottom = skinEntry('eb_50', 'xsuit_shimla_ignis');
+        milestoneTag = 'Upgradeable Kar98K';
+        break;
+      case 55:
+        free = coinsEntry('f_55', 220);
+        eliteTop = vehEntry('et_55', 'veh_crimson_carbon', 'coupe_rb');
+        eliteBottom = emoteEntry('eb_55', 'backflip_gun');
+        break;
+      case 60:
+        free = skinEntry('f_60', 'bag_kullu_weave');
+        eliteTop = skinEntry('et_60', 'outfit_rp_lotus_duelist_f');
+        eliteBottom = skinEntry('eb_60', 'outfit_rp_alpine_trench_m');
+        milestoneTag = 'Lotus & Alpine Sets';
+        break;
+      case 65:
+        free = couponEntry('f_65', 'classic_coupon', 3);
+        eliteTop = skinEntry('et_65', 'plane_pharaoh_gold');
+        eliteBottom = skinEntry('eb_65', 'bag_rp_pharaoh');
+        break;
+      case 70:
+        free = emoteEntry('f_70', 'disco_groove');
+        eliteTop = skinEntry('et_70', 'outfit_rp_glacier_seraph_f');
+        eliteBottom = skinEntry('eb_70', 'outfit_rp_crimson_shark_m');
+        milestoneTag = 'Seraph & Raider Sets';
+        break;
+      case 75:
+        free = coinsEntry('f_75', 260);
+        eliteTop = vehEntry('et_75', 'veh_rp_uaz_sovereign', 'uaz_closed');
+        eliteBottom = skinEntry('eb_75', 'plane_rp_sovereign');
+        break;
+      case 80:
+        free = skinEntry('f_80', 'helm_royal_spiti');
+        eliteTop = skinEntry('et_80', 'outfit_rp_cyber_kunoichi');
+        eliteBottom = vehEntry('eb_80', 'veh_papaya_gt', 'coupe_rb');
+        milestoneTag = 'Neon Kunoichi & GT';
+        break;
+      case 85:
+        free = couponEntry('f_85', 'premium_coupon', 2);
+        eliteTop = skinEntry('et_85', 'helm_rp_sovereign_helm');
+        eliteBottom = emoteEntry('eb_85', 'frost_crown');
+        break;
+      case 90:
+        free = coinsEntry('f_90', 320);
+        eliteTop = skinEntry('et_90', 'gun_rp_m416_sovereign');
+        eliteBottom = vehEntry('eb_90', 'veh_rp_coupe_valkyrie', 'coupe_rb');
+        milestoneTag = 'Sovereign M416 & Coupe';
+        break;
+      case 95:
+        free = couponEntry('f_95', 'premium_coupon', 3);
+        eliteTop = emoteEntry('et_95', 'champion_mvp');
+        eliteBottom = skinEntry('eb_95', 'xsuit_blood_raven');
+        break;
+      case 100:
+        free = coinsEntry('f_100', 500);
+        eliteTop = skinEntry('et_100', 'outfit_rp_sovereign_empress_f');
+        eliteBottom = skinEntry('eb_100', 'outfit_rp_sovereign_lord_m');
+        isMilestone = true;
+        milestoneTag = 'Lv.100 Mythic Duo';
+        break;
+      default:
+        break;
+    }
+
+    rows.push({ level: lv, free, eliteTop, eliteBottom, isMilestone, milestoneTag });
+  }
+  return rows;
+}
+
+export const ROYALE_PASS_TIERS: RoyalePassTierRow[] = buildRoyalePassTiers();
+
+export interface RpMissionSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: 'daily' | 'weekly' | 'season';
+  metric: 'checkin' | 'matches' | 'kills' | 'wins' | 'cratesOpened' | 'level';
+  target: number;
+  rpReward: number;
+  coinReward: number;
+  classicCoupons?: number;
+  premiumCoupons?: number;
+  rpCards?: number;
+}
+
+export const RP_MISSION_CATALOG: RpMissionSpec[] = [
+  { id: 'rp_m_checkin', title: 'Daily Royale Check-In', subtitle: 'Report in for Season A19 duty', category: 'daily', metric: 'checkin', target: 1, rpReward: 100, coinReward: 160, classicCoupons: 1 },
+  { id: 'rp_m_play1', title: 'Deploy into 1 Match', subtitle: 'Finish any Classic or TDM match', category: 'daily', metric: 'matches', target: 1, rpReward: 150, coinReward: 120, classicCoupons: 1 },
+  { id: 'rp_m_crate1', title: 'Open 1 Supply Crate', subtitle: 'Use a coupon or coins in Crates', category: 'daily', metric: 'cratesOpened', target: 1, rpReward: 150, coinReward: 100, rpCards: 1 },
+  { id: 'rp_m_kills3', title: 'Eliminate 3 Enemies', subtitle: 'Across any Classic or TDM mode', category: 'weekly', metric: 'kills', target: 3, rpReward: 200, coinReward: 150 },
+  { id: 'rp_m_play5', title: 'Complete 5 Matches', subtitle: 'Squad up and drop into Himachal', category: 'weekly', metric: 'matches', target: 5, rpReward: 300, coinReward: 260, classicCoupons: 2 },
+  { id: 'rp_m_kills15', title: 'Eliminate 15 Enemies', subtitle: 'Rack up eliminations this season', category: 'weekly', metric: 'kills', target: 15, rpReward: 400, coinReward: 320, premiumCoupons: 1 },
+  { id: 'rp_m_win1', title: 'Claim 1 Victory', subtitle: 'Winner Winner Chicken Dinner', category: 'season', metric: 'wins', target: 1, rpReward: 350, coinReward: 360, premiumCoupons: 1 },
+  { id: 'rp_m_level5', title: 'Reach Account Level 5', subtitle: 'Earn XP through active matches', category: 'season', metric: 'level', target: 5, rpReward: 350, coinReward: 280, rpCards: 2 },
+];
+
+export interface RpShopItemSpec {
+  id: string;
+  cost: number;
+  reward: RoyalePassRewardEntry;
+  repeatable?: boolean;
+  tagline: string;
+}
+
+export const RP_SHOP_CATALOG: RpShopItemSpec[] = [
+  { id: 'rps_classic_c', cost: 100, reward: couponEntry('rpsr_cc', 'classic_coupon', 1), repeatable: true, tagline: 'Discounted Classic Crate Ticket' },
+  { id: 'rps_prem_c', cost: 240, reward: couponEntry('rpsr_pc', 'premium_coupon', 1), repeatable: true, tagline: 'Discounted Premium Crate Ticket' },
+  { id: 'rps_card', cost: 90, reward: cardEntry('rpsr_rc', 'rp_card', 1), repeatable: true, tagline: 'Instant +100 RP Points (+1 Lv.)' },
+  { id: 'rps_moto', cost: 520, reward: vehEntry('rpsr_moto', 'veh_rp_moto_inferno', 'motorcycle'), tagline: 'Glacier clearcoat motorcycle skin' },
+  { id: 'rps_awm', cost: 680, reward: skinEntry('rpsr_awm', 'gun_rp_awm_obsidian'), tagline: 'Upgradeable obsidian-gold sniper' },
+  { id: 'rps_beryl', cost: 480, reward: skinEntry('rpsr_beryl', 'gun_rp_beryl_fury'), tagline: 'Inferno anodized 7.62mm rifle' },
+  { id: 'rps_valk', cost: 850, reward: skinEntry('rpsr_valk', 'outfit_rp_valkyrie_bloom'), tagline: 'Female ivory-gold Mythic set' },
+  { id: 'rps_ward', cost: 640, reward: skinEntry('rpsr_ward', 'outfit_rp_vanguard_warden'), tagline: 'Male armored ivory-gold set' },
+  { id: 'rps_cyber_gt', cost: 920, reward: vehEntry('rpsr_cgt', 'veh_cyber_violet', 'mirado'), tagline: 'Neon violet Mirado clearcoat' },
+  { id: 'rps_pharaoh', cost: 1600, reward: skinEntry('rpsr_phr', 'xsuit_pharaoh'), tagline: '24K Golden Pharaoh X-Suit' },
+];
+
+export function getWorkshopUpgradeCost(
+  kind: 'xsuit' | 'gun',
+  currentLevel: number,
+  isOwned: boolean
+): number {
+  const lv = Math.max(1, Math.min(5, Math.floor(currentLevel || 1)));
+  if (!isOwned) return kind === 'xsuit' ? 680 : 420;
+  return kind === 'xsuit' ? lv * 320 : lv * 220;
+}
+
+export function getRpMissionProgress(
+  profile: Partial<PlayerProfile> | null | undefined,
+  mission: RpMissionSpec
+): number {
+  if (!profile) return mission.metric === 'checkin' ? 1 : 0;
+  switch (mission.metric) {
+    case 'checkin':
+      return 1;
+    case 'matches':
+      return Math.max(0, Math.floor(profile.matches ?? 0));
+    case 'kills':
+      return Math.max(0, Math.floor(profile.kills ?? 0));
+    case 'wins':
+      return Math.max(0, Math.floor(profile.wins ?? 0));
+    case 'cratesOpened':
+      return Math.max(0, Math.floor(profile.cratesOpened ?? 0));
+    case 'level':
+      return Math.max(1, Math.floor(profile.level ?? 1));
+    default:
+      return 0;
+  }
+}
+
+export function computeRpLevel(profile?: Partial<PlayerProfile> | null): {
+  rpLevel: number;
+  rpPoints: number;
+  rpIntoLevel: number;
+  rpForNext: number;
+} {
+  const floorPts = Math.max(0, Math.floor((profile?.level ?? 1) - 1)) * RP_POINTS_PER_LEVEL;
+  const rawPts = Math.max(floorPts, Math.floor(profile?.rpPoints ?? 0));
+  const maxPts = (MAX_LEVEL - 1) * RP_POINTS_PER_LEVEL;
+  const clamped = Math.min(maxPts, rawPts);
+  const rpLevel = Math.min(MAX_LEVEL, 1 + Math.floor(clamped / RP_POINTS_PER_LEVEL));
+  const rpIntoLevel = rpLevel >= MAX_LEVEL ? RP_POINTS_PER_LEVEL : clamped % RP_POINTS_PER_LEVEL;
+  return { rpLevel, rpPoints: clamped, rpIntoLevel, rpForNext: RP_POINTS_PER_LEVEL };
+}
+
+export function countClaimableRpRewards(profile?: Partial<PlayerProfile> | null): number {
+  if (!profile) return 1;
+  const { rpLevel } = computeRpLevel(profile);
+  const claimedFree = new Set(profile.claimedFreeRpLevels ?? []);
+  const claimedElite = new Set(profile.claimedEliteRpLevels ?? []);
+  const hasElite = Boolean(profile.royalPassUnlocked);
+  let count = 0;
+  for (let lv = 1; lv <= rpLevel; lv++) {
+    if (!claimedFree.has(lv)) count += 1;
+    if (hasElite && !claimedElite.has(lv)) count += 1;
+  }
+  const claimedM = new Set(profile.claimedRpMissions ?? []);
+  for (const m of RP_MISSION_CATALOG) {
+    if (!claimedM.has(m.id) && getRpMissionProgress(profile, m) >= m.target) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function isFemaleCreature(creatureId?: CreatureId | string | null): boolean {
+  if (!creatureId) return false;
+  const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
+  return Boolean(spec?.isFemale || spec?.gender === 'female' as unknown || spec?.gender === 'woman' || spec?.gender === 'girl');
+}
+
+export function getCompatibleCreatureForGender(
+  current: CreatureId,
+  target: SkinGender | undefined,
+  linked?: CreatureId,
+  lastMale?: CreatureId,
+  lastFemale?: CreatureId
+): CreatureId {
+  if (!target || target === 'unisex') return current;
+  const currentlyFemale = isFemaleCreature(current);
+  if (target === 'female') {
+    if (currentlyFemale) return current;
+    if (lastFemale && isFemaleCreature(lastFemale)) return lastFemale;
+    if (linked && isFemaleCreature(linked)) return linked;
+    return 'woman_solar_valkyrie';
+  }
+  if (!currentlyFemale) return current;
+  if (lastMale && !isFemaleCreature(lastMale)) return lastMale;
+  if (linked && !isFemaleCreature(linked)) return linked;
+  return 'commando';
 }
 
 export interface ZoneStageConfig {
@@ -2829,6 +3494,18 @@ export interface PlayerProfile {
   xpForNextLevel: number;
   coins: number;
   royalPassUnlocked: boolean;
+  royalPassPlus?: boolean;
+  rpPoints?: number;
+  claimedFreeRpLevels?: number[];
+  claimedEliteRpLevels?: number[];
+  claimedRpMissions?: string[];
+  classicCrateCoupons?: number;
+  premiumCrateCoupons?: number;
+  rpPointCards?: number;
+  xpCards?: number;
+  cratesOpened?: number;
+  lastMaleCreatureId?: CreatureId;
+  lastFemaleCreatureId?: CreatureId;
   unlockedSkins: string[];
   equippedSkins: EquippedSkins;
   ownedSkins: string[];

@@ -614,10 +614,139 @@ export function createDetailedVehicleRig(
     }
   }
   // =========================================================================
+  // 5B. SLEEK LOW-SLUNG OPEN-TOP SPORTS ROADSTER (coupe_rb)
+  // =========================================================================
+  else if (kind === 'coupe_rb') {
+    const splitterMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.24, metalness: 0.22 });
+    const wRadius = 0.42;
+    const bodyWidth = 2.08;
+    const bodyLen = 4.52;
+
+    // White sculpted lower splitter & rocker skirt pan
+    const lowerPan = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth + 0.06, 0.16, bodyLen - 0.04), splitterMat);
+    lowerPan.position.set(0, 0.24, 0);
+    lowerPan.castShadow = castShadow;
+    root.add(lowerPan);
+
+    // Sculpted extruded aerodynamic side-profile body tub (X = width after rotateY)
+    const prof = new THREE.Shape();
+    prof.moveTo(-2.22, 0.28);
+    prof.lineTo(2.14, 0.28);
+    prof.quadraticCurveTo(2.30, 0.34, 2.26, 0.56); // sleek front nose
+    prof.quadraticCurveTo(1.75, 0.72, 0.86, 0.79); // low sloped hood
+    prof.lineTo(0.42, 0.80); // cowl
+    prof.lineTo(-0.56, 0.78); // open cockpit sill
+    prof.lineTo(-1.12, 0.90); // rear deck haunch
+    prof.quadraticCurveTo(-1.92, 0.92, -2.20, 0.84); // tapered tail
+    prof.lineTo(-2.24, 0.44);
+    prof.closePath();
+
+    const bodyGeo = new THREE.ExtrudeGeometry(prof, {
+      depth: bodyWidth - 0.20,
+      bevelEnabled: true,
+      bevelThickness: 0.10,
+      bevelSize: 0.07,
+      bevelSegments: 2,
+      curveSegments: 10,
+    });
+    bodyGeo.center();
+    bodyGeo.rotateY(-Math.PI / 2); // +X of shape (nose) -> +Z forward
+    const mainBody = new THREE.Mesh(bodyGeo, bodyMat);
+    mainBody.position.set(0, 0.62, 0.0);
+    mainBody.castShadow = castShadow;
+    root.add(mainBody);
+
+    // White front aerodynamic intake valence + horizontal twin LED bars
+    const frontValence = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.16, 0.22, 0.12), splitterMat);
+    frontValence.position.set(0, 0.40, bodyLen * 0.5 - 0.02);
+    const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.62, 0.055, 0.08), darkMat);
+    grilleBar.position.set(0, 0.41, bodyLen * 0.5 + 0.03);
+    const ledStrip = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.56, 0.028, 0.06), headlightMat);
+    ledStrip.position.set(0, 0.46, bodyLen * 0.5 + 0.04);
+    const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.18, 0.20, 0.12), darkMat);
+    rearDiffuser.position.set(0, 0.36, -bodyLen * 0.5 - 0.01);
+    const rearWing = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.12, 0.05, 0.34), bodyMat);
+    rearWing.position.set(0, 0.98, -bodyLen * 0.5 + 0.18);
+    rearWing.rotation.x = 0.16;
+    root.add(frontValence, grilleBar, ledStrip, rearDiffuser, rearWing);
+
+    // Flared sculpted front & rear fender arches
+    for (const sx of [-1, 1]) {
+      for (const fz of [1.46, -1.42]) {
+        const arch = new THREE.Mesh(
+          new THREE.TorusGeometry(wRadius + 0.07, 0.065, 6, 16, Math.PI),
+          bodyMat,
+        );
+        arch.rotation.y = Math.PI / 2;
+        arch.position.set(sx * (bodyWidth * 0.50), wRadius - 0.01, fz);
+        root.add(arch);
+      }
+      // Side white aero blade stripe
+      const sideBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 2.05), splitterMat);
+      sideBlade.position.set(sx * (bodyWidth * 0.51), 0.31, 0.02);
+      // Sleek teardrop side mirror
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.14), bodyMat);
+      mirror.position.set(sx * (bodyWidth * 0.54), 0.92, 0.52);
+      // Dual chrome exhaust tips
+      const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.20, 10), chromeMat);
+      ex.rotation.x = Math.PI / 2;
+      ex.position.set(sx * 0.52, 0.34, -bodyLen * 0.5 - 0.08);
+      root.add(sideBlade, mirror, ex);
+    }
+
+    // Open-top cockpit dark interior tub + twin racing seats + roll-bar cage hoop
+    const tub = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.22, 1.32), darkMat);
+    tub.position.set(0, 0.78, -0.08);
+    root.add(tub);
+    for (const sx of [-0.42, 0.42]) {
+      const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.54, 0.14), darkMat);
+      seatBack.position.set(sx, 1.02, -0.44);
+      seatBack.rotation.x = -0.22;
+      const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.16, 0.12), accentBodyMat);
+      headrest.position.set(sx, 1.30, -0.50);
+      root.add(seatBack, headrest);
+    }
+
+    // Sharply raked wraparound tinted windshield + dark A-pillars
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.52, 0.07), glassMat);
+    windshield.position.set(0, 1.04, 0.62);
+    windshield.rotation.x = -0.82;
+    root.add(windshield);
+    for (const sx of [-0.78, 0.78]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.58, 6), darkMat);
+      pillar.position.set(sx, 1.04, 0.62);
+      pillar.rotation.x = -0.82;
+      root.add(pillar);
+    }
+
+    // Signature twin-hoop roadster roll bar behind seats
+    const rollHoop = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.048, 8, 18, Math.PI), darkMat);
+    rollHoop.position.set(0, 0.90, -0.58);
+    const rollFin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.20, 0.42), bodyMat);
+    rollFin.position.set(0, 1.46, -0.58);
+    root.add(rollHoop, rollFin);
+
+    // Slim angled LED headlights & wide tail light bar
+    addHeadlight(-0.74, 0.60, bodyLen * 0.5 - 0.06, 0.12);
+    addHeadlight(0.74, 0.60, bodyLen * 0.5 - 0.06, 0.12);
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.78, 0.075, 0.06), taillightMat);
+    tailBar.position.set(0, 0.72, -bodyLen * 0.5 + 0.01);
+    root.add(tailBar);
+
+    // Wide low-profile sports wheels with bold metallic rims
+    const wx = bodyWidth * 0.49;
+    const wFL = addWheelWithRim(root, -wx, wRadius, 1.46, wRadius, 0.34, tireMat, rimMat, false, rotorMat, caliperMat);
+    const wFR = addWheelWithRim(root, wx, wRadius, 1.46, wRadius, 0.34, tireMat, rimMat, false, rotorMat, caliperMat);
+    const wRL = addWheelWithRim(root, -wx, wRadius, -1.42, wRadius, 0.38, tireMat, rimMat, false, rotorMat, caliperMat);
+    const wRR = addWheelWithRim(root, wx, wRadius, -1.42, wRadius, 0.38, tireMat, rimMat, false, rotorMat, caliperMat);
+    wheels.push(wFL, wFR, wRL, wRR);
+    steeringWheels.push(wFL, wFR);
+  }
+  // =========================================================================
   // 6. ALL 4-WHEEL & 3-WHEEL CARS / JEEPS / SPORTS / TRUCKS / VAN / TUKSHAI
   // =========================================================================
   else {
-    const isSports = kind === 'mirado' || kind === 'mirado_open' || kind === 'coupe_rb';
+    const isSports = kind === 'mirado' || kind === 'mirado_open';
     const isDacia = kind === 'dacia';
     const isBuggy = kind === 'buggy' || kind === 'utv';
     const isBrdm = kind === 'brdm2';
@@ -816,6 +945,10 @@ export function createDetailedVehicleRig(
         m.emissiveIntensity = 0;
         m.needsUpdate = true;
       }
+      rimMat.color.setHex(0xe4e4e7);
+      rimMat.metalness = 0.9;
+      rimMat.roughness = 0.18;
+      rimMat.needsUpdate = true;
       return;
     }
     const cc = chosen.clearcoat ?? 0.72;
@@ -823,20 +956,34 @@ export function createDetailedVehicleRig(
       m.color.setHex(chosen.primaryHex);
       m.metalness = chosen.metalness;
       m.roughness = chosen.roughness;
-      m.clearcoat = cc;
-      m.clearcoatRoughness = cc > 0.75 ? 0.08 : 0.16;
+      m.clearcoat = Math.min(0.68, cc);
+      m.clearcoatRoughness = 0.24;
       m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
-      m.emissiveIntensity = chosen.emissiveHex ? 0.22 : 0;
-      m.envMapIntensity = 1.45;
+      m.emissiveIntensity = chosen.emissiveHex ? 0.14 : 0;
+      m.envMapIntensity = 0.78;
       m.needsUpdate = true;
     }
     for (const m of accentPaintMats) {
       m.color.setHex(chosen.accentHex);
       m.clearcoat = cc;
       m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
-      m.emissiveIntensity = chosen.emissiveHex ? 0.18 : 0;
+      m.emissiveIntensity = chosen.emissiveHex ? 0.12 : 0;
       m.needsUpdate = true;
     }
+    const tintedRim =
+      chosen.id === 'veh_azure_roadster'
+        ? 0xdc2626
+        : chosen.id === 'veh_inferno_flame'
+          ? 0xf97316
+          : chosen.id === 'veh_venom_buggy'
+            ? 0x84cc16
+            : chosen.id === 'veh_capsule_moto'
+              ? 0xf1f5f9
+              : 0xe4e4e7;
+    rimMat.color.setHex(tintedRim);
+    rimMat.metalness = tintedRim === 0xe4e4e7 ? 0.9 : 0.72;
+    rimMat.roughness = tintedRim === 0xe4e4e7 ? 0.18 : 0.24;
+    rimMat.needsUpdate = true;
   };
 
   setSkin(skinId);

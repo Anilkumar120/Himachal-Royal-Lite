@@ -216,6 +216,17 @@ export const SkinItemIcon: React.FC<SkinItemIconProps> = ({
           <line x1="16" y1="36" x2="48" y2="36" stroke={accent} strokeWidth="1.6" />
         </g>
       )}
+
+      {cat === 'throwable' && (
+        <g>
+          <rect x="27" y="12" width="10" height="7" rx="1.5" fill={accent} stroke="#0f172a" strokeWidth="1.4" />
+          <path d="M36 14 L46 21 L44 26 L36 20 Z" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1.2" />
+          <circle cx="24" cy="15" r="3.2" fill="none" stroke="#facc15" strokeWidth="1.8" />
+          <ellipse cx="32" cy="37" rx="14" ry="17" fill={primary} stroke={accent} strokeWidth="1.8" />
+          <line x1="19" y1="31" x2="45" y2="31" stroke={secondary} strokeWidth="2" />
+          <line x1="19" y1="43" x2="45" y2="43" stroke={secondary} strokeWidth="2" />
+        </g>
+      )}
     </svg>
   );
 };
@@ -373,6 +384,47 @@ export const PetPortraitIcon: React.FC<{
           <rect x="22" y="40" width="20" height="14" rx="4" fill={scarf} stroke={accent} strokeWidth="1.4" />
           <line x1="32" y1="10" x2="32" y2="16" stroke={accent} strokeWidth="2.5" />
           <circle cx="32" cy="9" r="2.5" fill={accent} />
+        </g>
+      ) : petId === 'bastet_cat' ? (
+        <g>
+          <path d="M22 55 C23 41 26 36 32 36 C38 36 41 41 42 55 Z" fill={body} />
+          <path d="M22 39 L32 49 L42 39 L39 46 L32 51 L25 46 Z" fill={scarf} stroke={accent} strokeWidth="1.2" />
+          <polygon points="21,24 22,9 29,19" fill={body} stroke={scarf} strokeWidth="0.9" />
+          <polygon points="43,24 42,9 35,19" fill={body} stroke={scarf} strokeWidth="0.9" />
+          <ellipse cx="32" cy="27" rx="11" ry="10.5" fill={body} />
+          <ellipse cx="27.5" cy="26" rx="2.4" ry="1.4" fill="#fbbf24" />
+          <ellipse cx="36.5" cy="26" rx="2.4" ry="1.4" fill="#fbbf24" />
+          <line x1="27.5" y1="24.8" x2="27.5" y2="27.2" stroke="#09090b" strokeWidth="0.9" />
+          <line x1="36.5" y1="24.8" x2="36.5" y2="27.2" stroke="#09090b" strokeWidth="0.9" />
+        </g>
+      ) : petId === 'frost_kitty' ? (
+        <g>
+          <path d="M16 55 C16 32 22 14 32 14 C42 14 48 32 48 55 Z" fill={scarf} stroke={accent} strokeWidth="2" />
+          <circle cx="32" cy="30" r="11" fill={body} />
+          <circle cx="28" cy="29" r="2" fill="#0f172a" />
+          <circle cx="36" cy="29" r="2" fill="#0f172a" />
+          <polygon points="30.5,32 33.5,32 32,34" fill="#fb7185" />
+          <path d="M26 42 L32 46 L38 42" fill="none" stroke={accent} strokeWidth="2.2" strokeLinecap="round" />
+        </g>
+      ) : petId === 'mini_dino' ? (
+        <g>
+          <path d="M20 55 C19 42 22 31 32 30 C42 31 45 42 44 55 Z" fill={body} />
+          <ellipse cx="32" cy="45" rx="7" ry="9" fill={scarf} />
+          <ellipse cx="32" cy="25" rx="13" ry="10.5" fill={body} />
+          <polygon points="28,15 31,10 34,15" fill={accent} />
+          <circle cx="27" cy="24" r="2.2" fill="#0f172a" />
+          <circle cx="37" cy="24" r="2.2" fill="#0f172a" />
+          <path d="M25 30 Q32 33 39 30" fill="none" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+        </g>
+      ) : petId === 'astro_bot' ? (
+        <g>
+          <line x1="32" y1="8" x2="32" y2="15" stroke={scarf} strokeWidth="2.5" />
+          <circle cx="32" cy="8" r="2.4" fill={accent} />
+          <circle cx="32" cy="28" r="14" fill={body} stroke={scarf} strokeWidth="2.4" />
+          <rect x="21" y="21" width="22" height="12" rx="6" fill="#090d16" />
+          <circle cx="27.5" cy="27" r="2.4" fill={accent} />
+          <circle cx="36.5" cy="27" r="2.4" fill={accent} />
+          <rect x="23" y="42" width="18" height="12" rx="5" fill={scarf} stroke={body} strokeWidth="1.6" />
         </g>
       ) : petId === 'himalayan_pony' ? (
         <g>

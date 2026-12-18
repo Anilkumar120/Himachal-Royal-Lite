@@ -25,6 +25,8 @@ import { attachMultiplayerServer } from './server/multiplayer.ts';
 import { fetchLiveHimachalWeather } from './server/weatherService.ts';
 import {
   buyRoyalPass,
+  claimRoyalePassReward,
+  claimRpMission,
   createOrUpdateUser,
   createSquadInvite,
   getLeaderboard,
@@ -33,7 +35,10 @@ import {
   loginUser,
   manageCrew,
   openCrate,
+  purchaseRoyalePassLevels,
   recordMatchResult,
+  redeemRpPointCard,
+  redeemRpShopItem,
   registerUser,
   removeSquadInvite,
   sanitizeDistrict,
@@ -635,7 +640,85 @@ async function startServer() {
       res.status(401).json({ error: 'Register or sign in first.' });
       return;
     }
-    const result = buyRoyalPass(user.id);
+    const tier = req.body?.tier === 'elite_plus' ? 'elite_plus' : 'elite';
+    const result = buyRoyalPass(user.id, tier);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rp/claim', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const claimAll = req.body?.claimAll === true;
+    const level = typeof req.body?.level === 'number' ? req.body.level : Number(req.body?.level ?? 0);
+    const track = req.body?.track === 'elite' ? 'elite' : 'free';
+    const result = claimRoyalePassReward(user.id, { claimAll, level, track });
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rp/buy-levels', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const count = Math.max(1, Math.min(50, Math.floor(Number(req.body?.count ?? 1) || 1)));
+    const result = purchaseRoyalePassLevels(user.id, count);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rp/redeem-card', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const count = Math.max(1, Math.min(50, Math.floor(Number(req.body?.count ?? 1) || 1)));
+    const result = redeemRpPointCard(user.id, count);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rp/claim-mission', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const missionId = typeof req.body?.missionId === 'string' ? req.body.missionId : '';
+    const result = claimRpMission(user.id, missionId);
+    if ('error' in result) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rp/redeem-shop', (req: Request, res: Response) => {
+    const user = getBearerUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const itemId = typeof req.body?.itemId === 'string' ? req.body.itemId : '';
+    const result = redeemRpShopItem(user.id, itemId);
     if ('error' in result) {
       res.status(400).json({ error: result.error });
       return;
@@ -650,7 +733,9 @@ async function startServer() {
       return;
     }
     const crateType = req.body?.crateType === 'premium' ? 'premium' : 'classic';
-    const result = openCrate(user.id, crateType);
+    const useCoupon = req.body?.useCoupon === true;
+    const count = Number(req.body?.count) === 10 ? 10 : 1;
+    const result = openCrate(user.id, crateType, useCoupon, count);
     if ('error' in result) {
       res.status(400).json({ error: result.error });
       return;

@@ -176,7 +176,16 @@ export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
 }
 
 export function hasCachedPetGlbTemplate(petId: PetId): boolean {
-  if (petId === 'none' || petId === 'snow_leopard') return false;
+  if (
+    petId === 'none' ||
+    petId === 'snow_leopard' ||
+    petId === 'bastet_cat' ||
+    petId === 'frost_kitty' ||
+    petId === 'mini_dino' ||
+    petId === 'astro_bot'
+  ) {
+    return false;
+  }
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
@@ -2599,8 +2608,8 @@ export class GlbCharacterController {
 
   private state: GlbAvatarState = {
     enabled: false,
-    sourceType: 'sample',
-    sourceLabel: 'Soldier.glb',
+    sourceType: 'builtin',
+    sourceLabel: 'Sculpted Operator',
     status: 'idle',
     clipNames: [],
     flip180: true,
@@ -2671,9 +2680,19 @@ export class GlbCharacterController {
     this.emitState();
   }
 
+  public disableGlb(): void {
+    this.loadSeq++;
+    this.state.enabled = false;
+    this.state.sourceType = 'builtin';
+    this.state.sourceLabel = 'Sculpted Operator';
+    this.state.status = 'idle';
+    this.state.errorMessage = undefined;
+    this.root.visible = false;
+    this.emitState();
+  }
+
   public useBuiltinOperator(): void {
-    this.state.sourceType = 'sample';
-    this.ensurePresetCreatureGlb(this.loadout.creatureId);
+    this.disableGlb();
   }
 
   public setLoadout(next: Partial<GlbLoadoutConfig>): void {
@@ -2710,7 +2729,7 @@ export class GlbCharacterController {
       this.activeArchetype
     );
 
-    if (this.state.sourceType !== 'custom') {
+    if (this.state.sourceType === 'sample') {
       const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
       if (targetArchetype !== this.activeArchetype || !this.activeModel) {
         this.ensurePresetCreatureGlb(this.loadout.creatureId);

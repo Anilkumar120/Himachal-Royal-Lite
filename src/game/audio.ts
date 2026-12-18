@@ -864,6 +864,148 @@ class TacticalAudio {
       // ignore unavailable speech synthesis
     }
   }
+
+  public playCoinClaim(): void {
+    const v = this.uiVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const notes = [1046.5, 1318.5, 1568, 2093];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.048;
+      const osc = ctx.createOscillator();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14 * v, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
+  public playCrateRumble(durationSec = 1.05): void {
+    const v = this.uiVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const dur = Math.max(0.4, Math.min(2.0, durationSec));
+    // Rising suspense sub-bass + rattle pulses
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(48, now);
+    osc.frequency.exponentialRampToValueAtTime(148, now + dur);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(180, now);
+    lp.frequency.exponentialRampToValueAtTime(920, now + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.02 * v, now);
+    g.gain.exponentialRampToValueAtTime(0.24 * v, now + dur * 0.92);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+
+    // Metallic rising shimmer ticks
+    const ticks = 9;
+    for (let i = 0; i < ticks; i++) {
+      const p = i / (ticks - 1);
+      const t = now + Math.pow(p, 1.35) * (dur * 0.9);
+      const to = ctx.createOscillator();
+      to.type = 'triangle';
+      to.frequency.setValueAtTime(340 + p * 680, t);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime((0.04 + p * 0.09) * v, t);
+      tg.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      to.connect(tg);
+      tg.connect(ctx.destination);
+      to.start(t);
+      to.stop(t + 0.06);
+    }
+  }
+
+  public playRewardReveal(rarity: 'Common' | 'Rare' | 'Epic' | 'Mythic' | 'Conqueror'): void {
+    const v = this.uiVol;
+    const ctx = this.ensureContext();
+    if (!ctx || v <= 0.01) return;
+    const now = ctx.currentTime;
+    const isHigh = rarity === 'Mythic' || rarity === 'Conqueror';
+    const isEpic = rarity === 'Epic';
+
+    // Impact drop
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(isHigh ? 145 : isEpic ? 125 : 105, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + (isHigh ? 0.52 : 0.28));
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime((isHigh ? 0.34 : isEpic ? 0.24 : 0.16) * v, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + (isHigh ? 0.56 : 0.3));
+    sub.connect(sg);
+    sg.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.6);
+
+    // Filtered burst whoosh
+    const dur = isHigh ? 0.62 : 0.32;
+    const bufSize = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.28));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(isHigh ? 1600 : 1100, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + dur);
+    bp.Q.value = 0.7;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime((isHigh ? 0.24 : 0.14) * v, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    noise.connect(bp);
+    bp.connect(ng);
+    ng.connect(ctx.destination);
+    noise.start(now);
+
+    // Harmonic rarity fanfare chord
+    const chords: Record<string, number[]> = {
+      Common: [392, 493.88, 587.33],
+      Rare: [440, 554.37, 659.25, 880],
+      Epic: [392, 493.88, 587.33, 783.99, 987.77],
+      Mythic: [293.66, 440, 554.37, 659.25, 880, 1174.66],
+      Conqueror: [261.63, 392, 523.25, 659.25, 783.99, 1046.5, 1318.5],
+    };
+    const notes = chords[rarity] ?? chords.Common;
+    notes.forEach((freq, idx) => {
+      const t = now + 0.03 + idx * (isHigh ? 0.055 : 0.04);
+      const osc = ctx.createOscillator();
+      osc.type = isHigh && idx >= notes.length - 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(isHigh ? 2800 : 1900, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime((isHigh ? 0.11 : 0.09) * v, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (isHigh ? 0.85 : 0.45));
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.9);
+    });
+  }
+
+  public playPassUpgrade(isPlus = false): void {
+    this.playRewardReveal(isPlus ? 'Conqueror' : 'Mythic');
+  }
 }
 
 export const gameAudio = new TacticalAudio();
