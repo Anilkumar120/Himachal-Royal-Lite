@@ -41,6 +41,7 @@ import {
   EMOTE_CATALOG,
   SCOPE_MAGNIFICATIONS,
   HIMACHAL_DROP_ZONES,
+  HIMACHAL_HISTORIC_SITES,
   VEHICLE_SPEC_MAP,
   VOICE_PACK_LINES,
   WEAPON_SPECS,
@@ -59,6 +60,7 @@ import {
   type VoiceChatMessage,
   type WeaponId,
 } from '../shared/types.ts';
+import { ARMOR_LEVEL_STATS } from '../shared/combat.ts';
 import { ControlButtonIcon } from './ControlIcons.tsx';
 import { EmoteIcon, MatchItemIcon } from './GameItemIcons.tsx';
 import { HimachalCrest } from './HimachalCrest.tsx';
@@ -1268,6 +1270,37 @@ export const GameHud: React.FC<GameHudProps> = ({
                     </g>
                   );
                 })}
+                {HIMACHAL_HISTORIC_SITES.map((site) => {
+                  const sp = mapWorldToMini(site.x, site.z);
+                  const pinColor =
+                    site.kind === 'frontier'
+                      ? '#f87171'
+                      : site.kind === 'uprising'
+                        ? '#fb923c'
+                        : '#94a3b8';
+                  return (
+                    <g key={site.id}>
+                      <polygon
+                        points={`${sp.x},${sp.y - 1.5} ${sp.x + 1.5},${sp.y} ${sp.x},${sp.y + 1.5} ${sp.x - 1.5},${sp.y}`}
+                        fill={pinColor}
+                        stroke="#020617"
+                        strokeWidth="0.35"
+                      />
+                      <text
+                        x={sp.x + 1.9}
+                        y={sp.y + 1.0}
+                        fontSize="2.75"
+                        fill="#e2e8f0"
+                        fontWeight="700"
+                        stroke="#020617"
+                        strokeWidth="0.3"
+                        paintOrder="stroke"
+                      >
+                        {site.shortLabel}
+                      </text>
+                    </g>
+                  );
+                })}
                 {hud.nearbyFootprints.map((fp, idx) => {
                   const fpPos = mapWorldToMini(fp.x, fp.z);
                   return (
@@ -2247,26 +2280,42 @@ export const GameHud: React.FC<GameHudProps> = ({
                 />
                 <span className="font-mono">L{hud.bagLevel}</span>
               </button>
-              <span
-                className="flex items-center gap-0.5 text-sky-300"
-                title={`Vest Lv.${hud.vestLevel} (${hud.armor})`}
-              >
-                <MatchItemIcon
-                  kind={hud.vestLevel >= 3 ? 'vest3' : hud.vestLevel === 2 ? 'vest2' : 'vest1'}
-                  className="h-4 w-4"
-                />
-                <span className="font-mono tabular-nums">{hud.armor}</span>
-              </span>
-              <span
-                className="hidden items-center gap-0.5 font-mono text-amber-300 desktop:flex"
-                title={`Helmet Lv.${hud.helmetLevel} (${hud.helmetHp})`}
-              >
-                <MatchItemIcon
-                  kind={hud.helmetLevel >= 3 ? 'helmet3' : hud.helmetLevel === 2 ? 'helmet2' : 'helmet1'}
-                  className="h-4 w-4"
-                />
-                <span>{hud.helmetHp}</span>
-              </span>
+              {(() => {
+                const vestLv = Math.max(0, Math.min(3, Math.round(hud.vestLevel))) as 0 | 1 | 2 | 3;
+                const helmLv = Math.max(0, Math.min(3, Math.round(hud.helmetLevel))) as 0 | 1 | 2 | 3;
+                const vestDef = ARMOR_LEVEL_STATS[vestLv].reductionPct;
+                const helmDef = ARMOR_LEVEL_STATS[helmLv].reductionPct;
+                return (
+                  <>
+                    <span
+                      className="flex items-center gap-0.5 rounded bg-slate-800/80 px-1 py-0.5 text-sky-300"
+                      title={`Vest Lv.${vestLv} · ${hud.armor} HP · ${vestDef}% Damage Reduction`}
+                    >
+                      <MatchItemIcon
+                        kind={vestLv >= 3 ? 'vest3' : vestLv === 2 ? 'vest2' : 'vest1'}
+                        className="h-4 w-4"
+                      />
+                      <span className="font-mono text-[9px] font-bold leading-none tabular-nums">
+                        {vestLv > 0 ? `L${vestLv}` : '—'}
+                      </span>
+                      <span className="font-mono text-[10px] leading-none tabular-nums">{hud.armor}</span>
+                    </span>
+                    <span
+                      className="flex items-center gap-0.5 rounded bg-slate-800/80 px-1 py-0.5 text-amber-300"
+                      title={`Helmet Lv.${helmLv} · ${hud.helmetHp} HP · ${helmDef}% Headshot Reduction`}
+                    >
+                      <MatchItemIcon
+                        kind={helmLv >= 3 ? 'helmet3' : helmLv === 2 ? 'helmet2' : 'helmet1'}
+                        className="h-4 w-4"
+                      />
+                      <span className="font-mono text-[9px] font-bold leading-none tabular-nums">
+                        {helmLv > 0 ? `L${helmLv}` : '—'}
+                      </span>
+                      <span className="font-mono text-[10px] leading-none tabular-nums">{hud.helmetHp}</span>
+                    </span>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="h-5 w-px bg-slate-700" />

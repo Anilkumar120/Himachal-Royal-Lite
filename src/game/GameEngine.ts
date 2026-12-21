@@ -122,6 +122,7 @@ import {
   hasCachedSampleGltfTemplate,
   onGlbTemplatesReady,
   preloadAllGlbTemplates,
+  shouldUseBuiltinRealisticRig,
   type GlbAvatarState,
 } from './glbCharacter.ts';
 import { getVehicleSeatLocalOffsets, type VehicleRig } from './vehicles.ts';
@@ -1471,7 +1472,7 @@ export class GameEngine {
     this.glbController = new GlbCharacterController(
       !isLite && this.settings.shadowsEnabled,
       (state) => {
-        this.localRig?.setProceduralBodyVisible?.(!state.enabled);
+        this.localRig?.setProceduralBodyVisible?.(!this.glbController?.hasActiveModel());
         this.callbacks.onGlbAvatarChange?.(state);
       },
       this.textures
@@ -1875,20 +1876,36 @@ export class GameEngine {
   }
 
   private initSnowSystem(isLite: boolean): void {
-    const count = isLite ? 380 : 760;
+    const count = isLite ? 360 : 720;
     this.snowPositions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       this.snowPositions[i * 3] = (Math.random() - 0.5) * 90;
       this.snowPositions[i * 3 + 1] = Math.random() * 45;
       this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 90;
     }
+    const snowCanvas = document.createElement('canvas');
+    snowCanvas.width = 64;
+    snowCanvas.height = 64;
+    const sctx = snowCanvas.getContext('2d');
+    if (sctx) {
+      const grad = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.45, 'rgba(236,246,255,0.65)');
+      grad.addColorStop(1, 'rgba(220,238,255,0)');
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 64, 64);
+    }
+    const snowTex = new THREE.CanvasTexture(snowCanvas);
+    snowTex.needsUpdate = true;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
     const mat = new THREE.PointsMaterial({
       color: 0xffffff,
-      size: 0.34,
+      map: snowTex,
+      size: 0.28,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.72,
+      alphaTest: 0.04,
       depthWrite: false,
     });
     this.snowPoints = new THREE.Points(geo, mat);
@@ -2789,11 +2806,16 @@ export class GameEngine {
     }
     const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
     const rig = createVehicleGroup(this.lobbyParkedVehicleKind, !isLite, this.lobbyParkedVehicleSkin);
-    // Screen-left-rear in pedGroup (+X = screen left, +Z = behind hero, camera looks -Z -> +Z)
-    rig.root.position.set(2.22, 0.0, 1.85);
+    const carScale = 0.68;
+    rig.root.scale.setScalar(carScale);
     rig.root.rotation.y = Math.PI - 0.82;
-    rig.root.scale.setScalar(0.68);
-    this.attachSoftContactShadow(rig.root, 2.75, 5.2, -0.02, 0.68);
+    rig.root.updateMatrixWorld(true);
+    const carBox = new THREE.Box3().setFromObject(rig.root);
+    const minY = Number.isFinite(carBox.min.y) ? carBox.min.y : 0;
+    // Turntable deck top sits at y ~ 0.095 inside lobbyShowcaseGroup; align tire bottoms flush!
+    const groundY = 0.085 - minY;
+    rig.root.position.set(2.38, groundY, 2.05);
+    this.attachSoftContactShadow(rig.root, 2.75, 5.2, Math.max(-0.02, -minY / carScale + 0.008), 0.72);
     this.lobbyShowcaseGroup.add(rig.root);
     this.lobbyParkedVehicleRig = rig;
   }
@@ -6624,7 +6646,10 @@ export class GameEngine {
         rig.setLobbyPose(true);
         rig.setWeaponVisual(mateWeapon);
         let glbBot: GlbBotAnimator | null = null;
-        if (hasCachedSampleGltfTemplate()) {
+        if (
+          hasCachedSampleGltfTemplate() &&
+          !shouldUseBuiltinRealisticRig(mate.creatureId, mate.equippedSkins?.xsuit)
+        ) {
           glbBot = new GlbBotAnimator(
             false,
             mate.creatureId,
@@ -8325,7 +8350,10 @@ export class GameEngine {
       slot.rig.root.visible = true;
       slot.rig.root.position.set(px + off.x, py + off.y, pz + off.z);
       slot.rig.root.rotation.y = idx === 0 ? 0.18 : idx === 1 ? -0.18 : 0.28;
-      if (hasCachedSampleGltfTemplate()) {
+      if (
+        hasCachedSampleGltfTemplate() &&
+        !shouldUseBuiltinRealisticRig(cid, m.equippedSkins?.xsuit)
+      ) {
         if (!slot.glbBot || slot.glbCreatureId !== cid) {
           if (slot.glbBot) {
             slot.rig.root.remove(slot.glbBot.root);
@@ -8339,6 +8367,9 @@ export class GameEngine {
         slot.glbBot.setAppearance(cid, m.equippedSkins, 'm416lite', 0, cid === 'survivor_classic' ? 3 : 0, 0);
         slot.glbBot.root.visible = true;
         slot.rig.setProceduralBodyVisible?.(false);
+      } else {
+        if (slot.glbBot) slot.glbBot.root.visible = false;
+        slot.rig.setProceduralBodyVisible?.(true);
       }
     });
   }
@@ -8919,7 +8950,10 @@ export class GameEngine {
 
     const targetCreature: CreatureId = actor.creatureId ?? 'commando';
     const targetOutfit = actor.equippedSkins?.outfit ?? '';
-    if (hasCachedSampleGltfTemplate()) {
+    if (
+      hasCachedSampleGltfTemplate() &&
+      !shouldUseBuiltinRealisticRig(targetCreature, actor.equippedSkins?.xsuit)
+    ) {
       if (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit) {
         if (slot.glbBot) {
           slot.rig.root.remove(slot.glbBot.root);
@@ -9188,10 +9222,14 @@ export class GameEngine {
           ? Math.min(0.45, (moveDist / Math.max(dt, 0.001)) * 0.14)
           : Math.min(1, (moveDist / Math.max(dt, 0.001)) / 6.5);
 
-      const useGlbBot = hasGlbTemplate && glbUsed < glbBotCap && distSq < glbDistSqMax;
-      if (useGlbBot) glbUsed++;
       const targetCreature: CreatureId = actor.creatureId ?? 'commando';
       const targetOutfit = actor.equippedSkins?.outfit ?? '';
+      const useGlbBot =
+        hasGlbTemplate &&
+        glbUsed < glbBotCap &&
+        distSq < glbDistSqMax &&
+        !shouldUseBuiltinRealisticRig(targetCreature, actor.equippedSkins?.xsuit);
+      if (useGlbBot) glbUsed++;
       const needsGlbBuild =
         useGlbBot &&
         (!slot.glbBot || slot.glbCreatureId !== targetCreature || slot.glbOutfitSkin !== targetOutfit);

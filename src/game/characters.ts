@@ -2168,20 +2168,63 @@ export function createOperatorRig(
   neonTopGroup.add(pearlRing, flowerCenter);
   neonTopGroup.visible = false;
 
-  // Solar Valkyrie: Blue-Gold Shoulder Armor Straps + Gold Gauntlet Trim
+  // Solar Valkyrie: Curved Teal-Blue Armored Shoulder Straps + Gold Buckles + Winged Gold Chest Filigree
   const valkyrieTopGroup = new THREE.Group();
-  const valkBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.32, metalness: 0.45 });
-  for (const sx of [-0.155, 0.155]) {
-    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.018, 8, 16, Math.PI * 1.15), valkBlueMat);
+  const valkBlueMat = new THREE.MeshStandardMaterial({
+    color: 0x0c5b91,
+    roughness: 0.34,
+    metalness: 0.52,
+    envMapIntensity: 1.25,
+  });
+  const valkGoldFiligreeMat = new THREE.MeshStandardMaterial({
+    color: 0xd9a84e,
+    roughness: 0.24,
+    metalness: 0.88,
+    envMapIntensity: 1.4,
+  });
+  for (const sx of [-1, 1] as const) {
+    // Smooth curved shoulder strap hugging torso contour
+    const strap = new THREE.Mesh(
+      new THREE.TorusGeometry(0.118, 0.017, 8, 22, Math.PI * 1.18),
+      valkBlueMat
+    );
     strap.rotation.y = Math.PI / 2;
-    strap.rotation.z = -0.15;
-    strap.position.set(sx, 0.525, 0.005);
-    const goldEdge = new THREE.Mesh(new THREE.TorusGeometry(0.118, 0.007, 6, 16, Math.PI * 1.15), goldTrimMat);
+    strap.rotation.z = -0.18;
+    strap.position.set(sx * 0.148, 0.515, 0.008);
+    const goldEdge = new THREE.Mesh(
+      new THREE.TorusGeometry(0.121, 0.006, 6, 22, Math.PI * 1.18),
+      valkGoldFiligreeMat
+    );
     goldEdge.rotation.y = Math.PI / 2;
-    goldEdge.rotation.z = -0.15;
-    goldEdge.position.set(sx + (sx < 0 ? -0.014 : 0.014), 0.528, 0.005);
-    valkyrieTopGroup.add(strap, goldEdge);
+    goldEdge.rotation.z = -0.18;
+    goldEdge.position.set(sx * 0.161, 0.518, 0.008);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.038, 0.016), valkGoldFiligreeMat);
+    buckle.position.set(sx * 0.144, 0.535, 0.105);
+    buckle.rotation.x = -0.35;
+    // Gold wing chest filigree flaring from sternum toward collarbone
+    for (let w = 0; w < 3; w++) {
+      const feather = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.008, 0.088 - w * 0.018, 4, 8),
+        valkGoldFiligreeMat
+      );
+      feather.position.set(sx * (0.056 + w * 0.022), 0.488 - w * 0.018, 0.132 - w * 0.008);
+      feather.rotation.z = sx * (0.85 + w * 0.22);
+      feather.rotation.x = -0.14;
+      valkyrieTopGroup.add(feather);
+    }
+    valkyrieTopGroup.add(strap, goldEdge, buckle);
   }
+  // Central sternum gold emblem & subtle collar rim
+  const sternumCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), valkGoldFiligreeMat);
+  sternumCrest.scale.set(0.95, 1.35, 0.48);
+  sternumCrest.position.set(0, 0.478, 0.138);
+  const valkNeckRim = new THREE.Mesh(
+    new THREE.TorusGeometry(0.068, 0.008, 6, 18),
+    valkGoldFiligreeMat
+  );
+  valkNeckRim.rotation.x = Math.PI / 2 - 0.12;
+  valkNeckRim.position.set(0, 0.618, 0.008);
+  valkyrieTopGroup.add(sternumCrest, valkNeckRim);
   valkyrieTopGroup.visible = false;
 
   // Hoodie Folded Back Hood
@@ -2214,7 +2257,7 @@ export function createOperatorRig(
   }
   harnessGroup.visible = false;
 
-  // Sleek Matte Cordura Tactical Vest (Only shown in-match when armor looted!)
+  // Advanced Level 1 / 2 / 3 Ballistic Tactical Vest (Distinct visual progression!)
   const vestGroup = new THREE.Group();
   const vestPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.194, 0.172, 0.34, 16), armorMat);
   vestPlate.scale.set(1.12, 1, 0.74);
@@ -2227,14 +2270,45 @@ export function createOperatorRig(
     strap.rotation.x = 0.08;
     vestGroup.add(strap);
   }
+
+  // Lv.2+ MOLLE Plate Carrier Pouches & Admin Panel
+  const vestLv2Details = new THREE.Group();
   for (const mx of [-0.078, 0, 0.078]) {
-    const magPouch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.042), pouchMat);
-    magPouch.position.set(mx, 0.295, 0.14);
-    vestGroup.add(magPouch);
+    const magPouch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.046), pouchMat);
+    magPouch.position.set(mx, 0.295, 0.142);
+    vestLv2Details.add(magPouch);
   }
-  const chestAdmin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.078, 0.03), pouchMat);
-  chestAdmin.position.set(0, 0.45, 0.146);
-  vestGroup.add(chestAdmin);
+  const chestAdmin = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.082, 0.032), pouchMat);
+  chestAdmin.position.set(0, 0.45, 0.148);
+  const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.036), armorMat);
+  backPlate.position.set(0, 0.39, -0.128);
+  vestLv2Details.add(chestAdmin, backPlate);
+  vestGroup.add(vestLv2Details);
+
+  // Lv.3 Heavy Military Ballistic Collar, Shoulder Pauldrons, Side Plates & Groin Guard
+  const vestLv3Details = new THREE.Group();
+  const neckCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.126, 0.148, 0.078, 16, 1, true, Math.PI * 0.18, Math.PI * 1.64),
+    armorMat
+  );
+  neckCollar.position.set(0, 0.59, -0.01);
+  const groinGuard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.125, 0.034), armorMat);
+  groinGuard.position.set(0, 0.18, 0.132);
+  groinGuard.rotation.x = 0.14;
+  for (const sx of [-1, 1] as const) {
+    const pauldron = new THREE.Mesh(
+      new THREE.SphereGeometry(0.082, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      armorMat
+    );
+    pauldron.scale.set(0.85, 0.9, 1.15);
+    pauldron.position.set(sx * 0.205, 0.55, 0.0);
+    pauldron.rotation.z = sx * -0.42;
+    const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.21, 0.14), pouchMat);
+    sidePlate.position.set(sx * 0.198, 0.34, 0.0);
+    vestLv3Details.add(pauldron, sidePlate);
+  }
+  vestLv3Details.add(neckCollar, groinGuard);
+  vestGroup.add(vestLv3Details);
 
   // Seamless Anatomical Shoulder Sockets (tucked cleanly inside deltoid/sleeve seam)
   const shoulderGeo = new THREE.SphereGeometry(0.052, 14, 12);
@@ -2471,37 +2545,91 @@ export function createOperatorRig(
   wavyBobGroup.add(bobBack);
   wavyBobGroup.visible = false;
 
-  // Fiery Multi-Lock Billowing Flame Hair (Solar Valkyrie)
+  // Fiery Cascading Flame Hair (Sculpted curved red -> orange -> amber-gold ribbon plumes matching reference!)
   const flameHairGroup = new THREE.Group();
-  const flameBackMid = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 14), flameMidMat);
-  flameBackMid.scale.set(1.35, 1, 0.45);
-  flameBackMid.position.set(0, 0.72, -0.105);
-  const flameBackTip = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.48, 14), hairTipMat);
-  flameBackTip.scale.set(1.42, 1, 0.42);
-  flameBackTip.position.set(0, 0.56, -0.118);
-  flameHairGroup.add(flameBackMid, flameBackTip);
-  for (let i = 0; i < 6; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const tier = Math.floor(i / 2);
-    const lock = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.036, 0.24 + tier * 0.08, 6, 10),
-      tier === 0 ? hairMat : tier === 1 ? flameMidMat : hairTipMat
+  const flameRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd9260f,
+    roughness: 0.72,
+    metalness: 0.05,
+    bumpMap: getHairStrandBumpTexture(),
+    bumpScale: 0.012,
+    emissive: 0x7c1506,
+    emissiveIntensity: 0.14,
+  });
+  const flameAmberMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.68,
+    metalness: 0.06,
+    bumpMap: getHairStrandBumpTexture(),
+    bumpScale: 0.01,
+    emissive: 0xb45309,
+    emissiveIntensity: 0.16,
+  });
+  // Soft crimson crown volume hugging top & temples naturally
+  const crownHairL = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 8, 12), flameRedMat);
+  crownHairL.position.set(-0.072, 0.855, 0.025);
+  crownHairL.rotation.set(0.28, 0.18, 0.42);
+  const crownHairR = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.16, 8, 12), flameRedMat);
+  crownHairR.position.set(0.072, 0.855, 0.025);
+  crownHairR.rotation.set(0.28, -0.18, -0.42);
+  flameHairGroup.add(crownHairL, crownHairR);
+
+  // Sculpted flowing curved ribbon locks fanning down shoulders & back
+  const lockCount = 11;
+  for (let i = 0; i < lockCount; i++) {
+    const t = (i / (lockCount - 1)) * 2 - 1; // -1 .. +1
+    const absT = Math.abs(t);
+    const topX = t * 0.105;
+    const midX = t * (0.195 + absT * 0.065);
+    const tipX = t * (0.285 + absT * 0.10);
+    const lenY = 0.56 - absT * 0.12;
+    const backZ = -0.078 - (1 - absT) * 0.042 - (i % 2) * 0.018;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(topX, 0.875 - absT * 0.045, backZ + 0.025),
+      new THREE.Vector3(midX * 0.82, 0.72 - absT * 0.05, backZ - 0.015),
+      new THREE.Vector3(midX, 0.54 - absT * 0.04, backZ - 0.032),
+      new THREE.Vector3(tipX, 0.88 - lenY - 0.10, backZ - 0.045),
+    ]);
+    const tubeGeo = new THREE.TubeGeometry(curve, 12, 0.026 + (1 - absT) * 0.012, 7, false);
+    const mat = i % 3 === 0 ? flameRedMat : i % 3 === 1 ? flameMidMat : flameAmberMat;
+    const strand = new THREE.Mesh(tubeGeo, mat);
+    strand.scale.set(1.15, 1.0, 0.58);
+    flameHairGroup.add(strand);
+  }
+  // Framing face tendrils sweeping gracefully beside cheekbones
+  for (const sx of [-1, 1] as const) {
+    const tendrilCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.092, 0.86, 0.048),
+      new THREE.Vector3(sx * 0.112, 0.74, 0.052),
+      new THREE.Vector3(sx * 0.128, 0.62, 0.028),
+      new THREE.Vector3(sx * 0.155, 0.50, -0.01),
+    ]);
+    const tendril = new THREE.Mesh(
+      new THREE.TubeGeometry(tendrilCurve, 10, 0.016, 6, false),
+      flameMidMat
     );
-    lock.position.set(side * (0.145 + tier * 0.048), 0.78 - tier * 0.14, -0.055 - tier * 0.015);
-    lock.rotation.z = side * (0.28 + tier * 0.14);
-    flameHairGroup.add(lock);
+    flameHairGroup.add(tendril);
   }
   flameHairGroup.visible = false;
 
-  // Golden Sunburst Halo Crown (Solar Valkyrie)
+  // Forged Antique Bronze-Gold Sunburst Halo Crown (Solar Valkyrie)
   const haloCrownGroup = new THREE.Group();
-  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.011, 8, 28), goldTrimMat);
-  haloRing.position.set(0, 0.89, -0.065);
-  haloCrownGroup.add(haloRing);
-  for (let r = 0; r < 9; r++) {
-    const a = ((r - 4) / 4) * (Math.PI * 0.48);
-    const ray = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.095, 5), goldTrimMat);
-    ray.position.set(Math.sin(a) * 0.205, 0.89 + Math.cos(a) * 0.205, -0.065);
+  const bronzeCrownMat = new THREE.MeshStandardMaterial({
+    color: 0xc29346,
+    roughness: 0.30,
+    metalness: 0.86,
+    envMapIntensity: 1.4,
+  });
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.158, 0.010, 8, 32), bronzeCrownMat);
+  haloRing.position.set(0, 0.89, -0.068);
+  const haloInner = new THREE.Mesh(new THREE.TorusGeometry(0.132, 0.0045, 6, 28), bronzeCrownMat);
+  haloInner.position.set(0, 0.89, -0.066);
+  haloCrownGroup.add(haloRing, haloInner);
+  for (let r = 0; r < 11; r++) {
+    const a = ((r - 5) / 5) * (Math.PI * 0.54);
+    const rayLen = r % 2 === 0 ? 0.105 : 0.062;
+    const ray = new THREE.Mesh(new THREE.ConeGeometry(0.011, rayLen, 5), bronzeCrownMat);
+    ray.position.set(Math.sin(a) * (0.165 + rayLen * 0.42), 0.89 + Math.cos(a) * (0.165 + rayLen * 0.42), -0.068);
     ray.rotation.z = -a;
     haloCrownGroup.add(ray);
   }
@@ -2602,38 +2730,52 @@ export function createOperatorRig(
   const helmetRim = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.008, 8, 24), armorMat);
   helmetRim.rotation.x = Math.PI / 2;
   helmetRim.position.set(0, -0.015, 0);
-  const nvgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.038, 0.016), gunMetalMat);
+  // Lv.2+ Tactical ACH Side Rails, NVG Shroud Mount & Comms Earcups
+  const nvgShroud = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.042, 0.018), gunMetalMat);
   nvgShroud.position.set(0, 0.052, 0.124);
   nvgShroud.rotation.x = -0.32;
-  const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.268, 0.014, 0.052), armorMat);
+  const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.270, 0.016, 0.056), armorMat);
   sideRail.position.set(0, 0.014, 0.005);
+  const helmLv2Group = new THREE.Group();
+  helmLv2Group.add(nvgShroud, sideRail);
+  for (const sx of [-1, 1] as const) {
+    const earCup = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.030, 0.022, 12), armorMat);
+    earCup.rotation.z = Math.PI / 2;
+    earCup.position.set(sx * 0.122, -0.026, 0.0);
+    helmLv2Group.add(earCup);
+  }
 
-  // Lv.3 Spetsnaz Armored Flipped-Down Slit Face Shield + Chinstrap
+  // Lv.3 Spetsnaz Altyn Heavy Titanium Face Shield + Rivets + Rear Counterweight + Comms Antenna
   const spetsnazVisorGroup = new THREE.Group();
-  const visorPlateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
+  const visorPlateMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.36, metalness: 0.78 });
   const visorUpper = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.128, 0.13, 0.036, 18, 1, false, -0.95, 1.9),
+    new THREE.CylinderGeometry(0.130, 0.132, 0.038, 20, 1, false, -0.95, 1.9),
     visorPlateMat
   );
-  visorUpper.position.set(0, -0.002, 0.01);
+  visorUpper.position.set(0, -0.002, 0.012);
   const visorLower = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.13, 0.124, 0.052, 18, 1, false, -0.92, 1.84),
+    new THREE.CylinderGeometry(0.132, 0.126, 0.054, 20, 1, false, -0.92, 1.84),
     visorPlateMat
   );
-  visorLower.position.set(0, -0.058, 0.01);
+  visorLower.position.set(0, -0.058, 0.012);
   const visorSlitBack = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.122, 0.122, 0.022, 16, 1, false, -0.85, 1.7),
-    new THREE.MeshBasicMaterial({ color: 0x09090b })
+    new THREE.CylinderGeometry(0.124, 0.124, 0.020, 18, 1, false, -0.85, 1.7),
+    new THREE.MeshBasicMaterial({ color: 0x05070a })
   );
-  visorSlitBack.position.set(0, -0.026, 0.008);
+  visorSlitBack.position.set(0, -0.028, 0.010);
+  const rearCounterweight = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.052, 0.038), gunMetalMat);
+  rearCounterweight.position.set(0, 0.018, -0.126);
+  const commsAntenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.16, 6), gunMetalMat);
+  commsAntenna.position.set(-0.118, 0.075, -0.045);
+  commsAntenna.rotation.z = 0.08;
   const chinstrap = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.009, 6, 18, Math.PI), beltMat);
   chinstrap.rotation.y = Math.PI / 2;
   chinstrap.rotation.z = Math.PI * 0.92;
   chinstrap.position.set(0, -0.068, 0.016);
-  spetsnazVisorGroup.add(visorUpper, visorLower, visorSlitBack, chinstrap);
+  spetsnazVisorGroup.add(visorUpper, visorLower, visorSlitBack, rearCounterweight, commsAntenna, chinstrap);
   spetsnazVisorGroup.visible = false;
 
-  helmet.add(helmetRim, nvgShroud, sideRail, spetsnazVisorGroup);
+  helmet.add(helmetRim, helmLv2Group, spetsnazVisorGroup);
 
   // Contoured Domed Tactical Cap / Himachali Pahadi Topi (zero soup-can cylinder!)
   const capGroup = new THREE.Group();
@@ -3613,10 +3755,10 @@ export function createOperatorRig(
       leftKneePivot.rotation.set(0.06, 0, 0);
       rightKneePivot.rotation.set(0.16, 0, 0);
     } else if (lobbyStance && currentPosture === 'stand') {
-      // BGMI hero lobby rifle stance: buttstock UP on screen-left (-X), barrel angled DOWN-RIGHT (+X, slightly +Z)
+      // BGMI hero diagonal showcase hold (matching reference): stock high-left at right shoulder, barrel angled down-right across chest
       gunGroup.rotation.order = 'YXZ';
-      gunGroup.position.set(0.015, 0.325, 0.235);
-      gunGroup.rotation.set(0.30, 1.14, 0.08);
+      gunGroup.position.set(0.02, 0.365, 0.225);
+      gunGroup.rotation.set(0.32, 1.18, 0.04);
       updateLobbyArmIK();
       // Athletic BGMI contrapposto V-stance: wider shoulder-width base, splayed feet, natural front knee flex
       leftLeg.position.x = -0.118;
@@ -3669,12 +3811,15 @@ export function createOperatorRig(
 
   const applyGearVisualsInternal = () => {
     vestGroup.visible = currentVestLevel > 0;
+    vestLv2Details.visible = currentVestLevel >= 2;
+    vestLv3Details.visible = currentVestLevel >= 3;
     if (currentVestLevel > 0) {
       const vs = 0.95 + currentVestLevel * 0.032;
       vestGroup.scale.set(vs, 0.96 + currentVestLevel * 0.025, 0.94 + currentVestLevel * 0.035);
     }
 
     helmet.visible = currentHelmetLevel > 0;
+    helmLv2Group.visible = currentHelmetLevel >= 2;
     if (currentHelmetLevel > 0) {
       const hs = 0.96 + currentHelmetLevel * 0.032;
       helmet.scale.set(hs * 0.96, hs * 1.02, hs * 1.04);
@@ -6603,6 +6748,26 @@ export interface WeaponVisualBundle {
   dispose: () => void;
 }
 
+function normalizeExtrudeUvs(geo: THREE.BufferGeometry, tileX = 1, tileY = 1): THREE.BufferGeometry {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const uv = geo.attributes.uv;
+  const pos = geo.attributes.position;
+  if (!bb || !uv || !pos) return geo;
+  const sizeX = Math.max(1e-4, bb.max.x - bb.min.x);
+  const sizeY = Math.max(1e-4, bb.max.y - bb.min.y);
+  const sizeZ = Math.max(1e-4, bb.max.z - bb.min.z);
+  // Pick the two largest spatial axes so side profiles & elongated hulls map smoothly to [0..1]
+  const useZY = sizeZ >= sizeX;
+  for (let i = 0; i < uv.count; i++) {
+    const uVal = useZY ? (pos.getZ(i) - bb.min.z) / sizeZ : (pos.getX(i) - bb.min.x) / sizeX;
+    const vVal = (pos.getY(i) - bb.min.y) / sizeY;
+    uv.setXY(i, uVal * tileX, vVal * tileY);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
 function buildBeveledReceiverGeo(): THREE.ExtrudeGeometry {
   const s = new THREE.Shape();
   // Side profile in (z, y): extruded along X width then rotated into rifle (+Z forward) orientation
@@ -6626,6 +6791,7 @@ function buildBeveledReceiverGeo(): THREE.ExtrudeGeometry {
   });
   geo.translate(0, 0, -0.024);
   geo.rotateY(-Math.PI / 2);
+  normalizeExtrudeUvs(geo, 1.0, 0.65);
   return geo;
 }
 
@@ -6648,6 +6814,7 @@ function buildBeveledHandguardGeo(): THREE.ExtrudeGeometry {
     bevelSegments: 2,
   });
   geo.translate(0, 0, -0.1425);
+  normalizeExtrudeUvs(geo, 1.15, 0.5);
   return geo;
 }
 
@@ -6670,6 +6837,7 @@ function buildBeveledPmagGeo(curvedStrong = false): THREE.ExtrudeGeometry {
   });
   geo.translate(0, 0, -0.017);
   geo.rotateY(-Math.PI / 2);
+  normalizeExtrudeUvs(geo, 0.6, 1.0);
   return geo;
 }
 
@@ -6700,6 +6868,7 @@ function buildBeveledStockGeo(): THREE.ExtrudeGeometry {
   });
   geo.translate(0, 0, -0.021);
   geo.rotateY(-Math.PI / 2);
+  normalizeExtrudeUvs(geo, 0.9, 0.6);
   return geo;
 }
 
@@ -6721,6 +6890,7 @@ function buildBeveledPistolGripGeo(): THREE.ExtrudeGeometry {
   });
   geo.translate(0, 0, -0.014);
   geo.rotateY(-Math.PI / 2);
+  normalizeExtrudeUvs(geo, 0.45, 0.7);
   return geo;
 }
 
@@ -6778,11 +6948,11 @@ export function createWeaponVisualBundle(
   const iceCoreMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x7dd3fc,
-    emissiveIntensity: 0.55,
-    roughness: 0.15,
+    emissiveIntensity: 0.72,
+    roughness: 0.14,
     metalness: 0.25,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.92,
   });
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0x7c3f18,
@@ -7057,6 +7227,15 @@ export function createWeaponVisualBundle(
     }
   });
 
+  // Ensure internal ice core renders first so translucent frosted Glacier shells show it cleanly inside
+  iceCoreGroup.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) o.renderOrder = 0;
+  });
+  for (const outerMesh of [receiver, receiverTopShroud, handguardCore, buttBody, magBodyStd]) {
+    outerMesh.renderOrder = 1;
+  }
+
+  let activeFinishKey: 'glacier' | 'arcane' | 'verdant' | 'standard' | '' = '';
   const baseMetalColor = new THREE.Color(0x273240);
   const targetTintColor = new THREE.Color();
 
@@ -7064,7 +7243,8 @@ export function createWeaponVisualBundle(
     mat: THREE.MeshPhysicalMaterial,
     tintHex: number,
     opacity: number,
-    emissiveBoost: number
+    emissiveBoost: number,
+    recompile: boolean
   ) => {
     mat.map = getCustomGunSkinTexture('glacier');
     mat.bumpMap = gearPbr.glacierBump;
@@ -7085,7 +7265,7 @@ export function createWeaponVisualBundle(
     mat.transparent = true;
     mat.opacity = opacity;
     mat.depthWrite = true;
-    mat.needsUpdate = true;
+    if (recompile) mat.needsUpdate = true;
   };
 
   const resetStandardFinish = (
@@ -7094,7 +7274,9 @@ export function createWeaponVisualBundle(
     roughness: number,
     metalness: number,
     clearcoat: number,
-    envMapIntensity: number
+    clearcoatRoughness: number,
+    envMapIntensity: number,
+    recompile: boolean
   ) => {
     mat.map = map;
     mat.bumpMap = null;
@@ -7104,11 +7286,16 @@ export function createWeaponVisualBundle(
     mat.roughness = roughness;
     mat.metalness = metalness;
     mat.clearcoat = clearcoat;
+    mat.clearcoatRoughness = clearcoatRoughness;
     mat.iridescence = 0;
+    mat.iridescenceIOR = 1.3;
+    mat.ior = 1.5;
+    mat.emissive.setHex(0x000000);
+    mat.emissiveIntensity = 0;
     mat.transparent = false;
     mat.opacity = 1;
     mat.envMapIntensity = envMapIntensity;
-    mat.needsUpdate = true;
+    if (recompile) mat.needsUpdate = true;
   };
 
   const setWeapon = (
@@ -7122,42 +7309,61 @@ export function createWeaponVisualBundle(
     const spec = WEAPON_SPECS[weaponId] ?? WEAPON_SPECS.m416lite;
     const lowSkin = (gunSkinId ?? '').toLowerCase();
     const isGlacier =
-      lowSkin.includes('glacier') || lowSkin.includes('frost') || lowSkin.includes('ice') || lowSkin.includes('crystal');
+      lowSkin.includes('glacier') ||
+      lowSkin.includes('frost') ||
+      lowSkin.includes('crystal') ||
+      /(^|_)ice($|_)/.test(lowSkin);
     const isArcane =
-      lowSkin.includes('sovereign') || lowSkin.includes('arcane') || lowSkin.includes('gold') || lowSkin.includes('pharaoh');
-    const isVerdant = lowSkin.includes('verdant') || lowSkin.includes('jade') || lowSkin.includes('emerald');
+      lowSkin.includes('sovereign') ||
+      lowSkin.includes('arcane') ||
+      lowSkin.includes('gold') ||
+      lowSkin.includes('pharaoh');
+    const isVerdant =
+      lowSkin.includes('verdant') || lowSkin.includes('jade') || lowSkin.includes('emerald');
 
-    iceCoreGroup.visible = isGlacier;
+    const finishKey: 'glacier' | 'arcane' | 'verdant' | 'standard' = isGlacier
+      ? 'glacier'
+      : isArcane
+      ? 'arcane'
+      : isVerdant
+      ? 'verdant'
+      : 'standard';
+    const recompile = finishKey !== activeFinishKey;
+    activeFinishKey = finishKey;
 
     if (isGlacier) {
       // Photorealistic translucent crystalline frosted-ice Glacier M416 (matching BGMI reference!)
-      applyCrystalFinish(gunBodyMat, 0x99dcff, 0.87, 0.14);
-      applyCrystalFinish(gunAccentMat, 0xbcecff, 0.84, 0.22);
-      applyCrystalFinish(gunMetalMat, 0x6ba7cc, 0.92, 0.10);
-      applyCrystalFinish(magMat, 0xa8e1ff, 0.80, 0.18);
+      applyCrystalFinish(gunBodyMat, 0x99dcff, 0.82, 0.14, recompile);
+      applyCrystalFinish(gunAccentMat, 0xbcecff, 0.78, 0.22, recompile);
+      applyCrystalFinish(gunMetalMat, 0x6ba7cc, 0.90, 0.10, recompile);
+      applyCrystalFinish(magMat, 0xa8e1ff, 0.76, 0.18, recompile);
     } else if (isArcane) {
-      resetStandardFinish(gunBodyMat, getCustomGunSkinTexture('arcane'), 0.26, 0.86, 0.85, 1.55);
-      resetStandardFinish(gunAccentMat, getCustomGunSkinTexture('arcane'), 0.18, 0.94, 0.95, 1.65);
-      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.24, 0.92, 0.4, 1.48);
-      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.44, 0.46, 0.25, 1.25);
+      resetStandardFinish(gunBodyMat, getCustomGunSkinTexture('arcane'), 0.26, 0.86, 0.85, 0.12, 1.55, recompile);
+      resetStandardFinish(gunAccentMat, getCustomGunSkinTexture('arcane'), 0.18, 0.94, 0.95, 0.10, 1.65, recompile);
+      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.24, 0.92, 0.4, 0.18, 1.48, recompile);
+      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.44, 0.46, 0.25, 0.20, 1.25, recompile);
       gunBodyMat.color.setHex(gunTintHex ?? 0xd9a84e);
       gunAccentMat.color.setHex(gunAccentHex ?? 0xfde047);
       gunAccentMat.emissive.setHex(emissiveHex ?? 0xd97706);
       gunAccentMat.emissiveIntensity = 0.24;
+      gunMetalMat.color.setHex(0x14171f);
+      magMat.color.setHex(0x182230);
     } else if (isVerdant) {
-      resetStandardFinish(gunBodyMat, getCustomGunSkinTexture('verdant'), 0.28, 0.72, 0.78, 1.48);
-      resetStandardFinish(gunAccentMat, getCustomGunSkinTexture('verdant'), 0.22, 0.84, 0.88, 1.55);
-      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.26, 0.90, 0.3, 1.45);
-      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.46, 0.38, 0.2, 1.25);
+      resetStandardFinish(gunBodyMat, getCustomGunSkinTexture('verdant'), 0.28, 0.72, 0.78, 0.14, 1.48, recompile);
+      resetStandardFinish(gunAccentMat, getCustomGunSkinTexture('verdant'), 0.22, 0.84, 0.88, 0.12, 1.55, recompile);
+      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.26, 0.90, 0.3, 0.20, 1.45, recompile);
+      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.46, 0.38, 0.2, 0.22, 1.25, recompile);
       gunBodyMat.color.setHex(0xffffff);
       gunAccentMat.color.setHex(gunAccentHex ?? 0x9bff4d);
       gunAccentMat.emissive.setHex(emissiveHex ?? 0x16a34a);
       gunAccentMat.emissiveIntensity = 0.16;
+      gunMetalMat.color.setHex(0x1a222d);
+      magMat.color.setHex(0x182230);
     } else {
-      resetStandardFinish(gunBodyMat, textures?.gunMetalTex ?? null, 0.34, 0.74, 0.36, 1.38);
-      resetStandardFinish(gunAccentMat, textures?.gunMetalTex ?? null, 0.26, 0.80, 0.58, 1.48);
-      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.24, 0.90, 0.28, 1.45);
-      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.46, 0.38, 0.22, 1.25);
+      resetStandardFinish(gunBodyMat, textures?.gunMetalTex ?? null, 0.34, 0.74, 0.36, 0.18, 1.38, recompile);
+      resetStandardFinish(gunAccentMat, textures?.gunMetalTex ?? null, 0.26, 0.80, 0.58, 0.12, 1.48, recompile);
+      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.24, 0.90, 0.28, 0.20, 1.45, recompile);
+      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.46, 0.38, 0.22, 0.22, 1.25, recompile);
       const rawHex = gunTintHex != null ? gunTintHex : spec.color;
       targetTintColor.set(rawHex);
       const hasCustomPaint =
@@ -7171,16 +7377,9 @@ export function createWeaponVisualBundle(
       if (emissiveHex != null && hasCustomPaint) {
         gunAccentMat.emissive.setHex(emissiveHex);
         gunAccentMat.emissiveIntensity = 0.22;
-      } else {
-        gunAccentMat.emissive.setHex(0x000000);
-        gunAccentMat.emissiveIntensity = 0;
       }
-      gunBodyMat.emissive.setHex(0x000000);
-      gunBodyMat.emissiveIntensity = 0;
       gunMetalMat.color.setHex(0x1a222d);
-      gunMetalMat.emissive.setHex(0x000000);
       magMat.color.setHex(0x182230);
-      magMat.emissive.setHex(0x000000);
     }
 
     const cat = spec.category;
@@ -7271,7 +7470,7 @@ export function createWeaponVisualBundle(
       bladeMat.dispose();
       group.traverse((o) => {
         const m = (o as THREE.Mesh).geometry;
-        if (m) m.dispose();
+        if (m && !m.userData?.shared) m.dispose();
       });
     },
   };
@@ -7312,6 +7511,7 @@ function buildSculptedPackHullGeo(): THREE.ExtrudeGeometry {
     curveSegments: 10,
   });
   geo.translate(0, 0, -0.0575);
+  normalizeExtrudeUvs(geo, 1.0, 1.0);
   return geo;
 }
 
@@ -7325,8 +7525,26 @@ function buildFrontStrapMesh(side: -1 | 1, mat: THREE.Material, trimMat: THREE.M
     new THREE.Vector3(side * 0.136, 0.175, 0.138),
     new THREE.Vector3(side * 0.128, 0.045, 0.132),
   ]);
-  const strapTube = new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.021, 8, false), mat);
-  strapTube.scale.set(1.32, 1.0, 0.56);
+  const tubularSegs = 18;
+  const radialSegs = 8;
+  const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.022, radialSegs, false);
+  // Flatten tube cross-section around the centerline without distorting world X/Z placement
+  const pos = tubeGeo.attributes.position;
+  const ringVerts = radialSegs + 1;
+  const cPt = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegs; i++) {
+    curve.getPointAt(i / tubularSegs, cPt);
+    for (let j = 0; j < ringVerts; j++) {
+      const idx = i * ringVerts + j;
+      const dx = pos.getX(idx) - cPt.x;
+      const dy = pos.getY(idx) - cPt.y;
+      const dz = pos.getZ(idx) - cPt.z;
+      pos.setXYZ(idx, cPt.x + dx * 1.32, cPt.y + dy * 0.85, cPt.z + dz * 0.45);
+    }
+  }
+  pos.needsUpdate = true;
+  tubeGeo.computeVertexNormals();
+  const strapTube = new THREE.Mesh(tubeGeo, mat);
   g.add(strapTube);
 
   // Armored gold-trimmed chest buckle clasp on front strap
@@ -7350,12 +7568,11 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
 
   const helmetMat = new THREE.MeshPhysicalMaterial({
     color: 0x374151,
-    roughness: 0.34,
-    metalness: 0.48,
-    clearcoat: 0.42,
-    bumpMap: pbr.molleBump,
-    bumpScale: 0.005,
-    envMapIntensity: 1.35,
+    roughness: 0.32,
+    metalness: 0.52,
+    clearcoat: 0.46,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.4,
   });
   const visorMat = new THREE.MeshPhysicalMaterial({
     color: 0x0b1220,
@@ -7366,10 +7583,8 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
   });
   const capMat = new THREE.MeshStandardMaterial({
     color: 0x991b1b,
-    roughness: 0.78,
+    roughness: 0.80,
     metalness: 0.06,
-    bumpMap: pbr.molleBump,
-    bumpScale: 0.004,
   });
   const bagMat = new THREE.MeshStandardMaterial({
     color: 0x4b5563,
@@ -7399,7 +7614,7 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
     metalness: 0.75,
   });
 
-  // 1. Upgraded High-Cut Ballistic Helmet with NVG Shroud Mount & ARC Side Rails
+  // 1. Advanced Lv.1 / Lv.2 / Lv.3 Ballistic Helmet
   const helmetShell = new THREE.Mesh(
     new THREE.SphereGeometry(0.132, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
     helmetMat
@@ -7415,13 +7630,28 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
   railL.position.set(0.125, 0.086, 0.01);
   const railR = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.028, 0.11), hardwareMat);
   railR.position.set(-0.125, 0.086, 0.01);
+  const earCupL = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.022, 10), hardwareMat);
+  earCupL.rotation.z = Math.PI / 2;
+  earCupL.position.set(0.124, 0.056, 0.005);
+  const earCupR = earCupL.clone();
+  earCupR.position.x = -0.124;
+  const helmLv2Bundle = new THREE.Group();
+  helmLv2Bundle.add(nvgMount, railL, railR, earCupL, earCupR);
+
   const visorCurve = new THREE.Mesh(
     new THREE.CylinderGeometry(0.132, 0.126, 0.088, 18, 1, true, -0.78, 1.56),
     visorMat
   );
   visorCurve.position.set(0, 0.036, 0.012);
+  const rearPack = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.048, 0.036), hardwareMat);
+  rearPack.position.set(0, 0.095, -0.125);
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.006, 0.15, 6), hardwareMat);
+  antenna.position.set(-0.118, 0.155, -0.042);
+  const helmLv3Bundle = new THREE.Group();
+  helmLv3Bundle.add(visorCurve, rearPack, antenna);
+
   const helmetGroup = new THREE.Group();
-  helmetGroup.add(helmetShell, helmetRim, nvgMount, railL, railR, visorCurve);
+  helmetGroup.add(helmetShell, helmetRim, helmLv2Bundle, helmLv3Bundle);
 
   // 2. Tactical Cap
   const capDome = new THREE.Mesh(
@@ -7492,6 +7722,8 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
       trimMat.color.setHex(opts.accentHex);
 
       helmetGroup.visible = opts.helmetLevel > 0;
+      helmLv2Bundle.visible = opts.helmetLevel >= 2;
+      helmLv3Bundle.visible = opts.helmetLevel >= 3 || opts.spetsnaz;
       const hs = 0.94 + opts.helmetLevel * 0.04;
       helmetGroup.scale.setScalar(hs);
       visorCurve.visible = opts.helmetLevel >= 3 || opts.spetsnaz;

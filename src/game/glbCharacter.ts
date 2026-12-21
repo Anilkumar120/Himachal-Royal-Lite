@@ -188,6 +188,16 @@ export function hasCachedPetGlbTemplate(petId: PetId): boolean {
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
+export function shouldUseBuiltinRealisticRig(creatureId: CreatureId, xsuitId?: string): boolean {
+  if (xsuitId === 'xsuit_verdant' || xsuitId === 'xsuit_shimla_ignis') return true;
+  if (creatureId === 'woman_solar_valkyrie') return true;
+  const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
+  if (spec && (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl')) {
+    return true;
+  }
+  return false;
+}
+
 export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArchetype {
   const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
   if (!spec) return 'soldier';
@@ -1024,7 +1034,13 @@ function cloneAndStyleMaterials(
     const mesh = obj as THREE.Mesh;
     const origMat = mesh.material;
     if (!origMat) return;
-    const mats = Array.isArray(origMat) ? origMat.map((m) => m.clone()) : [origMat.clone()];
+    const srcArr = Array.isArray(origMat) ? origMat : [origMat];
+    const mats = srcArr.map((m) => {
+      if (m.userData?.clonedByStyle) return m;
+      const cloned = m.clone();
+      cloned.userData = { ...cloned.userData, clonedByStyle: true };
+      return cloned;
+    });
 
     for (const m of mats) {
       if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
@@ -1104,7 +1120,11 @@ function cloneAndStyleMaterials(
       std.needsUpdate = true;
     }
 
-    mesh.material = Array.isArray(origMat) ? mats : mats[0];
+    if (Array.isArray(origMat)) {
+      if (mats.some((m, i) => m !== srcArr[i])) mesh.material = mats;
+    } else if (mats[0] !== srcArr[0]) {
+      mesh.material = mats[0];
+    }
   });
 }
 
@@ -1211,52 +1231,54 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const armorMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     emissive: 0x0f172a,
-    emissiveIntensity: 0.08,
-    roughness: 0.30,
-    metalness: 0.88,
+    emissiveIntensity: 0.05,
+    roughness: 0.42,
+    metalness: 0.56,
     bumpMap: pbrMaps.carbonBump,
-    bumpScale: 0.014,
+    bumpScale: 0.016,
     roughnessMap: pbrMaps.carbonRoughness,
-    envMapIntensity: 1.32,
+    envMapIntensity: 0.65,
   });
   const armorTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xf5c86b,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.28,
-    roughness: 0.22,
-    metalness: 0.92,
+    color: 0xc28f34,
+    emissive: 0x7c4a08,
+    emissiveIntensity: 0.14,
+    roughness: 0.34,
+    metalness: 0.68,
     bumpMap: pbrMaps.brushedBump,
-    bumpScale: 0.007,
-    envMapIntensity: 1.4,
+    bumpScale: 0.008,
+    envMapIntensity: 0.68,
     side: THREE.DoubleSide,
   });
   const wingEdgeMat = new THREE.MeshStandardMaterial({
-    color: 0xfde68a,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.55,
-    roughness: 0.18,
-    metalness: 0.72,
+    color: 0xd4a44a,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.18,
+    roughness: 0.34,
+    metalness: 0.52,
+    envMapIntensity: 0.62,
     side: THREE.DoubleSide,
   });
   const flameMat = new THREE.MeshStandardMaterial({
     map: pbrMaps.flameMantleMap,
     color: 0xffffff,
-    emissive: 0xea580c,
+    emissive: 0xd9480f,
     emissiveMap: pbrMaps.flameMantleMap,
-    emissiveIntensity: 0.42,
-    roughness: 0.36,
-    metalness: 0.14,
+    emissiveIntensity: 0.36,
+    roughness: 0.44,
+    metalness: 0.10,
+    envMapIntensity: 0.45,
     side: THREE.DoubleSide,
   });
   const flameBronzeMat = new THREE.MeshStandardMaterial({
-    color: 0xb98948,
-    emissive: 0x78350f,
+    color: 0x9a6b28,
+    emissive: 0x5c2808,
     emissiveIntensity: 0.14,
-    roughness: 0.30,
-    metalness: 0.88,
+    roughness: 0.36,
+    metalness: 0.66,
     bumpMap: pbrMaps.brushedBump,
-    bumpScale: 0.01,
-    envMapIntensity: 1.4,
+    bumpScale: 0.012,
+    envMapIntensity: 0.62,
     side: THREE.DoubleSide,
   });
   const facePhotoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
@@ -1439,18 +1461,33 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const flameMantleGrp = new THREE.Group();
   const flameLocks: Array<{ mesh: THREE.Mesh; baseRotZ: number; baseRotX: number; phase: number }> = [];
   const plumeGeo = buildFeatherVaneGeometry(0.68, 0.088);
+  {
+    plumeGeo.computeBoundingBox();
+    const bb = plumeGeo.boundingBox;
+    const uv = plumeGeo.attributes.uv;
+    const pos = plumeGeo.attributes.position;
+    if (bb && uv && pos) {
+      const spanX = Math.max(1e-4, bb.max.x - bb.min.x);
+      const spanY = Math.max(1e-4, bb.max.y - bb.min.y);
+      for (let k = 0; k < uv.count; k++) {
+        uv.setXY(k, (pos.getX(k) - bb.min.x) / spanX, (pos.getY(k) - bb.min.y) / spanY);
+      }
+      uv.needsUpdate = true;
+    }
+  }
   for (let i = 0; i < 10; i++) {
     const side = i < 5 ? -1 : 1;
     const idx = i % 5;
     const lock = new THREE.Mesh(plumeGeo, flameMat);
-    const xPos = side * (0.045 + idx * 0.068);
-    const yPos = 0.295 - idx * 0.032;
-    const zPos = -0.105 - idx * 0.024;
-    const rotZ = side * (-1.12 - idx * 0.12);
-    const rotX = 0.16 + idx * 0.05;
+    const xPos = side * (0.04 + idx * 0.058);
+    const yPos = 0.24 - idx * 0.022;
+    const zPos = -0.125 - idx * 0.018;
+    // Fan both sides symmetrically downward & outward behind shoulders/back
+    const rotZ = -Math.PI / 2 + side * (0.14 + idx * 0.13);
+    const rotX = -0.18 - idx * 0.04;
     lock.position.set(xPos, yPos, zPos);
-    lock.rotation.set(rotX, side * (-0.28 - idx * 0.06), rotZ);
-    lock.scale.set(0.88 + (4 - idx) * 0.08, 0.92 + idx * 0.14, 1.0);
+    lock.rotation.set(rotX, side * (-0.22 - idx * 0.05), rotZ);
+    lock.scale.set(0.86 + (4 - idx) * 0.09, 0.90 + idx * 0.10, 1.0);
     flameMantleGrp.add(lock);
     flameLocks.push({ mesh: lock, baseRotZ: rotZ, baseRotX: rotX, phase: i * 0.72 });
   }
@@ -1497,8 +1534,24 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
           ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
           : undefined;
 
-      crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex);
+      crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex).lerp(new THREE.Color(0x6b4710), 0.34);
       crownGoldMat.emissive.setHex(xSpec ? xSpec.auraHex : spec.accentHex);
+      crownGoldMat.emissiveIntensity = 0.14;
+      crownGoldMat.roughness = 0.36;
+      crownGoldMat.metalness = 0.68;
+      crownGoldMat.envMapIntensity = 0.64;
+
+      // Fit armor plates/pauldrons/brooch cleanly onto each rig's torso below the chin
+      if (archetype === 'michelle') {
+        xSuitGroup.position.set(0, -0.095, -0.01);
+        xSuitGroup.scale.set(0.82, 0.86, 0.86);
+      } else if (archetype === 'xbot') {
+        xSuitGroup.position.set(0, -0.04, 0);
+        xSuitGroup.scale.set(0.92, 0.94, 0.94);
+      } else {
+        xSuitGroup.position.set(0, 0, 0);
+        xSuitGroup.scale.set(1, 1, 1);
+      }
 
       // Keep sculpted GLB faces & bodies clean; only overlay photo disc when player uploaded one
       const hasPhoto = Boolean(faceDataUrl);
@@ -1545,15 +1598,15 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         flameMantleGrp.visible = isIgnis;
         wingLeftPivot.visible = !isIgnis;
         wingRightPivot.visible = !isIgnis;
-        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b1120), isIgnis ? 0.62 : 0.44);
+        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b1120), isIgnis ? 0.58 : 0.48);
         armorMat.emissive.setHex(xSpec.secondaryHex);
-        armorMat.emissiveIntensity = 0.05;
-        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x855a14), 0.28);
+        armorMat.emissiveIntensity = 0.04;
+        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x6e470c), 0.36);
         armorTrimMat.emissive.setHex(xSpec.auraHex);
-        armorTrimMat.emissiveIntensity = 0.11 + Math.max(0, xSuitLevel - 1) * 0.03;
-        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x1f2937), 0.14);
+        armorTrimMat.emissiveIntensity = 0.10 + Math.max(0, xSuitLevel - 1) * 0.025;
+        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x1e293b), 0.28);
         wingEdgeMat.emissive.setHex(xSpec.auraHex);
-        wingEdgeMat.emissiveIntensity = 0.14 + Math.max(0, xSuitLevel - 1) * 0.04;
+        wingEdgeMat.emissiveIntensity = 0.10 + Math.max(0, xSuitLevel - 1) * 0.025;
         const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.09;
         wingLeftPivot.scale.setScalar(wingScale);
         wingRightPivot.scale.setScalar(wingScale);
@@ -1624,7 +1677,7 @@ function disposeObjectSubtree(obj: THREE.Object3D): void {
   const disposedTextures = new Set<THREE.Texture>();
   obj.traverse((child) => {
     const mesh = child as THREE.Mesh;
-    if (mesh.geometry) {
+    if (mesh.geometry && !mesh.geometry.userData?.shared) {
       mesh.geometry.dispose();
     }
     const rawMat = mesh.material;
@@ -2195,11 +2248,11 @@ function applyBoneEmoteAndWeaponPose(
 
   // Two-handed Weapon Grip Pose in root (+Z front) space — works identically for all GLBs
   if (opts.lobbyStance) {
-    // BGMI Tactical Chest-Ready Hold: Rifle held angled across front of chest with BOTH hands
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, -0.58, 0.78, 0.92);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.52, 0.22, 0.82, 0.92);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.52, 0.82, 0.92);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.42, 0.26, 0.87, 0.92);
+    // BGMI Tactical Diagonal Chest-Ready Hold: right hand tight on pistol grip, left hand forward cradling handguard
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.18, -0.58, 0.72, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.44, 0.14, 0.78, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.14, -0.46, 0.84, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.52, -0.02, 0.80, 0.94);
   } else {
     // Combat Forward Aim Hold: Right shoulder & hand high aiming +Z forward, Left hand forward on handguard
     const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
@@ -2231,33 +2284,39 @@ function updateWeaponGripTransform(
     bones.rightHand.getWorldPosition(_handRightRoot);
     root.worldToLocal(_handRightRoot);
     weaponGroup.position.copy(_handRightRoot);
-    weaponGroup.position.y += 0.03 + (opts.drawDrop ?? 0);
-    weaponGroup.position.z += (opts.recoilZ ?? 0);
+    weaponGroup.position.y += (opts.lobbyStance ? 0.05 : 0.03) + (opts.drawDrop ?? 0);
+    weaponGroup.position.z += (opts.lobbyStance ? 0.02 : 0) + (opts.recoilZ ?? 0);
   } else {
     const yOff = opts.posture === 'prone' ? 0.36 : opts.posture === 'crouch' ? 0.92 : 1.28;
     weaponGroup.position.set(-0.14 - (opts.peekLean ?? 0) * 0.12, yOff + (opts.drawDrop ?? 0), 0.36 + (opts.recoilZ ?? 0));
   }
 
   if (opts.lobbyStance) {
-    // Aim weapon cleanly forward-across-chest from RightHand toward LeftHand (never sideways out behind back!)
+    // Diagonal BGMI hero rifle hold: grip locked at rightHand, barrel angled across chest & down-forward to leftHand
     if (bones.rightHand && bones.leftHand) {
+      bones.leftHand.updateWorldMatrix(true, false);
       bones.leftHand.getWorldPosition(_handLeftRoot);
       root.worldToLocal(_handLeftRoot);
       _aimDirRoot.subVectors(_handLeftRoot, _handRightRoot);
-      _aimDirRoot.z = Math.max(0.32, Math.abs(_aimDirRoot.z) + 0.36);
-      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y + 0.08, -0.15, 0.28);
+      // Preserve real cross-chest diagonal from right hand toward left hand while angling gently downward/forward
+      _aimDirRoot.x = Math.max(0.24, Math.abs(_aimDirRoot.x) * 0.92 + 0.14);
+      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y - 0.12, -0.34, -0.06);
+      _aimDirRoot.z = THREE.MathUtils.clamp(_aimDirRoot.z + 0.08, 0.18, 0.42);
       if (_aimDirRoot.lengthSq() > 1e-4) {
         _aimDirRoot.normalize();
         _tmpQuat.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
         weaponGroup.quaternion.copy(_tmpQuat);
+        // Shift weapon slightly forward along barrel axis so pistol grip sits snugly inside right palm
+        weaponGroup.position.addScaledVector(_aimDirRoot, 0.11);
         if (opts.drawTilt) {
           weaponGroup.rotateZ(opts.drawTilt);
         }
         return;
       }
     }
-    _aimDirRoot.set(0.42, 0.08, 0.90).normalize();
+    _aimDirRoot.set(0.84, -0.26, 0.48).normalize();
     weaponGroup.quaternion.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
+    weaponGroup.position.addScaledVector(_aimDirRoot, 0.11);
     if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
   } else {
     // Combat stance: barrel ALWAYS aims straight ahead along +Z toward target crosshair
@@ -2918,6 +2977,12 @@ export class GlbCharacterController {
   }
 
   public hasActiveModel(): boolean {
+    if (
+      this.state.sourceType === 'sample' &&
+      shouldUseBuiltinRealisticRig(this.loadout.creatureId, this.loadout.equippedSkins?.xsuit)
+    ) {
+      return false;
+    }
     return this.state.enabled && this.activeModel !== null;
   }
 
@@ -2995,7 +3060,7 @@ export class GlbCharacterController {
       accentHex: hasXSuit ? 0xe6b85c : cSpec.accentHex,
       showCap: false,
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
-      strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0e74b8,
+      strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0c5b91,
       showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuit,
     });
 
@@ -3008,6 +3073,10 @@ export class GlbCharacterController {
     );
 
     if (this.state.sourceType === 'sample') {
+      if (shouldUseBuiltinRealisticRig(this.loadout.creatureId, this.loadout.equippedSkins?.xsuit)) {
+        this.root.visible = false;
+        return;
+      }
       const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
       if (targetArchetype !== this.activeArchetype || !this.activeModel) {
         if (cachedTemplates[targetArchetype]) {
@@ -3021,6 +3090,7 @@ export class GlbCharacterController {
       ) {
         cloneAndStyleMaterials(this.activeModel, targetArchetype, this.loadout.creatureId, this.loadout.equippedSkins);
       }
+      this.root.visible = this.hasActiveModel();
     }
   }
 
@@ -3304,6 +3374,15 @@ export class GlbCharacterController {
     const cSpecSync = CREATURE_CATALOG.find((c) => c.id === this.loadout.creatureId) ?? CREATURE_CATALOG[0];
     const hasXSuitSync = Boolean(eqSync.xsuit && eqSync.xsuit !== 'xsuit_none');
     const bagSkinSync = ALL_SKIN_CATALOG.find((s) => s.id === eqSync.bag);
+    const gunSpecSync = ALL_SKIN_CATALOG.find((s) => s.id === eqSync.gun);
+    this.weaponBundle.setWeapon(
+      this.loadout.weaponId,
+      this.loadout.attachments,
+      resolveSkinTint(eqSync.gun, parseHexColor(WEAPON_SPECS[this.loadout.weaponId]?.color, 0x334155)),
+      gunSpecSync?.accentHex ?? null,
+      gunSpecSync?.rarity === 'Mythic' || gunSpecSync?.rarity === 'Conqueror' ? gunSpecSync.accentHex : null,
+      eqSync.gun
+    );
     this.gearBundle.setGear({
       helmetLevel: archetype === 'soldier' ? 0 : this.loadout.helmetLevel ?? 0,
       bagLevel: this.loadout.bagLevel ?? 0,
@@ -3313,7 +3392,7 @@ export class GlbCharacterController {
       accentHex: hasXSuitSync ? 0xe6b85c : cSpecSync.accentHex,
       showCap: false,
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
-      strapHex: bagSkinSync && eqSync.bag !== 'bag_ranger' ? bagSkinSync.primaryHex : 0x0e74b8,
+      strapHex: bagSkinSync && eqSync.bag !== 'bag_ranger' ? bagSkinSync.primaryHex : 0x0c5b91,
       showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuitSync,
     });
     this.cosmeticRig.updateLook(
@@ -3389,7 +3468,7 @@ export class GlbCharacterController {
   }
 
   public update(dt: number, u: GlbUpdateState): void {
-    if (!this.state.enabled || !this.activeModel) {
+    if (!this.hasActiveModel() || !this.activeModel) {
       this.root.visible = false;
       return;
     }

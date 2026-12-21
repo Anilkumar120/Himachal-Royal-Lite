@@ -277,11 +277,14 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
       flourishT = 0;
       autoSpinIdle = 0;
     };
+    let disposed = false;
     swapModelRef.current = swapModel;
     swapModel();
+    let glbReadySubscribed = false;
     const unsubGlb = onGlbTemplatesReady(() => {
-      if (!disposed) swapModel();
+      if (glbReadySubscribed && !disposed) swapModel();
     });
+    glbReadySubscribed = true;
 
     // Pointer drag 360° orbit (respecting 90° CSS portrait rotation)
     const onPointerDown = (e: PointerEvent) => {
@@ -334,7 +337,6 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
 
     const tmpColor = new THREE.Color();
     const lookTarget = new THREE.Vector3();
-    let disposed = false;
     let rafId = 0;
     let timerId = 0;
     let lastTime = performance.now();

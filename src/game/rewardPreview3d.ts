@@ -35,6 +35,7 @@ import {
   hasCachedPetGlbTemplate,
   onGlbTemplatesReady,
   preloadAllGlbTemplates,
+  shouldUseBuiltinRealisticRig,
 } from './glbCharacter.ts';
 
 export interface RewardVisualSpec {
@@ -895,7 +896,7 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
     const creatureId = spec.creatureId ?? 'commando';
     const merged = normalizeEquippedSkins(spec.equippedSkins);
     const arch = getCreatureGlbArchetype(creatureId);
-    if (hasCachedCharacterGlbTemplate(arch)) {
+    if (hasCachedCharacterGlbTemplate(arch) && !shouldUseBuiltinRealisticRig(creatureId, merged.xsuit)) {
       const glbBot = new GlbBotAnimator(false, creatureId, merged, textures);
       glbBot.root.visible = true;
       glbBot.setAppearance(creatureId, merged, spec.preferredWeapon ?? 'm416lite', 0, 0, 0, spec.xSuitLevel ?? 1);
@@ -989,7 +990,7 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
     const isPants = skin?.category === 'pants';
     const isXSuit = skin?.category === 'xsuit' && skin.id !== 'xsuit_none';
     const arch = getCreatureGlbArchetype(creatureId);
-    if (hasCachedCharacterGlbTemplate(arch)) {
+    if (hasCachedCharacterGlbTemplate(arch) && !shouldUseBuiltinRealisticRig(creatureId, merged.xsuit)) {
       const glbBot = new GlbBotAnimator(false, creatureId, merged, textures);
       glbBot.root.visible = true;
       glbBot.setAppearance(
@@ -1030,6 +1031,7 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
           });
         },
         dispose: () => {
+          wrapper.remove(glbBot.root);
           glbBot.dispose();
           disposeObject3D(wrapper);
         },
@@ -1222,7 +1224,7 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
       accentHex: skin.accentHex,
       showCap: isCap,
       spetsnaz: isSpetsnaz,
-      strapHex: isBag ? (skin.id === 'bag_ranger' ? 0x0e74b8 : skin.primaryHex) : undefined,
+      strapHex: isBag ? (skin.id === 'bag_ranger' ? 0x0c5b91 : skin.primaryHex) : undefined,
       showStraps: isBag,
     });
     const anchor = isBag ? gear.backAnchor : gear.headAnchor;

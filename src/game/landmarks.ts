@@ -22,7 +22,7 @@ import {
   type RockVariant,
   type WalkableFloorPad,
 } from '../shared/worldColliders.ts';
-import type { IndoorSpot } from '../shared/types.ts';
+import { HIMACHAL_HISTORIC_SITES, type IndoorSpot } from '../shared/types.ts';
 import type { ProceduralTextureSet } from './textures.ts';
 
 export type { ColliderBox, WalkableFloorPad };
@@ -2188,6 +2188,258 @@ export function buildHimachalLandmarks(
     addPtsInst(bulbGeo, amberBeaconMat, amberPts, 0.38);
 
     scene.add(runwayGroup);
+  }
+
+  // 13. Authentic 1900s-2000s Himachal Pradesh Historic Cantonments, Barracks, Uprising Memorials & Frontier Outposts
+  {
+    const concreteBunkerMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x6b706c, roughness: 0.92, metalness: 0.08 })
+    );
+    const sandbagMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x9b8c6b, roughness: 0.95, metalness: 0.02 })
+    );
+    const memorialMarbleMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 0.58, metalness: 0.06 })
+    );
+    const oliveRoofMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x45513d, roughness: 0.78, metalness: 0.22 })
+    );
+    const flagSaffronMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.75, side: THREE.DoubleSide })
+    );
+    const histGroup = new THREE.Group();
+    histGroup.name = 'HimachalHistoricSites';
+
+    const barracksWallGeo = trackGeo(new THREE.BoxGeometry(10.5, 4.2, 5.4));
+    const barracksPlinthGeo = trackGeo(new THREE.BoxGeometry(11.6, 2.0, 6.8));
+    const barracksRoofGeo = trackGeo(new THREE.ConeGeometry(8.2, 2.8, 4));
+    barracksRoofGeo.rotateY(Math.PI * 0.25);
+    const pillarGeo = trackGeo(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 6));
+    const winGeo = trackGeo(new THREE.BoxGeometry(1.1, 1.3, 0.18));
+    const doorGeo = trackGeo(new THREE.BoxGeometry(1.2, 2.3, 0.2));
+    const bunkerBodyGeo = trackGeo(new THREE.BoxGeometry(6.6, 2.8, 5.2));
+    const bunkerRoofGeo = trackGeo(new THREE.BoxGeometry(7.2, 0.48, 5.8));
+    const slitGeo = trackGeo(new THREE.BoxGeometry(3.4, 0.48, 0.35));
+    const sandbagGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.42, 0.55));
+    const poleGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.09, 7.6, 6));
+    const flagGeo = trackGeo(new THREE.PlaneGeometry(1.8, 1.1));
+    const plinthGeo = trackGeo(new THREE.BoxGeometry(3.6, 1.5, 3.6));
+    const obeliskGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.78, 5.6, 4));
+    const towerBaseGeo = trackGeo(new THREE.BoxGeometry(3.8, 5.6, 3.8));
+    const towerCapGeo = trackGeo(new THREE.BoxGeometry(4.5, 0.36, 4.5));
+    const towerRoofGeo = trackGeo(new THREE.ConeGeometry(3.4, 2.0, 4));
+    towerRoofGeo.rotateY(Math.PI * 0.25);
+    const cottageWallGeo = trackGeo(new THREE.BoxGeometry(5.6, 3.6, 4.4));
+    const cottageRoofGeo = trackGeo(new THREE.ConeGeometry(4.6, 2.0, 4));
+    cottageRoofGeo.rotateY(Math.PI * 0.25);
+
+    const addSiteCollider = (x: number, y: number, z: number, halfX: number, halfZ: number, height: number) => {
+      colliders.push({
+        minX: x - halfX,
+        maxX: x + halfX,
+        minZ: z - halfZ,
+        maxZ: z + halfZ,
+        minY: y - 0.5,
+        topY: y + height,
+        kind: 'building',
+      });
+    };
+
+    const addFlagpole = (x: number, z: number, yaw: number) => {
+      const y = groundHeightAt(x, z);
+      const fp = new THREE.Group();
+      fp.position.set(x, y, z);
+      fp.rotation.y = yaw;
+      const pole = new THREE.Mesh(poleGeo, steelMat);
+      pole.position.y = 3.8;
+      pole.castShadow = true;
+      fp.add(pole);
+      const flag = new THREE.Mesh(flagGeo, flagSaffronMat);
+      flag.position.set(0.95, 6.85, 0);
+      fp.add(flag);
+      histGroup.add(fp);
+    };
+
+    const addSandbagRow = (cx: number, cy: number, cz: number, count: number, yaw: number) => {
+      const row = new THREE.Group();
+      row.position.set(cx, cy, cz);
+      row.rotation.y = yaw;
+      for (let i = 0; i < count; i++) {
+        const bag = new THREE.Mesh(sandbagGeo, sandbagMat);
+        bag.position.set((i - (count - 1) * 0.5) * 1.15, 0.21, 0);
+        bag.castShadow = true;
+        row.add(bag);
+        if (i < count - 1) {
+          const top = new THREE.Mesh(sandbagGeo, sandbagMat);
+          top.position.set((i - (count - 2) * 0.5) * 1.15, 0.61, 0.04);
+          row.add(top);
+        }
+      }
+      histGroup.add(row);
+    };
+
+    const addPahadiCottage = (cx: number, cz: number, yaw: number) => {
+      const cy = groundHeightAt(cx, cz);
+      const g = new THREE.Group();
+      g.position.set(cx, cy, cz);
+      g.rotation.y = yaw;
+      const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 1.8, 5.0)), stoneMat);
+      plinth.position.y = -0.5;
+      plinth.receiveShadow = true;
+      g.add(plinth);
+      const wall = new THREE.Mesh(cottageWallGeo, pahadiHouseMat);
+      wall.position.y = 2.1;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+      const roof = new THREE.Mesh(cottageRoofGeo, slateMat);
+      roof.position.y = 4.9;
+      roof.scale.set(1.08, 1.0, 0.9);
+      roof.castShadow = true;
+      g.add(roof);
+      const door = new THREE.Mesh(doorGeo, doorMat);
+      door.position.set(0, 1.45, 2.24);
+      g.add(door);
+      for (const sx of [-1.7, 1.7]) {
+        const w = new THREE.Mesh(winGeo, windowGlassMat);
+        w.position.set(sx, 2.35, 2.24);
+        g.add(w);
+      }
+      histGroup.add(g);
+    };
+
+    const addStoneBarracks = (cx: number, cz: number, yaw: number, useRedRoof: boolean) => {
+      const cy = groundHeightAt(cx, cz);
+      if (isOnAirstripClearance(cx, cz, 8)) return;
+      const g = new THREE.Group();
+      g.position.set(cx, cy, cz);
+      g.rotation.y = yaw;
+      const plinth = new THREE.Mesh(barracksPlinthGeo, stoneMat);
+      plinth.position.y = -0.55;
+      plinth.receiveShadow = true;
+      g.add(plinth);
+      const wall = new THREE.Mesh(barracksWallGeo, useRedRoof ? creamTrimMat : stoneMat);
+      wall.position.y = 2.45;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      g.add(wall);
+      const roof = new THREE.Mesh(barracksRoofGeo, useRedRoof ? redRoofMat : oliveRoofMat);
+      roof.position.y = 5.95;
+      roof.scale.set(1.08, 0.95, 0.62);
+      roof.castShadow = true;
+      g.add(roof);
+      const door = new THREE.Mesh(doorGeo, doorMat);
+      door.position.set(0, 1.6, 2.74);
+      g.add(door);
+      for (const wx of [-3.6, -1.9, 1.9, 3.6]) {
+        const w = new THREE.Mesh(winGeo, windowGlassMat);
+        w.position.set(wx, 2.6, 2.74);
+        g.add(w);
+        const wb = new THREE.Mesh(winGeo, windowGlassMat);
+        wb.position.set(wx, 2.6, -2.74);
+        g.add(wb);
+      }
+      for (const px of [-4.6, -1.5, 1.5, 4.6]) {
+        const p = new THREE.Mesh(pillarGeo, cedarMat);
+        p.position.set(px, 2.05, 3.22);
+        p.castShadow = true;
+        g.add(p);
+      }
+      histGroup.add(g);
+      const rCos = Math.abs(Math.cos(yaw));
+      const rSin = Math.abs(Math.sin(yaw));
+      addSiteCollider(cx, cy, cz, 5.25 * rCos + 2.7 * rSin, 5.25 * rSin + 2.7 * rCos, 4.5);
+    };
+
+    const addWatchtower = (cx: number, cz: number, yaw: number) => {
+      const cy = groundHeightAt(cx, cz);
+      const g = new THREE.Group();
+      g.position.set(cx, cy, cz);
+      g.rotation.y = yaw;
+      const base = new THREE.Mesh(towerBaseGeo, stoneMat);
+      base.position.y = 2.4;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      g.add(base);
+      const cap = new THREE.Mesh(towerCapGeo, cedarMat);
+      cap.position.y = 5.3;
+      g.add(cap);
+      const roof = new THREE.Mesh(towerRoofGeo, slateMat);
+      roof.position.y = 7.45;
+      roof.castShadow = true;
+      g.add(roof);
+      for (const px of [-1.6, 1.6]) {
+        for (const pz of [-1.6, 1.6]) {
+          const post = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 1.6, 0.22)), cedarMat);
+          post.position.set(px, 6.2, pz);
+          g.add(post);
+        }
+      }
+      histGroup.add(g);
+      addSiteCollider(cx, cy, cz, 1.9, 1.9, 5.5);
+    };
+
+    HIMACHAL_HISTORIC_SITES.forEach((site, idx) => {
+      if (isOnAirstripClearance(site.x, site.z, 12)) return;
+      const yaw = ((idx * 1.17) % (Math.PI * 2)) - Math.PI;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const offsetX = (lx: number, lz: number) => site.x + lx * cosY - lz * sinY;
+      const offsetZ = (lx: number, lz: number) => site.z + lx * sinY + lz * cosY;
+
+      if (site.kind === 'cantonment' || site.kind === 'barracks') {
+        addStoneBarracks(site.x, site.z, yaw, site.kind === 'cantonment');
+        addPahadiCottage(offsetX(9.2, 6.2), offsetZ(9.2, 6.2), yaw + 0.35);
+        addFlagpole(offsetX(-7.4, 5.8), offsetZ(-7.4, 5.8), yaw);
+        addSandbagRow(offsetX(0, 7.2), groundHeightAt(offsetX(0, 7.2), offsetZ(0, 7.2)), offsetZ(0, 7.2), 4, yaw);
+      } else if (site.kind === 'uprising') {
+        const my = groundHeightAt(site.x, site.z);
+        const mem = new THREE.Group();
+        mem.position.set(site.x, my, site.z);
+        const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+        plinth.position.y = 0.35;
+        plinth.castShadow = true;
+        plinth.receiveShadow = true;
+        mem.add(plinth);
+        const obelisk = new THREE.Mesh(obeliskGeo, memorialMarbleMat);
+        obelisk.position.y = 3.9;
+        obelisk.castShadow = true;
+        mem.add(obelisk);
+        const plaque = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.1, 0.75, 0.14)), brassMat);
+        plaque.position.set(0, 1.85, 0.62);
+        mem.add(plaque);
+        histGroup.add(mem);
+        addSiteCollider(site.x, my, site.z, 1.8, 1.8, 6.5);
+        addWatchtower(offsetX(9.5, -4.5), offsetZ(9.5, -4.5), yaw);
+        addPahadiCottage(offsetX(-9.0, 4.5), offsetZ(-9.0, 4.5), yaw - 0.5);
+        addFlagpole(offsetX(4.2, 4.2), offsetZ(4.2, 4.2), yaw);
+      } else {
+        // High-altitude frontier bunker outpost (Shipki La 1962 / Kaurik LAC)
+        const by = groundHeightAt(site.x, site.z);
+        const b = new THREE.Group();
+        b.position.set(site.x, by, site.z);
+        b.rotation.y = yaw;
+        const body = new THREE.Mesh(bunkerBodyGeo, concreteBunkerMat);
+        body.position.y = 1.05;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        b.add(body);
+        const roof = new THREE.Mesh(bunkerRoofGeo, concreteBunkerMat);
+        roof.position.y = 2.68;
+        roof.castShadow = true;
+        b.add(roof);
+        const slit = new THREE.Mesh(slitGeo, doorMat);
+        slit.position.set(0, 1.65, 2.52);
+        b.add(slit);
+        histGroup.add(b);
+        addSiteCollider(site.x, by, site.z, 3.2, 2.6, 2.9);
+        addSandbagRow(offsetX(0, 4.6), groundHeightAt(offsetX(0, 4.6), offsetZ(0, 4.6)), offsetZ(0, 4.6), 5, yaw);
+        addWatchtower(offsetX(-8.6, -5.0), offsetZ(-8.6, -5.0), yaw + 0.25);
+        addFlagpole(offsetX(6.4, 3.0), offsetZ(6.4, 3.0), yaw);
+      }
+    });
+
+    scene.add(histGroup);
   }
 
   // Freeze static landmark world matrices to eliminate thousands of per-frame matrix updates

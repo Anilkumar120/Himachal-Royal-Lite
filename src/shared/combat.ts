@@ -35,11 +35,26 @@ const HEADSHOT_MULT: Record<WeaponCategory, number> = {
   Melee: 1.5,
 };
 
+export const ARMOR_LEVEL_STATS: Record<
+  0 | 1 | 2 | 3,
+  { reductionPct: number; durabilityMult: number; label: string }
+> = {
+  0: { reductionPct: 0, durabilityMult: 1.0, label: 'None' },
+  1: { reductionPct: 30, durabilityMult: 1.0, label: 'Lv.1 · 30% DEF' },
+  2: { reductionPct: 40, durabilityMult: 0.72, label: 'Lv.2 · 40% DEF' },
+  3: { reductionPct: 55, durabilityMult: 0.48, label: 'Lv.3 · 55% DEF' },
+};
+
 function getArmorScaleForLevel(level: number, durability: number): number {
   if (level <= 0 || durability <= 0) return 1.0;
   if (level === 1) return 0.7; // 30% damage reduction (BGMI Lv1)
   if (level === 2) return 0.6; // 40% damage reduction (BGMI Lv2)
   return 0.45; // 55% damage reduction (BGMI Lv3)
+}
+
+function getDurabilityWearMult(level: number): number {
+  const clamped = Math.max(0, Math.min(3, Math.round(level))) as 0 | 1 | 2 | 3;
+  return ARMOR_LEVEL_STATS[clamped].durabilityMult;
 }
 
 export function getDistanceFalloffMultiplier(
@@ -96,7 +111,8 @@ export function resolveCombatDamage(input: CombatDamageInput): CombatDamageResul
     const mitigatedByArmor = scale < 1.0;
     const finalDmg = Math.max(1, Math.round(rawHeadDmg * scale));
     if (mitigatedByArmor) {
-      nextHelmetHp = Math.max(0, Math.round(nextHelmetHp - rawHeadDmg * 0.52));
+      const wear = rawHeadDmg * 0.52 * getDurabilityWearMult(nextHelmetLevel);
+      nextHelmetHp = Math.max(0, Math.round(nextHelmetHp - wear));
       if (nextHelmetHp <= 0) {
         nextHelmetHp = 0;
         nextHelmetLevel = 0;
@@ -117,7 +133,8 @@ export function resolveCombatDamage(input: CombatDamageInput): CombatDamageResul
   const mitigatedByArmor = scale < 1.0;
   const finalDmg = Math.max(1, Math.round(scaledBase * scale));
   if (mitigatedByArmor) {
-    nextVestHp = Math.max(0, Math.round(nextVestHp - scaledBase * 0.62));
+    const wear = scaledBase * 0.62 * getDurabilityWearMult(nextVestLevel);
+    nextVestHp = Math.max(0, Math.round(nextVestHp - wear));
     if (nextVestHp <= 0) {
       nextVestHp = 0;
       nextVestLevel = 0;

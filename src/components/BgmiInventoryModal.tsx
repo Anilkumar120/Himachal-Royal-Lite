@@ -262,7 +262,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
   const [supplySub, setSupplySub] = useState<SupplySub>('all');
   const [activeVehicleKind, setActiveVehicleKind] = useState<VehicleKind>('coupe_rb');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('quality');
+  const [sortMode, setSortMode] = useState<SortMode>('owned');
   const [ownedOnly, setOwnedOnly] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -1244,10 +1244,17 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
         >
           {/* Top Currency & Close Header */}
           <div
-            className={`flex h-10 shrink-0 items-center justify-end gap-2.5 border-b px-2.5 ${
+            className={`flex h-10 shrink-0 items-center justify-between gap-2 border-b px-2.5 ${
               isLightDrawer ? 'border-slate-400/40 bg-[rgba(216,221,230,0.65)]' : 'border-white/10 bg-[#0b101d]/80'
             }`}
           >
+            <div className="flex items-center gap-1 rounded bg-emerald-600/15 px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-wide text-emerald-700">
+              <Check className="h-3 w-3" />
+              <span className="tabular-nums">
+                Owned {unlockedSet.size}/{ALL_SKIN_CATALOG.length + VEHICLE_SKIN_CATALOG.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
             <div className="flex items-center gap-1 text-[11px] font-black tabular-nums">
               <Ticket className="h-3.5 w-3.5 text-sky-500" />
               <span>{(user?.classicCrateCoupons ?? 0) + (user?.premiumCrateCoupons ?? 0)}</span>
@@ -1272,6 +1279,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
             >
               <X className="h-5 w-5" />
             </button>
+            </div>
           </div>
 
           {/* Drawer Body: Grid Area + Inner Sub Rail + Outer Main Rail */}

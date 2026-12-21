@@ -2374,6 +2374,132 @@ export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
   },
 ];
 
+export interface HimachalHistoricSite {
+  id: string;
+  name: string;
+  shortLabel: string;
+  district: HimachalDistrict;
+  era: string;
+  kind: 'cantonment' | 'uprising' | 'frontier' | 'barracks';
+  description: string;
+  x: number;
+  z: number;
+}
+
+// Authentic 1900s-2000s Himachal Pradesh cantonments, uprisings & frontier-sector locations
+export const HIMACHAL_HISTORIC_SITES: HimachalHistoricSite[] = [
+  {
+    id: 'hist_subathu',
+    name: 'Subathu Cantonment',
+    shortLabel: 'Subathu',
+    district: 'Solan',
+    era: '1815 / 1900s',
+    kind: 'cantonment',
+    description: 'Oldest Himachal garrison & 14th Gorkha Training Centre ridge.',
+    x: 84,
+    z: 132,
+  },
+  {
+    id: 'hist_kasauli',
+    name: 'Kasauli Cantonment',
+    shortLabel: 'Kasauli',
+    district: 'Solan',
+    era: '1842 / 1900s',
+    kind: 'cantonment',
+    description: 'High pine military ridge depot & historic lookout station.',
+    x: 128,
+    z: 146,
+  },
+  {
+    id: 'hist_dagshai',
+    name: 'Dagshai Barracks',
+    shortLabel: 'Dagshai',
+    district: 'Solan',
+    era: '1847 / 1920s',
+    kind: 'barracks',
+    description: 'Stone hill barracks, cellular prison compound & parade ridge.',
+    x: 102,
+    z: 174,
+  },
+  {
+    id: 'hist_jutogh',
+    name: 'Jutogh Cantonment',
+    shortLabel: 'Jutogh',
+    district: 'Shimla',
+    era: '1857 / 1900s',
+    kind: 'cantonment',
+    description: 'Strategic Shimla hill garrison overlooking the western ridge.',
+    x: 142,
+    z: -124,
+  },
+  {
+    id: 'hist_dhami',
+    name: 'Dhami Ridge',
+    shortLabel: 'Dhami 39',
+    district: 'Shimla',
+    era: '1939',
+    kind: 'uprising',
+    description: '1939 Dhami Satyagraha & Praja Mandal clash memorial ridge.',
+    x: 186,
+    z: -118,
+  },
+  {
+    id: 'hist_bakloh',
+    name: 'Bakloh Station',
+    shortLabel: 'Bakloh',
+    district: 'Chamba',
+    era: '1866 / 1900s',
+    kind: 'cantonment',
+    description: 'Historic Gorkha military station across Chamba pine valleys.',
+    x: -168,
+    z: -86,
+  },
+  {
+    id: 'hist_yol',
+    name: 'Yol Camp & Cantt',
+    shortLabel: 'Yol Camp',
+    district: 'Kangra',
+    era: '1940s WWII',
+    kind: 'barracks',
+    description: 'WWII cantonment & POW camp at the foot of Dhauladhar peaks.',
+    x: -132,
+    z: -24,
+  },
+  {
+    id: 'hist_pajhota',
+    name: 'Pajhota Sector',
+    shortLabel: 'Pajhota 42',
+    district: 'Sirmaur',
+    era: '1942',
+    kind: 'uprising',
+    description: '1942 Quit India Pajhota uprising valley & stone watchtowers.',
+    x: 168,
+    z: 148,
+  },
+  {
+    id: 'hist_shipki_la',
+    name: 'Shipki La Pass',
+    shortLabel: 'Shipki La',
+    district: 'Kinnaur',
+    era: '1962',
+    kind: 'frontier',
+    description: 'High-altitude Indo-Tibet border pass & frontier bunker ridge.',
+    x: 204,
+    z: -74,
+  },
+  {
+    id: 'hist_kaurik',
+    name: 'Kaurik Outpost',
+    shortLabel: 'Kaurik LAC',
+    district: 'LahaulSpiti',
+    era: '1970s–2000s',
+    kind: 'frontier',
+    description: 'Remote Spiti Valley LAC border outpost & fortified ridge.',
+    x: 78,
+    z: -194,
+  },
+];
+
 export interface RecallTowerConfig {
   id: string;
   name: string;

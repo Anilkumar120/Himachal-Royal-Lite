@@ -320,12 +320,15 @@ export const CinematicRewardModal: React.FC<CinematicRewardModalProps> = ({
       userYaw = rewardModel.initialYaw ?? 0.14;
       revealPivot.scale.setScalar(0.01);
     };
+    let disposed = false;
     swapRevealRef.current = loadRevealModel;
+    let glbReadySubscribed = false;
     const unsubGlb = onGlbTemplatesReady(() => {
-      if (!disposed && (phaseRef.current === 'burst' || phaseRef.current === 'reveal')) {
+      if (glbReadySubscribed && !disposed && (phaseRef.current === 'burst' || phaseRef.current === 'reveal')) {
         loadRevealModel();
       }
     });
+    glbReadySubscribed = true;
 
     let burstAge = 10;
     const launchBurst = () => {
@@ -382,7 +385,6 @@ export const CinematicRewardModal: React.FC<CinematicRewardModalProps> = ({
     const ro = new ResizeObserver(resize);
     ro.observe(host);
 
-    let disposed = false;
     let rafId = 0;
     let timerId = 0;
     let lastTime = performance.now();
