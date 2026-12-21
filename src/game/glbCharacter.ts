@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   ALL_SKIN_CATALOG,
@@ -153,8 +152,13 @@ export function onGlbTemplatesReady(cb: () => void): () => void {
   };
 }
 
+export function hasCachedCharacterGlbTemplate(archetype?: GlbCharacterArchetype): boolean {
+  if (archetype) return Boolean(cachedTemplates[archetype]);
+  return Boolean(cachedTemplates.soldier || cachedTemplates.michelle || cachedTemplates.xbot);
+}
+
 export function hasCachedSampleGltfTemplate(): boolean {
-  return Boolean(cachedTemplates.soldier);
+  return hasCachedCharacterGlbTemplate();
 }
 
 export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
@@ -166,26 +170,21 @@ export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
     case 'stork':
       return 'stork';
     case 'cyber_mech':
+    case 'astro_bot':
       return 'robot';
     case 'himalayan_pony':
       return 'horse';
     case 'snow_leopard':
+    case 'bastet_cat':
+    case 'frost_kitty':
+    case 'mini_dino':
     default:
       return 'fox';
   }
 }
 
 export function hasCachedPetGlbTemplate(petId: PetId): boolean {
-  if (
-    petId === 'none' ||
-    petId === 'snow_leopard' ||
-    petId === 'bastet_cat' ||
-    petId === 'frost_kitty' ||
-    petId === 'mini_dino' ||
-    petId === 'astro_bot'
-  ) {
-    return false;
-  }
+  if (petId === 'none') return false;
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
@@ -340,13 +339,7 @@ function getSharedGltfLoader(): GLTFLoader {
       },
     };
   });
-  try {
-    const draco = new DRACOLoader();
-    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
-    loader.setDRACOLoader(draco);
-  } catch {
-    // Draco optional if CDN blocked or offline; built-in models are uncompressed GLB
-  }
+  // All bundled .glb models in /assets/models/ are uncompressed; skip remote Draco CDN fetches.
   sharedLoader = loader;
   return loader;
 }
@@ -362,31 +355,41 @@ function detectModelNeedsFlip180(model: THREE.Object3D): boolean {
   return false;
 }
 
-async function fetchTemplateFromPath(
+const inFlightTemplateFetches = new Map<string, Promise<CachedTemplate | null>>();
+
+function fetchTemplateFromPath(
   path: string,
   expectedArchetype?: GlbCharacterArchetype | GlbPetArchetype
 ): Promise<CachedTemplate | null> {
-  try {
-    const resp = await fetch(path);
-    if (!resp.ok) return null;
-    const buf = await resp.arrayBuffer();
-    const gltf = await getSharedGltfLoader().parseAsync(buf, '');
-    const flip180 =
-      expectedArchetype === 'soldier'
-        ? true
-        : expectedArchetype === 'michelle' ||
-          expectedArchetype === 'xbot' ||
-          expectedArchetype === 'robot'
-        ? false
-        : detectModelNeedsFlip180(gltf.scene);
-    return {
-      scene: gltf.scene,
-      animations: gltf.animations ?? [],
-      flip180,
-    };
-  } catch {
-    return null;
-  }
+  const existing = inFlightTemplateFetches.get(path);
+  if (existing) return existing;
+  const task = (async () => {
+    try {
+      const resp = await fetch(path);
+      if (!resp.ok) return null;
+      const buf = await resp.arrayBuffer();
+      const gltf = await getSharedGltfLoader().parseAsync(buf, '');
+      const flip180 =
+        expectedArchetype === 'soldier'
+          ? true
+          : expectedArchetype === 'michelle' ||
+            expectedArchetype === 'xbot' ||
+            expectedArchetype === 'robot'
+          ? false
+          : detectModelNeedsFlip180(gltf.scene);
+      return {
+        scene: gltf.scene,
+        animations: gltf.animations ?? [],
+        flip180,
+      };
+    } catch {
+      return null;
+    } finally {
+      inFlightTemplateFetches.delete(path);
+    }
+  })();
+  inFlightTemplateFetches.set(path, task);
+  return task;
 }
 
 function notifyTemplateListeners(): void {
@@ -425,7 +428,13 @@ export function preloadAllGlbTemplates(
     ['horse', LOCAL_GLB_PATHS.horse],
   ];
 
-  const primaryKeys = new Set<GlbCharacterArchetype | GlbPetArchetype>(['soldier', preferredChar]);
+  // Eagerly preload ALL 3 realistic human GLB rigs so every hero, squadmate, X-Suit, and enemy uses real GLBs immediately
+  const primaryKeys = new Set<GlbCharacterArchetype | GlbPetArchetype>([
+    'soldier',
+    'michelle',
+    'xbot',
+    preferredChar,
+  ]);
   if (preferredPet) primaryKeys.add(preferredPet);
 
   if (!preloadPromise) {
@@ -824,6 +833,163 @@ function setAttachmentInverseBoneScale(
   );
 }
 
+interface SharedArmorPbrMaps {
+  carbonBump: THREE.CanvasTexture;
+  carbonRoughness: THREE.CanvasTexture;
+  brushedBump: THREE.CanvasTexture;
+  pahadiBandMap: THREE.CanvasTexture;
+  flameMantleMap: THREE.CanvasTexture;
+}
+
+let cachedArmorPbrMaps: SharedArmorPbrMaps | null = null;
+
+function getSharedArmorPbrMaps(): SharedArmorPbrMaps {
+  if (cachedArmorPbrMaps) return cachedArmorPbrMaps;
+
+  // 1. Seamless micro carbon-weave / tactical armor bump & roughness pair
+  const size = 256;
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d');
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d');
+  if (bCtx && rCtx) {
+    bCtx.fillStyle = '#7c7c7c';
+    bCtx.fillRect(0, 0, size, size);
+    rCtx.fillStyle = '#787878';
+    rCtx.fillRect(0, 0, size, size);
+    const cell = 8;
+    for (let y = 0; y < size; y += cell) {
+      for (let x = 0; x < size; x += cell) {
+        const odd = ((x / cell + y / cell) & 1) === 1;
+        bCtx.fillStyle = odd ? '#9b9b9b' : '#5e5e5e';
+        bCtx.fillRect(x, y, cell - 1, cell - 1);
+        bCtx.fillStyle = '#404040';
+        bCtx.fillRect(x + cell - 1, y, 1, cell);
+        bCtx.fillRect(x, y + cell - 1, cell, 1);
+
+        rCtx.fillStyle = odd ? '#585858' : '#8c8c8c';
+        rCtx.fillRect(x, y, cell - 1, cell - 1);
+      }
+    }
+    // Subtle machined seam lines for realism
+    bCtx.strokeStyle = '#333333';
+    bCtx.lineWidth = 2;
+    bCtx.beginPath();
+    bCtx.moveTo(0, size * 0.5);
+    bCtx.lineTo(size, size * 0.5);
+    bCtx.moveTo(size * 0.5, 0);
+    bCtx.lineTo(size * 0.5, size);
+    bCtx.stroke();
+  }
+  const carbonBump = new THREE.CanvasTexture(bumpCanvas);
+  carbonBump.wrapS = THREE.RepeatWrapping;
+  carbonBump.wrapT = THREE.RepeatWrapping;
+  carbonBump.repeat.set(6, 6);
+  carbonBump.colorSpace = THREE.NoColorSpace;
+  carbonBump.userData.shared = true;
+
+  const carbonRoughness = new THREE.CanvasTexture(roughCanvas);
+  carbonRoughness.wrapS = THREE.RepeatWrapping;
+  carbonRoughness.wrapT = THREE.RepeatWrapping;
+  carbonRoughness.repeat.set(6, 6);
+  carbonRoughness.colorSpace = THREE.NoColorSpace;
+  carbonRoughness.userData.shared = true;
+
+  // 2. Anisotropic brushed metal grain for X-Suit plates, wings & crowns
+  const brCanvas = document.createElement('canvas');
+  brCanvas.width = 256;
+  brCanvas.height = 128;
+  const brCtx = brCanvas.getContext('2d');
+  if (brCtx) {
+    brCtx.fillStyle = '#808080';
+    brCtx.fillRect(0, 0, 256, 128);
+    for (let i = 0; i < 420; i++) {
+      const y = (i * 29) % 128;
+      const alpha = 0.08 + ((i * 17) % 10) * 0.015;
+      brCtx.fillStyle = i % 2 === 0 ? `rgba(220,220,220,${alpha})` : `rgba(40,40,40,${alpha})`;
+      brCtx.fillRect(0, y, 256, 1);
+    }
+  }
+  const brushedBump = new THREE.CanvasTexture(brCanvas);
+  brushedBump.wrapS = THREE.RepeatWrapping;
+  brushedBump.wrapT = THREE.RepeatWrapping;
+  brushedBump.repeat.set(2, 2);
+  brushedBump.colorSpace = THREE.NoColorSpace;
+  brushedBump.userData.shared = true;
+
+  // 3. Authentic Himachali geometric woven band for Pahadi Topi
+  const pCanvas = document.createElement('canvas');
+  pCanvas.width = 256;
+  pCanvas.height = 64;
+  const pCtx = pCanvas.getContext('2d');
+  if (pCtx) {
+    pCtx.fillStyle = '#1f2937';
+    pCtx.fillRect(0, 0, 256, 64);
+    pCtx.fillStyle = '#991b1b';
+    pCtx.fillRect(0, 12, 256, 40);
+    pCtx.fillStyle = '#d97706';
+    pCtx.fillRect(0, 12, 256, 5);
+    pCtx.fillRect(0, 47, 256, 5);
+    for (let x = 0; x < 256; x += 24) {
+      pCtx.fillStyle = '#fbbf24';
+      pCtx.beginPath();
+      pCtx.moveTo(x + 12, 19);
+      pCtx.lineTo(x + 21, 32);
+      pCtx.lineTo(x + 12, 45);
+      pCtx.lineTo(x + 3, 32);
+      pCtx.closePath();
+      pCtx.fill();
+      pCtx.fillStyle = '#0f766e';
+      pCtx.beginPath();
+      pCtx.moveTo(x + 12, 25);
+      pCtx.lineTo(x + 16, 32);
+      pCtx.lineTo(x + 12, 39);
+      pCtx.lineTo(x + 8, 32);
+      pCtx.closePath();
+      pCtx.fill();
+    }
+  }
+  const pahadiBandMap = new THREE.CanvasTexture(pCanvas);
+  pahadiBandMap.wrapS = THREE.RepeatWrapping;
+  pahadiBandMap.wrapT = THREE.ClampToEdgeWrapping;
+  pahadiBandMap.colorSpace = THREE.SRGBColorSpace;
+  pahadiBandMap.userData.shared = true;
+
+  // 4. Molten crimson-orange-gold gradient texture for Ignis flowing flame mantle/hair ribbons
+  const fCanvas = document.createElement('canvas');
+  fCanvas.width = 256;
+  fCanvas.height = 128;
+  const fCtx = fCanvas.getContext('2d');
+  if (fCtx) {
+    const grad = fCtx.createLinearGradient(0, 0, 256, 0);
+    grad.addColorStop(0.0, '#b91c1c');
+    grad.addColorStop(0.28, '#ea580c');
+    grad.addColorStop(0.62, '#fb923c');
+    grad.addColorStop(0.86, '#facc15');
+    grad.addColorStop(1.0, '#fef08a');
+    fCtx.fillStyle = grad;
+    fCtx.fillRect(0, 0, 256, 128);
+    // Fine hair/flame strand striations for photorealistic sheen
+    for (let i = 0; i < 64; i++) {
+      const y = (i / 64) * 128;
+      fCtx.fillStyle = i % 2 === 0 ? 'rgba(255,245,200,0.18)' : 'rgba(124,18,18,0.22)';
+      fCtx.fillRect(0, y, 256, 2);
+    }
+  }
+  const flameMantleMap = new THREE.CanvasTexture(fCanvas);
+  flameMantleMap.colorSpace = THREE.SRGBColorSpace;
+  flameMantleMap.wrapS = THREE.ClampToEdgeWrapping;
+  flameMantleMap.wrapT = THREE.RepeatWrapping;
+  flameMantleMap.userData.shared = true;
+
+  cachedArmorPbrMaps = { carbonBump, carbonRoughness, brushedBump, pahadiBandMap, flameMantleMap };
+  return cachedArmorPbrMaps;
+}
+
 function cloneAndStyleMaterials(
   model: THREE.Object3D,
   archetype: GlbCharacterArchetype,
@@ -839,6 +1005,7 @@ function cloneAndStyleMaterials(
   const outfitSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.outfit);
   const pantsSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.pants);
   const hasCustomOutfit = eq.outfit !== DEFAULT_EQUIPPED_SKINS.outfit && Boolean(outfitSkin);
+  const pbrMaps = getSharedArmorPbrMaps();
 
   const primaryHex = xSuitSpec
     ? xSuitSpec.primaryHex
@@ -850,11 +1017,7 @@ function cloneAndStyleMaterials(
     : hasCustomOutfit
     ? outfitSkin!.accentHex
     : spec.accentHex;
-  const secondaryHex = xSuitSpec
-    ? xSuitSpec.secondaryHex
-    : eq.pants !== DEFAULT_EQUIPPED_SKINS.pants && pantsSkin
-    ? pantsSkin.primaryHex
-    : spec.secondaryHex;
+  void pantsSkin;
 
   model.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -872,8 +1035,8 @@ function cloneAndStyleMaterials(
       std.side = THREE.FrontSide;
       if (std.normalScale) {
         std.normalScale.set(
-          THREE.MathUtils.clamp(std.normalScale.x, -0.72, 0.72),
-          THREE.MathUtils.clamp(std.normalScale.y, -0.72, 0.72)
+          THREE.MathUtils.clamp(std.normalScale.x, -0.85, 0.85),
+          THREE.MathUtils.clamp(std.normalScale.y, -0.85, 0.85)
         );
       }
       const meshName = `${mesh.name} ${std.name}`.toLowerCase();
@@ -887,64 +1050,56 @@ function cloneAndStyleMaterials(
         meshName.includes('pant');
 
       if (archetype === 'xbot') {
-        std.envMapIntensity = xSuitSpec ? 1.0 : 0.72;
+        // Real machined carbon-weave & brushed metallic armor PBR maps (never flat plastic!)
+        std.bumpMap = pbrMaps.carbonBump;
+        std.bumpScale = 0.018;
+        std.roughnessMap = pbrMaps.carbonRoughness;
+        std.envMapIntensity = xSuitSpec ? 1.15 : 0.88;
         if (meshName.includes('joint') && !isLowerLimbOrBoot) {
-          std.color.setHex(accentHex).lerp(_WHITE_COLOR, 0.16);
-          std.emissive.setHex(accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.16 : 0.05;
-          std.roughness = 0.36;
-          std.metalness = 0.48;
+          std.color.setHex(accentHex).lerp(_WHITE_COLOR, 0.14);
+          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
+          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.04;
+          std.roughness = 0.34;
+          std.metalness = 0.72;
         } else {
-          std.color.setHex(primaryHex).lerp(_WHITE_COLOR, 0.18);
+          std.color.setHex(primaryHex).lerp(_WHITE_COLOR, 0.12);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.05 : 0.0;
-          std.roughness = xSuitSpec ? 0.36 : 0.42;
-          std.metalness = xSuitSpec ? 0.56 : 0.36;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.04 : 0.0;
+          std.roughness = xSuitSpec ? 0.38 : 0.48;
+          std.metalness = xSuitSpec ? 0.68 : 0.46;
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
-          std.color.setHex(0x0f172a);
-          std.emissive.setHex(xSuitSpec ? accentHex : 0x0b1220);
-          std.emissiveIntensity = xSuitSpec ? 0.18 : 0.04;
-          std.transparent = false;
-          std.opacity = 1;
-          std.depthWrite = true;
-          std.roughness = 0.12;
-          std.metalness = 0.85;
-          std.envMapIntensity = 1.35;
+          std.color.setHex(0x0b1220);
+          std.emissive.setHex(xSuitSpec ? accentHex : 0x1e293b);
+          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.04;
+          std.roughness = 0.10;
+          std.metalness = 0.92;
+          std.envMapIntensity = 1.45;
         } else {
-          // Lift dark outfit swatches before tinting so Vanguard armor/camo albedo never crushes to flat black
+          // Preserve authentic high-res Soldier.glb camo/tactical textures with restrained PBR tinting
           _cTmp.setHex(primaryHex);
           const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
-          if (luma < 0.30) {
-            _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.30 - luma) * 1.9, 0, 0.65));
+          if (luma < 0.35) {
+            _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.35 - luma) * 1.85, 0, 0.68));
           }
-          _cTmp.lerp(_WHITE_COLOR, xSuitSpec ? 0.42 : hasCustomOutfit ? 0.62 : 0.76);
+          _cTmp.lerp(_WHITE_COLOR, xSuitSpec ? 0.48 : hasCustomOutfit ? 0.72 : 0.88);
           std.color.copy(_cTmp);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.05 : 0;
-          std.roughness = xSuitSpec ? 0.48 : 0.80;
-          std.metalness = xSuitSpec ? 0.48 : 0.12;
-          std.envMapIntensity = xSuitSpec ? 0.92 : 0.58;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.03 : 0;
+          std.roughness = xSuitSpec ? 0.48 : 0.76;
+          std.metalness = xSuitSpec ? 0.46 : 0.14;
+          std.envMapIntensity = xSuitSpec ? 0.92 : 0.65;
         }
       } else if (archetype === 'michelle') {
-        // Michelle.glb uses a single Ch03_Body atlas (face + skin + hair + clothes); never multiply tint onto her skin
-        if (xSuitSpec) {
-          _cTmp.setHex(xSuitSpec.primaryHex).lerp(_WHITE_COLOR, 0.9);
-          std.color.copy(_cTmp);
-          std.emissive.setHex(xSuitSpec.auraHex);
-          std.emissiveIntensity = 0.03;
-          std.roughness = 0.72;
-          std.metalness = 0.14;
-          std.envMapIntensity = 0.68;
-        } else {
-          std.color.setHex(0xffffff);
-          std.emissive.setHex(0x000000);
-          std.emissiveIntensity = 0;
-          std.roughness = 0.88;
-          std.metalness = 0.04;
-          std.envMapIntensity = 0.50;
-        }
+        // Michelle.glb uses a single Ch03_Body atlas containing face, skin, hair, and outfit.
+        // Keep albedo pure white so skin tone & facial features ALWAYS stay 100% photorealistic!
+        std.color.setHex(0xffffff);
+        std.emissive.setHex(0x000000);
+        std.emissiveIntensity = 0;
+        std.roughness = xSuitSpec ? 0.76 : 0.84;
+        std.metalness = xSuitSpec ? 0.10 : 0.04;
+        std.envMapIntensity = xSuitSpec ? 0.68 : 0.54;
       }
       std.needsUpdate = true;
     }
@@ -967,236 +1122,357 @@ interface GlbCosmeticRig {
   dispose: () => void;
 }
 
+function buildFeatherVaneGeometry(length: number, width: number): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.quadraticCurveTo(length * 0.28, width * 0.88, length * 0.72, width * 0.55);
+  shape.quadraticCurveTo(length * 0.94, width * 0.24, length, 0);
+  shape.quadraticCurveTo(length * 0.84, -width * 0.36, length * 0.42, -width * 0.42);
+  shape.quadraticCurveTo(length * 0.14, -width * 0.32, 0, 0);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+  geo.translate(0, 0, -0.004);
+  return geo;
+}
+
+function buildSculptedPauldronGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.095, -0.01);
+  shape.quadraticCurveTo(-0.11, 0.055, -0.045, 0.082);
+  shape.quadraticCurveTo(0.035, 0.092, 0.095, 0.042);
+  shape.quadraticCurveTo(0.115, -0.005, 0.078, -0.038);
+  shape.quadraticCurveTo(0.0, -0.025, -0.095, -0.01);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.135,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.012,
+    bevelSegments: 3,
+    curveSegments: 10,
+  });
+  geo.translate(0, 0, -0.0675);
+  return geo;
+}
+
+function buildChestCrestGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.055);
+  shape.lineTo(0.048, 0.018);
+  shape.lineTo(0.028, -0.055);
+  shape.lineTo(0, -0.078);
+  shape.lineTo(-0.028, -0.055);
+  shape.lineTo(-0.048, 0.018);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.012,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.006);
+  return geo;
+}
+
 function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const headMount = new THREE.Group();
   const spineMount = new THREE.Group();
+  const pbrMaps = getSharedArmorPbrMaps();
 
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.6, metalness: 0.12 });
-  const hairTipMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.25 });
   const crownGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.32,
-    roughness: 0.22,
-    metalness: 0.88,
-  });
-  const topiBandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6, metalness: 0.12 });
-  const shadesMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.12, metalness: 0.9 });
-  const maskMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48, metalness: 0.45 });
-  const armorMat = new THREE.MeshStandardMaterial({
-    color: 0xd97706,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.18,
+    color: 0xc29132,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.10,
     roughness: 0.24,
-    metalness: 0.85,
+    metalness: 0.94,
+    bumpMap: pbrMaps.brushedBump,
+    bumpScale: 0.009,
+    envMapIntensity: 1.25,
   });
-  const wingGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a,
-    emissive: 0xfbbf24,
-    emissiveIntensity: 0.65,
-    roughness: 0.2,
-    metalness: 0.55,
+  const topiBandMat = new THREE.MeshStandardMaterial({
+    map: pbrMaps.pahadiBandMap,
+    color: 0xffffff,
+    roughness: 0.82,
+    metalness: 0.05,
+  });
+  const topiCrownMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.88,
+    metalness: 0.04,
+    bumpMap: pbrMaps.carbonBump,
+    bumpScale: 0.006,
+  });
+  const armorMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: 0x0f172a,
+    emissiveIntensity: 0.08,
+    roughness: 0.30,
+    metalness: 0.88,
+    bumpMap: pbrMaps.carbonBump,
+    bumpScale: 0.014,
+    roughnessMap: pbrMaps.carbonRoughness,
+    envMapIntensity: 1.32,
+  });
+  const armorTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xf5c86b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.28,
+    roughness: 0.22,
+    metalness: 0.92,
+    bumpMap: pbrMaps.brushedBump,
+    bumpScale: 0.007,
+    envMapIntensity: 1.4,
     side: THREE.DoubleSide,
   });
-  const collarMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92, metalness: 0.04 });
-  const clothMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.08, side: THREE.DoubleSide });
-
-  // 1. Hairstyles (Mounted on bones.head)
-  const hairGroup = new THREE.Group();
-  // Hair cap blends seamlessly with top crown
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.118, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
-    hairMat
-  );
-  hairCap.position.set(0, 0.068, -0.008);
-
-  const ponytailGrp = new THREE.Group();
-  const ponyTail1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.038, 0.22, 6, 10), hairMat);
-  ponyTail1.position.set(0, 0.02, -0.155);
-  ponyTail1.rotation.x = -0.58;
-  const ponyTail2 = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.16, 8), hairTipMat);
-  ponyTail2.position.set(0, -0.12, -0.225);
-  ponyTail2.rotation.x = Math.PI - 0.35;
-  ponytailGrp.add(ponyTail1, ponyTail2);
-
-  const longHairGrp = new THREE.Group();
-  const backSheet = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.125, 0.34, 12, 1, false, Math.PI * 0.65, Math.PI * 0.7), hairMat);
-  backSheet.position.set(0, -0.06, -0.03);
-  const sideL = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.2, 6, 8), hairTipMat);
-  sideL.position.set(-0.095, -0.02, 0.045);
-  const sideR = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.2, 6, 8), hairTipMat);
-  sideR.position.set(0.095, -0.02, 0.045);
-  longHairGrp.add(backSheet, sideL, sideR);
-
-  const bobGrp = new THREE.Group();
-  const bobDome = new THREE.Mesh(new THREE.SphereGeometry(0.132, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.72), hairMat);
-  bobDome.position.set(0, 0.055, -0.01);
-  const bobWaveL = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairTipMat);
-  bobWaveL.scale.set(0.65, 1.45, 0.85);
-  bobWaveL.position.set(-0.105, 0.0, 0.01);
-  const bobWaveR = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), hairTipMat);
-  bobWaveR.scale.set(0.65, 1.45, 0.85);
-  bobWaveR.position.set(0.105, 0.0, 0.01);
-  bobGrp.add(bobDome, bobWaveL, bobWaveR);
-
-  const quiffMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.11, 6, 8), hairMat);
-  quiffMesh.rotation.x = Math.PI * 0.42;
-  quiffMesh.position.set(0, 0.135, 0.035);
-
-  hairGroup.add(hairCap, ponytailGrp, longHairGrp, bobGrp, quiffMesh);
-
-  // 2. Signature Crowns & Hats
-  const haloCrownGrp = new THREE.Group();
-  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.012, 8, 28), crownGoldMat);
-  haloRing.position.set(0, 0.12, -0.095);
-  haloCrownGrp.add(haloRing);
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.11, 5), wingGlowMat);
-    spike.position.set(Math.cos(a) * 0.255, 0.12 + Math.sin(a) * 0.255, -0.095);
-    spike.rotation.z = a - Math.PI / 2;
-    haloCrownGrp.add(spike);
-  }
-
-  const pahadiCrownGrp = new THREE.Group();
-  const topiBase = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.124, 0.09, 16), topiBandMat);
-  topiBase.position.set(0, 0.115, 0);
-  const topiRim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.016, 6, 18), crownGoldMat);
-  topiRim.rotation.x = Math.PI / 2;
-  topiRim.position.set(0, 0.085, 0);
-  const topiCrest = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.07, 6), crownGoldMat);
-  topiCrest.position.set(0, 0.155, 0.115);
-  topiCrest.rotation.x = 0.25;
-  pahadiCrownGrp.add(topiBase, topiRim, topiCrest);
-
-  const boonieGrp = new THREE.Group();
-  const boonieTop = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.118, 0.085, 14), clothMat);
-  boonieTop.position.set(0, 0.11, 0);
-  const boonieBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.014, 16), clothMat);
-  boonieBrim.position.set(0, 0.075, 0);
-  boonieGrp.add(boonieTop, boonieBrim);
-
-  const headbandMesh = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.016, 6, 18), topiBandMat);
-  headbandMesh.rotation.x = Math.PI / 2;
-  headbandMesh.position.set(0, 0.072, 0.005);
-
-  // 3. Face Gear (Shades, Half-Mask, Beard)
-  const shadesGrp = new THREE.Group();
-  const lensL = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.032, 0.018), shadesMat);
-  lensL.position.set(-0.038, 0.042, 0.108);
-  const lensR = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.032, 0.018), shadesMat);
-  lensR.position.set(0.038, 0.042, 0.108);
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.008, 0.014), crownGoldMat);
-  bridge.position.set(0, 0.048, 0.112);
-  shadesGrp.add(lensL, lensR, bridge);
-
-  const halfMask = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.11, 6), maskMat);
-  halfMask.rotation.x = -Math.PI * 0.42;
-  halfMask.position.set(0, -0.025, 0.088);
-
-  // 3B. Sculpted Visible 3D Face Plate (Skin, Eyes, Brows, Nose, Lips + Optional Player Face Photo)
-  const faceSkinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.62, metalness: 0.04 });
-  const faceScleraMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const faceIrisMat = new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.2, metalness: 0.08 });
-  const facePupilMat = new THREE.MeshBasicMaterial({ color: 0x05070a });
-  const faceHairMat = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.72 });
-  const faceLipMat = new THREE.MeshStandardMaterial({ color: 0xb96863, roughness: 0.55 });
+  const wingEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xfde68a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.55,
+    roughness: 0.18,
+    metalness: 0.72,
+    side: THREE.DoubleSide,
+  });
+  const flameMat = new THREE.MeshStandardMaterial({
+    map: pbrMaps.flameMantleMap,
+    color: 0xffffff,
+    emissive: 0xea580c,
+    emissiveMap: pbrMaps.flameMantleMap,
+    emissiveIntensity: 0.42,
+    roughness: 0.36,
+    metalness: 0.14,
+    side: THREE.DoubleSide,
+  });
+  const flameBronzeMat = new THREE.MeshStandardMaterial({
+    color: 0xb98948,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.14,
+    roughness: 0.30,
+    metalness: 0.88,
+    bumpMap: pbrMaps.brushedBump,
+    bumpScale: 0.01,
+    envMapIntensity: 1.4,
+    side: THREE.DoubleSide,
+  });
   const facePhotoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
 
-  const faceGroup = new THREE.Group();
-  const faceBacking = new THREE.Mesh(new THREE.SphereGeometry(0.086, 14, 12), faceSkinMat);
-  faceBacking.scale.set(0.92, 1.08, 0.78);
-  faceBacking.position.set(0, 0.02, 0.042);
-
-  const faceFeaturesGrp = new THREE.Group();
-  for (const side of [-1, 1] as const) {
-    const ex = side * 0.03;
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 10, 8), faceScleraMat);
-    sclera.scale.set(1.08, 0.68, 0.45);
-    sclera.position.set(ex, 0.042, 0.101);
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 8, 8), faceIrisMat);
-    iris.scale.set(1, 1, 0.45);
-    iris.position.set(ex, 0.042, 0.106);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.0034, 6, 6), facePupilMat);
-    pupil.scale.set(1, 1, 0.45);
-    pupil.position.set(ex, 0.042, 0.109);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.0055, 0.008), faceHairMat);
-    brow.position.set(ex, 0.056, 0.105);
-    brow.rotation.z = side * -0.08;
-    faceFeaturesGrp.add(sclera, iris, pupil, brow);
+  // 1. Refined Metallic Filigree Halo Crown (sleek, razor-tapered rays — not toy cones!)
+  const haloCrownGrp = new THREE.Group();
+  const haloRingOuter = new THREE.Mesh(new THREE.TorusGeometry(0.225, 0.0065, 10, 48), crownGoldMat);
+  haloRingOuter.position.set(0, 0.12, -0.115);
+  const haloRingInner = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.0038, 8, 36), wingEdgeMat);
+  haloRingInner.position.set(0, 0.12, -0.115);
+  haloCrownGrp.add(haloRingOuter, haloRingInner);
+  const rayGeo = buildFeatherVaneGeometry(0.085, 0.012);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const isMajor = i % 3 === 0;
+    const ray = new THREE.Mesh(rayGeo, isMajor ? crownGoldMat : wingEdgeMat);
+    ray.position.set(Math.cos(a) * 0.215, 0.12 + Math.sin(a) * 0.215, -0.115);
+    ray.rotation.z = a;
+    ray.scale.set(isMajor ? 1.28 : 0.76, isMajor ? 1.15 : 0.78, 1);
+    haloCrownGrp.add(ray);
   }
-  const faceNose = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.024, 6), faceSkinMat);
-  faceNose.rotation.x = Math.PI * 0.38;
-  faceNose.position.set(0, 0.018, 0.112);
-  const faceMouth = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.007, 0.007), faceLipMat);
-  faceMouth.position.set(0, -0.01, 0.106);
-  faceFeaturesGrp.add(faceNose, faceMouth);
 
-  const facePhotoDisc = new THREE.Mesh(new THREE.CircleGeometry(0.068, 20), facePhotoMat);
-  facePhotoDisc.position.set(0, 0.022, 0.11);
+  // 1b. Forged-Bronze Jagged Solar Sunburst Crown (Ignis X-Suit signature crown!)
+  const sunburstCrownGrp = new THREE.Group();
+  const sunArc = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.011, 10, 32, Math.PI * 1.12), flameBronzeMat);
+  sunArc.position.set(0, 0.12, -0.095);
+  sunArc.rotation.z = -0.18;
+  sunburstCrownGrp.add(sunArc);
+  const sunRayGeo = buildFeatherVaneGeometry(0.135, 0.022);
+  for (let i = 0; i < 9; i++) {
+    const u = i / 8;
+    const ang = THREE.MathUtils.lerp(0.12, Math.PI - 0.12, u);
+    const isTall = i % 2 === 0;
+    const spike = new THREE.Mesh(sunRayGeo, i === 4 ? crownGoldMat : flameBronzeMat);
+    spike.position.set(Math.cos(ang) * 0.155, 0.12 + Math.sin(ang) * 0.155, -0.095);
+    spike.rotation.z = ang + Math.sin(i * 1.7) * 0.14;
+    spike.scale.set(isTall ? 1.22 : 0.86, isTall ? 1.12 : 0.82, 1.2);
+    sunburstCrownGrp.add(spike);
+  }
+  sunburstCrownGrp.visible = false;
+
+  // 2. Sculpted Himachali Pahadi Topi (authentic woven band + rounded wool crown)
+  const pahadiCrownGrp = new THREE.Group();
+  const topiCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.114, 0.072, 28), topiCrownMat);
+  topiCrown.position.set(0, 0.112, -0.004);
+  const topiBand = new THREE.Mesh(new THREE.CylinderGeometry(0.1155, 0.1175, 0.044, 28, 1, true), topiBandMat);
+  topiBand.position.set(0, 0.104, -0.004);
+  const topiRim = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.009, 8, 28), crownGoldMat);
+  topiRim.rotation.x = Math.PI / 2;
+  topiRim.position.set(0, 0.082, -0.004);
+  const topiLip = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.007, 8, 28), topiCrownMat);
+  topiLip.rotation.x = Math.PI / 2;
+  topiLip.position.set(0, 0.146, -0.004);
+  pahadiCrownGrp.add(topiCrown, topiBand, topiRim, topiLip);
+
+  // 3. Optional Uploaded Player Face Photo Projection
+  const faceGroup = new THREE.Group();
+  const facePhotoDisc = new THREE.Mesh(new THREE.CircleGeometry(0.068, 24), facePhotoMat);
+  facePhotoDisc.position.set(0, 0.022, 0.112);
   facePhotoDisc.visible = false;
+  faceGroup.add(facePhotoDisc);
+  headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, faceGroup);
 
-  faceGroup.add(faceBacking, faceFeaturesGrp, facePhotoDisc);
-  headMount.add(hairGroup, haloCrownGrp, pahadiCrownGrp, boonieGrp, headbandMesh, shadesGrp, halfMask, faceGroup);
-
-  // 4. Torso Accessories & Mythic X-Suit Wings / Armor (Mounted on bones.spine)
-  const furCollar = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.044, 8, 16), collarMat);
-  furCollar.rotation.x = Math.PI / 2 + 0.15;
-  furCollar.position.set(0, 0.255, 0.01);
-
-  const scarfWrap = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.035, 8, 16), clothMat);
-  scarfWrap.rotation.x = Math.PI / 2;
-  scarfWrap.position.set(0, 0.245, 0.015);
-
-  const tieGrp = new THREE.Group();
-  const tieBody = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.22, 0.014), shadesMat);
-  tieBody.position.set(0, 0.11, 0.128);
-  const tieTip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.05, 4), shadesMat);
-  tieTip.rotation.x = Math.PI;
-  tieTip.position.set(0, -0.01, 0.128);
-  tieGrp.add(tieBody, tieTip);
-
-  const goldChain = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.011, 6, 16), crownGoldMat);
-  goldChain.rotation.x = Math.PI * 0.35;
-  goldChain.position.set(0, 0.21, 0.08);
-
-  const skirtFlare = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.31, 0.32, 16, 1, true), clothMat);
-  skirtFlare.position.set(0, -0.14, 0);
-
-  // X-Suit Mythic Armor & Articulated Wings
+  // 4. Sculpted X-Suit Armor Plates, Gold Wing-Brooch Chest Filigree & Swept Beveled Feathered Wings
   const xSuitGroup = new THREE.Group();
-  const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), wingGlowMat);
-  chestCore.position.set(0, 0.16, 0.135);
-  const pauldronL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), armorMat);
-  pauldronL.position.set(-0.22, 0.24, 0);
-  pauldronL.rotation.z = 0.55;
-  const pauldronR = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), armorMat);
-  pauldronR.position.set(0.22, 0.24, 0);
-  pauldronR.rotation.z = -0.55;
+  const crestGeo = buildChestCrestGeometry();
+  const chestFrame = new THREE.Mesh(crestGeo, armorMat);
+  chestFrame.position.set(0, 0.175, 0.128);
+  const chestInlay = new THREE.Mesh(crestGeo, wingEdgeMat);
+  chestInlay.position.set(0, 0.175, 0.135);
+  chestInlay.scale.set(0.56, 0.56, 0.8);
+  // Twin sculpted winged gold chest filigree brooches framing the sternum medallion
+  const chestWingGeo = buildFeatherVaneGeometry(0.135, 0.032);
+  const chestWingL = new THREE.Mesh(chestWingGeo, armorTrimMat);
+  chestWingL.position.set(-0.025, 0.195, 0.126);
+  chestWingL.rotation.set(0.1, 0.34, 0.52);
+  chestWingL.scale.x = -1;
+  const chestWingR = new THREE.Mesh(chestWingGeo, armorTrimMat);
+  chestWingR.position.set(0.025, 0.195, 0.126);
+  chestWingR.rotation.set(0.1, -0.34, -0.52);
+  const chestBrooch = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 1), crownGoldMat);
+  chestBrooch.position.set(0, 0.212, 0.136);
+  chestBrooch.scale.set(1.0, 1.25, 0.65);
+  const collarArc = new THREE.Mesh(
+    new THREE.TorusGeometry(0.138, 0.011, 8, 24, Math.PI * 1.15),
+    armorTrimMat
+  );
+  collarArc.rotation.x = Math.PI * 0.42;
+  collarArc.rotation.z = Math.PI * 0.92;
+  collarArc.position.set(0, 0.258, 0.018);
+
+  const pauldronGeo = buildSculptedPauldronGeometry();
+  const pauldronL = new THREE.Mesh(pauldronGeo, armorMat);
+  pauldronL.position.set(-0.215, 0.232, 0.002);
+  pauldronL.rotation.set(0.08, 0.15, 0.36);
+  const pauldronTrimL = new THREE.Mesh(pauldronGeo, armorTrimMat);
+  pauldronTrimL.position.set(-0.222, 0.242, 0.002);
+  pauldronTrimL.scale.set(0.88, 0.48, 1.04);
+  pauldronTrimL.rotation.set(0.08, 0.15, 0.36);
+
+  const pauldronR = new THREE.Mesh(pauldronGeo, armorMat);
+  pauldronR.position.set(0.215, 0.232, 0.002);
+  pauldronR.rotation.set(0.08, -0.15, -0.36);
+  pauldronR.scale.x = -1;
+  const pauldronTrimR = new THREE.Mesh(pauldronGeo, armorTrimMat);
+  pauldronTrimR.position.set(0.222, 0.242, 0.002);
+  pauldronTrimR.scale.set(-0.88, 0.48, 1.04);
+  pauldronTrimR.rotation.set(0.08, -0.15, -0.36);
+
+  // Back spinal harness connecting wings realistically to upper torso
+  const backHarness = new THREE.Mesh(crestGeo, armorMat);
+  backHarness.position.set(0, 0.18, -0.125);
+  backHarness.scale.set(1.45, 1.55, 1.6);
 
   const wingLeftPivot = new THREE.Group();
-  wingLeftPivot.position.set(-0.07, 0.18, -0.13);
+  wingLeftPivot.position.set(-0.055, 0.20, -0.132);
   const wingRightPivot = new THREE.Group();
-  wingRightPivot.position.set(0.07, 0.18, -0.13);
+  wingRightPivot.position.set(0.055, 0.20, -0.132);
 
-  for (let b = 0; b < 4; b++) {
-    const bladeLen = 0.56 - b * 0.085;
-    const angleSpread = 0.24 + b * 0.24;
-    const lBlade = new THREE.Mesh(new THREE.BoxGeometry(bladeLen, 0.055, 0.014), b % 2 === 0 ? armorMat : wingGlowMat);
-    lBlade.position.set(-Math.cos(angleSpread) * bladeLen * 0.52, Math.sin(angleSpread) * bladeLen * 0.48 - b * 0.06, -0.05);
-    lBlade.rotation.z = -angleSpread;
-    lBlade.rotation.y = 0.22;
-    wingLeftPivot.add(lBlade);
+  // Curved primary spar along each wing root
+  const sparCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.14, 0.16, -0.05),
+    new THREE.Vector3(0.36, 0.24, -0.11),
+    new THREE.Vector3(0.56, 0.18, -0.16),
+  ]);
+  const sparGeo = new THREE.TubeGeometry(sparCurve, 14, 0.011, 8, false);
+  const lSpar = new THREE.Mesh(sparGeo, armorTrimMat);
+  lSpar.scale.x = -1;
+  const rSpar = new THREE.Mesh(sparGeo, armorTrimMat);
+  wingLeftPivot.add(lSpar);
+  wingRightPivot.add(rSpar);
 
-    const rBlade = new THREE.Mesh(new THREE.BoxGeometry(bladeLen, 0.055, 0.014), b % 2 === 0 ? armorMat : wingGlowMat);
-    rBlade.position.set(Math.cos(angleSpread) * bladeLen * 0.52, Math.sin(angleSpread) * bladeLen * 0.48 - b * 0.06, -0.05);
-    rBlade.rotation.z = angleSpread;
-    rBlade.rotation.y = -0.22;
-    wingRightPivot.add(rBlade);
+  // Layered sculpted beveled feathers swept gracefully outward & downward
+  const featherGeos = [
+    buildFeatherVaneGeometry(0.58, 0.068),
+    buildFeatherVaneGeometry(0.52, 0.062),
+    buildFeatherVaneGeometry(0.45, 0.056),
+    buildFeatherVaneGeometry(0.38, 0.050),
+    buildFeatherVaneGeometry(0.31, 0.044),
+    buildFeatherVaneGeometry(0.24, 0.038),
+  ];
+  for (let b = 0; b < featherGeos.length; b++) {
+    const fGeo = featherGeos[b];
+    const t = b / (featherGeos.length - 1);
+    const angle = 0.42 - t * 0.92;
+    const anchorX = 0.06 + (1 - t) * 0.12;
+    const anchorY = 0.08 - t * 0.12;
+    const anchorZ = -0.03 - t * 0.04;
+    const mat = b === 0 || b === 2 ? armorTrimMat : b === 4 ? wingEdgeMat : armorMat;
+
+    const rFeather = new THREE.Mesh(fGeo, mat);
+    rFeather.position.set(anchorX, anchorY, anchorZ);
+    rFeather.rotation.set(0.08, -0.26 - t * 0.12, angle);
+    wingRightPivot.add(rFeather);
+
+    const lFeather = new THREE.Mesh(fGeo, mat);
+    lFeather.position.set(-anchorX, anchorY, anchorZ);
+    lFeather.rotation.set(0.08, 0.26 + t * 0.12, -angle);
+    lFeather.scale.x = -1;
+    wingLeftPivot.add(lFeather);
+
+    // Thin metallic glowing vane edge highlight on alternating major feathers
+    if (b < 4) {
+      const rAccent = new THREE.Mesh(fGeo, wingEdgeMat);
+      rAccent.position.set(anchorX + 0.015, anchorY - 0.008, anchorZ + 0.008);
+      rAccent.rotation.copy(rFeather.rotation);
+      rAccent.scale.set(0.92, 0.24, 0.65);
+      wingRightPivot.add(rAccent);
+
+      const lAccent = new THREE.Mesh(fGeo, wingEdgeMat);
+      lAccent.position.set(-anchorX - 0.015, anchorY - 0.008, anchorZ + 0.008);
+      lAccent.rotation.copy(lFeather.rotation);
+      lAccent.scale.set(-0.92, 0.24, 0.65);
+      wingLeftPivot.add(lAccent);
+    }
   }
-  xSuitGroup.add(chestCore, pauldronL, pauldronR, wingLeftPivot, wingRightPivot);
 
-  spineMount.add(furCollar, scarfWrap, tieGrp, goldChain, skirtFlare, xSuitGroup);
+  // Flowing sculpted Ignis flame hair/cape plumes behind shoulders & back (undulates gently!)
+  const flameMantleGrp = new THREE.Group();
+  const flameLocks: Array<{ mesh: THREE.Mesh; baseRotZ: number; baseRotX: number; phase: number }> = [];
+  const plumeGeo = buildFeatherVaneGeometry(0.68, 0.088);
+  for (let i = 0; i < 10; i++) {
+    const side = i < 5 ? -1 : 1;
+    const idx = i % 5;
+    const lock = new THREE.Mesh(plumeGeo, flameMat);
+    const xPos = side * (0.045 + idx * 0.068);
+    const yPos = 0.295 - idx * 0.032;
+    const zPos = -0.105 - idx * 0.024;
+    const rotZ = side * (-1.12 - idx * 0.12);
+    const rotX = 0.16 + idx * 0.05;
+    lock.position.set(xPos, yPos, zPos);
+    lock.rotation.set(rotX, side * (-0.28 - idx * 0.06), rotZ);
+    lock.scale.set(0.88 + (4 - idx) * 0.08, 0.92 + idx * 0.14, 1.0);
+    flameMantleGrp.add(lock);
+    flameLocks.push({ mesh: lock, baseRotZ: rotZ, baseRotX: rotX, phase: i * 0.72 });
+  }
+  flameMantleGrp.visible = false;
+
+  xSuitGroup.add(
+    chestFrame,
+    chestInlay,
+    chestWingL,
+    chestWingR,
+    chestBrooch,
+    collarArc,
+    pauldronL,
+    pauldronTrimL,
+    pauldronR,
+    pauldronTrimR,
+    backHarness,
+    wingLeftPivot,
+    wingRightPivot,
+    flameMantleGrp
+  );
+  spineMount.add(xSuitGroup);
 
   for (const grp of [headMount, spineMount]) {
     grp.traverse((o) => {
@@ -1221,21 +1497,12 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
           ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
           : undefined;
 
-      hairMat.color.setHex(xSpec ? xSpec.secondaryHex : spec.hairHex);
-      hairTipMat.color.setHex(xSpec ? xSpec.accentHex : spec.secondaryHairHex ?? spec.accentHex);
       crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex);
       crownGoldMat.emissive.setHex(xSpec ? xSpec.auraHex : spec.accentHex);
-      topiBandMat.color.setHex(spec.headbandHex ?? spec.primaryHex);
-      clothMat.color.setHex(spec.primaryHex);
-      collarMat.color.setHex(spec.primaryHex === 0x18181b ? 0xf8fafc : spec.accentHex);
-      faceSkinMat.color.setHex(spec.skinToneHex);
-      faceHairMat.color.setHex(spec.hairHex);
 
-      // Keep sculpted GLB heads/bodies clean; only project face photo disc if player uploaded one
+      // Keep sculpted GLB faces & bodies clean; only overlay photo disc when player uploaded one
       const hasPhoto = Boolean(faceDataUrl);
       faceGroup.visible = hasPhoto;
-      faceBacking.visible = false;
-      faceFeaturesGrp.visible = false;
       facePhotoDisc.position.set(0, archetype === 'soldier' ? 0.105 : 0.085, archetype === 'soldier' ? 0.132 : 0.112);
 
       if (faceDataUrl !== lastFaceDataUrl) {
@@ -1260,83 +1527,73 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
               facePhotoMat.map = tex;
               facePhotoMat.needsUpdate = true;
               facePhotoDisc.visible = true;
-              faceFeaturesGrp.visible = false;
             })
             .catch(() => {});
         }
       }
 
-      // Hide crude primitive hair/face/torso overlays so GLB meshes look crisp and realistic
-      hairGroup.visible = false;
-      hairCap.visible = false;
-      ponytailGrp.visible = false;
-      longHairGrp.visible = false;
-      bobGrp.visible = false;
-      quiffMesh.visible = false;
-
-      // Keep signature crowns/X-Suit halo cleanly seated above GLB head/helmet height
-      haloCrownGrp.visible = Boolean(xSpec);
-      haloCrownGrp.position.y = archetype === 'soldier' ? 0.09 : 0.06;
+      const isIgnis = xSpec?.wingStyle === 'ignis';
+      haloCrownGrp.visible = Boolean(xSpec) && !isIgnis;
+      haloCrownGrp.position.y = archetype === 'soldier' ? 0.095 : 0.065;
+      sunburstCrownGrp.visible = isIgnis;
+      sunburstCrownGrp.position.y = archetype === 'soldier' ? 0.095 : 0.072;
       pahadiCrownGrp.visible = !xSpec && spec.hatStyle === 'pahadi_crown';
-      pahadiCrownGrp.position.y = archetype === 'soldier' ? 0.13 : archetype === 'michelle' ? 0.09 : 0.06;
-      boonieGrp.visible = false;
-      headbandMesh.visible = false;
+      pahadiCrownGrp.position.y = archetype === 'soldier' ? 0.125 : archetype === 'michelle' ? 0.09 : 0.06;
 
-      shadesGrp.visible = false;
-      halfMask.visible = false;
-
-      furCollar.visible = false;
-      scarfWrap.visible = false;
-      tieGrp.visible = false;
-      goldChain.visible = false;
-      skirtFlare.visible = false;
-
-      // Mythic X-Suit wings + armor
       if (xSpec && xSpec.wingStyle !== 'none') {
         xSuitGroup.visible = true;
-        armorMat.color.setHex(xSpec.primaryHex);
+        flameMantleGrp.visible = isIgnis;
+        wingLeftPivot.visible = !isIgnis;
+        wingRightPivot.visible = !isIgnis;
+        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b1120), isIgnis ? 0.62 : 0.44);
         armorMat.emissive.setHex(xSpec.secondaryHex);
-        wingGlowMat.color.setHex(xSpec.accentHex);
-        wingGlowMat.emissive.setHex(xSpec.auraHex);
-        wingGlowMat.emissiveIntensity = 0.45 + Math.max(0, xSuitLevel - 1) * 0.18;
-        const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.1;
+        armorMat.emissiveIntensity = 0.05;
+        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x855a14), 0.28);
+        armorTrimMat.emissive.setHex(xSpec.auraHex);
+        armorTrimMat.emissiveIntensity = 0.11 + Math.max(0, xSuitLevel - 1) * 0.03;
+        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x1f2937), 0.14);
+        wingEdgeMat.emissive.setHex(xSpec.auraHex);
+        wingEdgeMat.emissiveIntensity = 0.14 + Math.max(0, xSuitLevel - 1) * 0.04;
+        const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.09;
         wingLeftPivot.scale.setScalar(wingScale);
         wingRightPivot.scale.setScalar(wingScale);
+        flameMantleGrp.scale.setScalar(0.95 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.07);
       } else {
         xSuitGroup.visible = false;
+        flameMantleGrp.visible = false;
       }
     },
     animate: (timeSec) => {
       if (haloCrownGrp.visible) {
-        haloCrownGrp.rotation.z = timeSec * 0.55;
+        haloCrownGrp.rotation.z = timeSec * 0.35;
+      }
+      if (sunburstCrownGrp.visible) {
+        sunburstCrownGrp.rotation.z = Math.sin(timeSec * 1.1) * 0.045;
       }
       if (xSuitGroup.visible) {
-        const flap = Math.sin(timeSec * 2.2) * 0.1;
-        wingLeftPivot.rotation.y = 0.16 + flap;
-        wingRightPivot.rotation.y = -0.16 - flap;
-        chestCore.rotation.y = timeSec * 2.4;
+        const flap = Math.sin(timeSec * 1.9) * 0.075;
+        wingLeftPivot.rotation.y = 0.18 + flap;
+        wingRightPivot.rotation.y = -0.18 - flap;
+        if (flameMantleGrp.visible) {
+          for (const fl of flameLocks) {
+            fl.mesh.rotation.z = fl.baseRotZ + Math.sin(timeSec * 2.4 + fl.phase) * 0.06;
+            fl.mesh.rotation.x = fl.baseRotX + Math.cos(timeSec * 1.9 + fl.phase) * 0.04;
+          }
+        }
       }
     },
     dispose: () => {
       activeFaceTex?.dispose();
       activeFaceTex = null;
       for (const m of [
-        hairMat,
-        hairTipMat,
         crownGoldMat,
         topiBandMat,
-        shadesMat,
-        maskMat,
+        topiCrownMat,
         armorMat,
-        wingGlowMat,
-        collarMat,
-        clothMat,
-        faceSkinMat,
-        faceScleraMat,
-        faceIrisMat,
-        facePupilMat,
-        faceHairMat,
-        faceLipMat,
+        armorTrimMat,
+        wingEdgeMat,
+        flameMat,
+        flameBronzeMat,
         facePhotoMat,
       ]) {
         m.dispose();
@@ -1344,7 +1601,7 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       for (const grp of [headMount, spineMount]) {
         grp.traverse((o) => {
           const g = (o as THREE.Mesh).geometry;
-          if (g) g.dispose();
+          if (g && !g.userData?.shared) g.dispose();
         });
       }
     },
@@ -1389,7 +1646,7 @@ function disposeObjectSubtree(obj: THREE.Object3D): void {
           const val = std[key];
           if (val && typeof val === 'object' && 'isTexture' in val) {
             const tex = val as THREE.Texture;
-            if (!disposedTextures.has(tex)) {
+            if (!tex.userData?.shared && !disposedTextures.has(tex)) {
               disposedTextures.add(tex);
               tex.dispose();
             }
@@ -2363,31 +2620,40 @@ export class GlbBotAnimator {
     weaponId: WeaponId = 'm416lite',
     vestLevel = 0,
     helmetLevel = 0,
-    bagLevel = 0
+    bagLevel = 0,
+    xSuitLevel = 1
   ): void {
     const eq = normalizeEquippedSkins(equippedSkins);
-    const sig = `${creatureId}|${weaponId}|${helmetLevel}|${bagLevel}|${eq.xsuit}|${eq.outfit}|${eq.gun}|${eq.helmet}|${eq.cap}|${eq.bag}`;
+    const sig = `${creatureId}|${weaponId}|${helmetLevel}|${bagLevel}|${eq.xsuit}|${eq.outfit}|${eq.gun}|${eq.helmet}|${eq.cap}|${eq.bag}|${xSuitLevel}`;
     if (sig === this.lastAppearanceSig) return;
     this.lastAppearanceSig = sig;
     this.currentWeaponId = weaponId;
+    const gunSpec = ALL_SKIN_CATALOG.find((s) => s.id === eq.gun);
     this.weaponBundle.setWeapon(
       weaponId,
       undefined,
-      resolveSkinTint(eq.gun, parseHexColor(WEAPON_SPECS[weaponId]?.color, 0x334155))
+      resolveSkinTint(eq.gun, parseHexColor(WEAPON_SPECS[weaponId]?.color, 0x334155)),
+      gunSpec?.accentHex ?? null,
+      gunSpec?.rarity === 'Mythic' || gunSpec?.rarity === 'Conqueror' ? gunSpec.accentHex : null,
+      eq.gun
     );
     const cSpec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
+    const hasXSuit = Boolean(eq.xsuit && eq.xsuit !== 'xsuit_none');
+    const bagSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.bag);
     this.gearBundle.setGear({
       helmetLevel: this.archetype === 'soldier' ? 0 : helmetLevel,
       bagLevel,
       helmetHex: resolveSkinTint(eq.helmet, 0x374151),
       capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
-      bagHex: resolveSkinTint(eq.bag, 0x4b5563),
-      accentHex: cSpec.accentHex,
+      bagHex: resolveSkinTint(eq.bag, 0x334155),
+      accentHex: hasXSuit ? 0xe6b85c : cSpec.accentHex,
       showCap: false,
       spetsnaz: helmetLevel >= 3,
+      strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0c5b91,
+      showStraps: bagLevel > 0 || hasXSuit,
     });
     cloneAndStyleMaterials(this.model, this.archetype, creatureId, equippedSkins);
-    this.cosmeticRig.updateLook(creatureId, equippedSkins, 1, undefined, this.archetype);
+    this.cosmeticRig.updateLook(creatureId, equippedSkins, xSuitLevel, undefined, this.archetype);
     void vestLevel;
   }
 
@@ -2608,9 +2874,9 @@ export class GlbCharacterController {
 
   private state: GlbAvatarState = {
     enabled: false,
-    sourceType: 'builtin',
-    sourceLabel: 'Sculpted Operator',
-    status: 'idle',
+    sourceType: 'sample',
+    sourceLabel: 'Soldier.glb',
+    status: 'loading',
     clipNames: [],
     flip180: true,
   };
@@ -2699,26 +2965,38 @@ export class GlbCharacterController {
     const prevCreature = this.loadout.creatureId;
     this.loadout = { ...this.loadout, ...next };
     const eq = normalizeEquippedSkins(this.loadout.equippedSkins);
+    const gunSpec = ALL_SKIN_CATALOG.find((s) => s.id === eq.gun);
     const gunTint = resolveSkinTint(
       eq.gun,
       parseHexColor(WEAPON_SPECS[this.loadout.weaponId]?.color, 0x334155)
     );
-    this.weaponBundle.setWeapon(this.loadout.weaponId, this.loadout.attachments, gunTint);
+    this.weaponBundle.setWeapon(
+      this.loadout.weaponId,
+      this.loadout.attachments,
+      gunTint,
+      gunSpec?.accentHex ?? null,
+      gunSpec?.rarity === 'Mythic' || gunSpec?.rarity === 'Conqueror' ? gunSpec.accentHex : null,
+      eq.gun
+    );
 
     const cSpec = CREATURE_CATALOG.find((c) => c.id === this.loadout.creatureId) ?? CREATURE_CATALOG[0];
     const effectiveArch =
       this.state.sourceType !== 'custom'
         ? getCreatureGlbArchetype(this.loadout.creatureId)
         : this.activeArchetype;
+    const hasXSuit = Boolean(eq.xsuit && eq.xsuit !== 'xsuit_none');
+    const bagSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.bag);
     this.gearBundle.setGear({
       helmetLevel: effectiveArch === 'soldier' ? 0 : this.loadout.helmetLevel ?? 0,
       bagLevel: this.loadout.bagLevel ?? 0,
       helmetHex: resolveSkinTint(eq.helmet, 0x374151),
       capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
-      bagHex: resolveSkinTint(eq.bag, 0x4b5563),
-      accentHex: cSpec.accentHex,
+      bagHex: resolveSkinTint(eq.bag, 0x334155),
+      accentHex: hasXSuit ? 0xe6b85c : cSpec.accentHex,
       showCap: false,
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
+      strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0e74b8,
+      showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuit,
     });
 
     this.cosmeticRig.updateLook(
@@ -2732,7 +3010,11 @@ export class GlbCharacterController {
     if (this.state.sourceType === 'sample') {
       const targetArchetype = getCreatureGlbArchetype(this.loadout.creatureId);
       if (targetArchetype !== this.activeArchetype || !this.activeModel) {
-        this.ensurePresetCreatureGlb(this.loadout.creatureId);
+        if (cachedTemplates[targetArchetype]) {
+          this.ensurePresetCreatureGlb(this.loadout.creatureId);
+        } else {
+          void preloadAllGlbTemplates(targetArchetype);
+        }
       } else if (
         this.activeModel &&
         (prevCreature !== this.loadout.creatureId || next.equippedSkins || next.skinId || next.xSuitLevel !== undefined)
@@ -3020,15 +3302,19 @@ export class GlbCharacterController {
     this.activeArchetype = archetype;
     const eqSync = normalizeEquippedSkins(this.loadout.equippedSkins);
     const cSpecSync = CREATURE_CATALOG.find((c) => c.id === this.loadout.creatureId) ?? CREATURE_CATALOG[0];
+    const hasXSuitSync = Boolean(eqSync.xsuit && eqSync.xsuit !== 'xsuit_none');
+    const bagSkinSync = ALL_SKIN_CATALOG.find((s) => s.id === eqSync.bag);
     this.gearBundle.setGear({
       helmetLevel: archetype === 'soldier' ? 0 : this.loadout.helmetLevel ?? 0,
       bagLevel: this.loadout.bagLevel ?? 0,
       helmetHex: resolveSkinTint(eqSync.helmet, 0x374151),
       capHex: resolveSkinTint(eqSync.cap, cSpecSync.primaryHex),
-      bagHex: resolveSkinTint(eqSync.bag, 0x4b5563),
-      accentHex: cSpecSync.accentHex,
+      bagHex: resolveSkinTint(eqSync.bag, 0x334155),
+      accentHex: hasXSuitSync ? 0xe6b85c : cSpecSync.accentHex,
       showCap: false,
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
+      strapHex: bagSkinSync && eqSync.bag !== 'bag_ranger' ? bagSkinSync.primaryHex : 0x0e74b8,
+      showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuitSync,
     });
     this.cosmeticRig.updateLook(
       this.loadout.creatureId,

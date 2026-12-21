@@ -2924,6 +2924,35 @@ export const InGame3DMapModal: React.FC<InGame3DMapModalProps> = ({
                 strokeWidth="2"
               />
 
+              {/* Recall Towers */}
+              {hud.recallWindowOpen &&
+                hud.recallTowers?.map((t) => {
+                  const tp = toMap(t.x, t.z);
+                  return (
+                    <g key={t.id}>
+                      <polygon
+                        points={`${tp.x},${tp.y - 6} ${tp.x + 5.5},${tp.y} ${tp.x},${tp.y + 6} ${tp.x - 5.5},${tp.y}`}
+                        fill={t.ready ? '#38bdf8' : '#f59e0b'}
+                        stroke="#020617"
+                        strokeWidth="1.2"
+                      />
+                      <text
+                        x={tp.x}
+                        y={tp.y + 12}
+                        textAnchor="middle"
+                        fontSize="6"
+                        fontWeight="900"
+                        fill={t.ready ? '#bae6fd' : '#fde68a'}
+                        stroke="#020617"
+                        strokeWidth="0.8"
+                        paintOrder="stroke"
+                      >
+                        {t.ready ? 'RECALL' : `${t.cooldownSec}s`}
+                      </text>
+                    </g>
+                  );
+                })}
+
               {/* C-130 Cargo Plane Route */}
               {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
                 <>

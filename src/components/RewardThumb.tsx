@@ -16,6 +16,7 @@ import {
   requestRewardThumbnail,
   type RewardVisualSpec,
 } from '../game/rewardPreview3d.ts';
+import { onGlbTemplatesReady } from '../game/glbCharacter.ts';
 import { EmoteIcon, PetPortraitIcon, SkinItemIcon } from './GameItemIcons.tsx';
 
 export interface RewardThumbProps {
@@ -142,8 +143,12 @@ export const RewardThumb: React.FC<RewardThumbProps> = ({
       { rootMargin: '160px' }
     );
     obs.observe(hostRef.current);
+    const unsubGlb = onGlbTemplatesReady(() => {
+      if (!cancelled) startBake();
+    });
     return () => {
       cancelled = true;
+      unsubGlb();
       obs.disconnect();
     };
   }, [

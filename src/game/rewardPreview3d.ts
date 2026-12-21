@@ -27,6 +27,15 @@ import {
 } from './characters.ts';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures.ts';
 import { buildConicalRoninHat, buildStarforgeCrystal, buildThrowableMesh } from './xsuitVfx.ts';
+import {
+  GlbBotAnimator,
+  GlbPetAnimator,
+  getCreatureGlbArchetype,
+  hasCachedCharacterGlbTemplate,
+  hasCachedPetGlbTemplate,
+  onGlbTemplatesReady,
+  preloadAllGlbTemplates,
+} from './glbCharacter.ts';
 
 export interface RewardVisualSpec {
   kind: RewardKind | 'crate' | 'pet' | 'supply';
@@ -712,6 +721,33 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
   const textures = getSharedTextures();
 
   if (spec.kind === 'pet' && spec.petId && spec.petId !== 'none') {
+    if (hasCachedPetGlbTemplate(spec.petId)) {
+      const glbPet = new GlbPetAnimator(spec.petId, spec.petVariant ?? 'default', false);
+      glbPet.animate(0.016, 0.4, 'idle', 0);
+      const box = computeVisibleBounds(glbPet.root);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const maxDim = Math.max(0.35, size.x, size.y, size.z);
+      const scale = 1.18 / maxDim;
+      glbPet.root.position.set(-center.x * scale, -box.min.y * scale + 0.06, -center.z * scale);
+      glbPet.root.scale.setScalar(scale);
+      wrapper.add(glbPet.root);
+      const h = size.y * scale;
+      return {
+        group: wrapper,
+        defaultRadius: 2.25,
+        targetY: Math.max(0.45, h * 0.54 + 0.06),
+        initialYaw: 0.32,
+        update: (dt, elapsed) => glbPet.animate(dt, elapsed, 'idle', 0),
+        dispose: () => {
+          glbPet.dispose();
+          disposeObject3D(wrapper);
+        },
+      };
+    }
+    void preloadAllGlbTemplates();
     const pet = createPetRig(spec.petId, spec.petVariant ?? 'default', false);
     pet.animate(0.6, 'idle', 0);
     const box = computeVisibleBounds(pet.root);
@@ -858,6 +894,50 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
   if (spec.kind === 'emote') {
     const creatureId = spec.creatureId ?? 'commando';
     const merged = normalizeEquippedSkins(spec.equippedSkins);
+    const arch = getCreatureGlbArchetype(creatureId);
+    if (hasCachedCharacterGlbTemplate(arch)) {
+      const glbBot = new GlbBotAnimator(false, creatureId, merged, textures);
+      glbBot.root.visible = true;
+      glbBot.setAppearance(creatureId, merged, spec.preferredWeapon ?? 'm416lite', 0, 0, 0, spec.xSuitLevel ?? 1);
+      glbBot.update(0.016, {
+        speedNorm: 0,
+        knocked: false,
+        posture: 'stand',
+        parachuting: false,
+        peekLean: 0,
+        activeEmote: spec.emoteId ?? 'fire_attitude',
+        emotePhaseSec: 0.25,
+        lobbyStance: true,
+        timeSec: 0.25,
+      });
+      wrapper.add(glbBot.root);
+      return {
+        group: wrapper,
+        defaultRadius: 3.05,
+        targetY: 0.96,
+        zoomRadius: 1.9,
+        zoomTargetY: 1.28,
+        initialYaw: 0.08,
+        update: (dt, elapsed) => {
+          glbBot.update(dt, {
+            speedNorm: 0,
+            knocked: false,
+            posture: 'stand',
+            parachuting: false,
+            peekLean: 0,
+            activeEmote: spec.emoteId ?? 'fire_attitude',
+            emotePhaseSec: elapsed,
+            lobbyStance: true,
+            timeSec: elapsed,
+          });
+        },
+        dispose: () => {
+          glbBot.dispose();
+          disposeObject3D(wrapper);
+        },
+      };
+    }
+    void preloadAllGlbTemplates(arch);
     const rig = createOperatorRig('default', creatureId, textures, false);
     rig.setAppearance('default', creatureId, merged);
     rig.setGearLevels(0, 0, 0, false);
@@ -906,6 +986,56 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
         merged.xsuit = 'xsuit_none';
       }
     }
+    const isPants = skin?.category === 'pants';
+    const isXSuit = skin?.category === 'xsuit' && skin.id !== 'xsuit_none';
+    const arch = getCreatureGlbArchetype(creatureId);
+    if (hasCachedCharacterGlbTemplate(arch)) {
+      const glbBot = new GlbBotAnimator(false, creatureId, merged, textures);
+      glbBot.root.visible = true;
+      glbBot.setAppearance(
+        creatureId,
+        merged,
+        spec.preferredWeapon ?? 'm416lite',
+        0,
+        0,
+        0,
+        spec.xSuitLevel ?? 1
+      );
+      glbBot.update(0.016, {
+        speedNorm: 0,
+        knocked: false,
+        posture: 'stand',
+        parachuting: false,
+        peekLean: 0,
+        lobbyStance: true,
+        timeSec: 0.1,
+      });
+      wrapper.add(glbBot.root);
+      return {
+        group: wrapper,
+        defaultRadius: isPants ? 2.4 : isXSuit ? 3.25 : 2.9,
+        targetY: isPants ? 0.6 : 0.98,
+        zoomRadius: isPants ? 1.65 : 1.5,
+        zoomTargetY: isPants ? 0.56 : 1.48,
+        initialYaw: 0.12,
+        update: (dt, elapsed) => {
+          glbBot.update(dt, {
+            speedNorm: 0,
+            knocked: false,
+            posture: 'stand',
+            parachuting: false,
+            peekLean: 0,
+            lobbyStance: true,
+            timeSec: elapsed,
+          });
+        },
+        dispose: () => {
+          glbBot.dispose();
+          disposeObject3D(wrapper);
+        },
+      };
+    }
+    void preloadAllGlbTemplates(arch);
     const rig = createOperatorRig('default', creatureId, textures, false);
     if (spec.xSuitLevel) rig.setXSuitLevel?.(spec.xSuitLevel);
     rig.setAppearance('default', creatureId, merged);
@@ -929,9 +1059,9 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
 
     let auraRig: ReturnType<typeof buildXSuitAura> | null = null;
     if (skin?.category === 'xsuit' && skin.id !== 'xsuit_none') {
-      const xs = XSUIT_CATALOG.find((x) => x.id === skin.id);
-      if (xs) {
-        auraRig = buildXSuitAura(xs.primaryHex, xs.accentHex, xs.auraHex, xs.wingStyle);
+      const xsItem = XSUIT_CATALOG.find((x) => x.id === skin.id);
+      if (xsItem) {
+        auraRig = buildXSuitAura(xsItem.primaryHex, xsItem.accentHex, xsItem.auraHex, xsItem.wingStyle);
         wrapper.add(auraRig.group);
       }
     } else if (
@@ -950,7 +1080,6 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
       wrapper.add(halo);
     }
 
-    const isPants = skin?.category === 'pants';
     return {
       group: wrapper,
       defaultRadius: isPants ? 2.45 : auraRig ? 3.3 : 2.95,
@@ -982,7 +1111,8 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
       { optic: isSniper ? 'scope_6x' : 'red_dot', muzzle: 'compensator' },
       skin.primaryHex,
       skin.accentHex,
-      emissive
+      emissive,
+      skin.id
     );
     bundle.setVisible(true);
     const box = computeVisibleBounds(bundle.group);
@@ -1092,6 +1222,8 @@ export function buildRewardModel3D(spec: RewardVisualSpec): BuiltRewardModel {
       accentHex: skin.accentHex,
       showCap: isCap,
       spetsnaz: isSpetsnaz,
+      strapHex: isBag ? (skin.id === 'bag_ranger' ? 0x0e74b8 : skin.primaryHex) : undefined,
+      showStraps: isBag,
     });
     const anchor = isBag ? gear.backAnchor : gear.headAnchor;
 
@@ -1389,4 +1521,17 @@ export function requestRewardThumbnail(key: string, spec: RewardVisualSpec): Pro
 
 export function formatSkinColor(hex?: number, fallback = '#64748b'): string {
   return typeof hex === 'number' ? hexToCss(hex) : fallback;
+}
+
+// Clear cached thumbnail images when real GLB templates finish loading so portraits upgrade from placeholders
+let glbThumbListenerBound = false;
+if (typeof window !== 'undefined' && !glbThumbListenerBound) {
+  glbThumbListenerBound = true;
+  onGlbTemplatesReady(() => {
+    for (const key of Array.from(thumbCache.keys())) {
+      if (/outfit|xsuit|pants|emote|pet/i.test(key)) {
+        thumbCache.delete(key);
+      }
+    }
+  });
 }

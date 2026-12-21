@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import stageGarageUrl from '../assets/images/stage_garage_1797585497757.jpg';
+import stageGoldenUrl from '../assets/images/stage_golden_waterfall_1797585463891.jpg';
+import stageTwilightUrl from '../assets/images/stage_twilight_citadel_1797585495907.jpg';
+import stageVerdantUrl from '../assets/images/stage_verdant_shrine_1797585464152.jpg';
 
 export type LobbyStageThemeId =
   | 'golden_waterfall'
@@ -15,6 +19,8 @@ export interface LobbyEnvironmentRig {
   setStageMode: (mode: LobbyStageMode) => void;
   setAccentColor: (hex: string | number) => void;
   usesOpaqueBackdrop: () => boolean;
+  isUsingBackdropPlate: () => boolean;
+  getBackdropTexture: () => THREE.Texture | null;
   getTurntable: () => THREE.Group;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
@@ -587,15 +593,105 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   group.name = 'bgmi_lobby_environment';
 
   // --- Balanced 3-point + rim lighting rig (DirectionalLights avoid r155 distance-decay crushing!) ---
-  const keyLight = new THREE.DirectionalLight(0xffe6bd, 1.28);
-  keyLight.position.set(3.5, 5.2, -4.5);
-  const fillLight = new THREE.DirectionalLight(0x9ec4f0, 0.45);
-  fillLight.position.set(-4.2, 2.8, -3.2);
-  const rimLight = new THREE.DirectionalLight(0xffb354, 0.88);
-  rimLight.position.set(-0.8, 3.8, 5.0);
-  const bounceLight = new THREE.PointLight(0xffc882, 0.28, 16, 0);
+  const keyLight = new THREE.DirectionalLight(0xffe6bd, 1.48);
+  keyLight.position.set(3.4, 5.4, -4.6);
+  const fillLight = new THREE.DirectionalLight(0xaad0f5, 0.56);
+  fillLight.position.set(-4.2, 2.8, -3.4);
+  const rimLight = new THREE.DirectionalLight(0xffbe66, 1.05);
+  rimLight.position.set(-0.9, 3.8, 4.8);
+  const bounceLight = new THREE.PointLight(0xffcf8f, 0.34, 18, 0);
   bounceLight.position.set(0.4, 0.9, -2.6);
   group.add(keyLight, fillLight, rimLight, bounceLight);
+
+  // --- Photorealistic UE5-quality stage backdrop plates (bundled via Vite static ES imports) ---
+  type PlateKey = 'golden_waterfall' | 'twilight_citadel' | 'verdant_shrine' | 'garage';
+  const plateLoaded: Record<PlateKey, boolean> = {
+    golden_waterfall: false,
+    twilight_citadel: false,
+    verdant_shrine: false,
+    garage: false,
+  };
+  const texLoader = new THREE.TextureLoader();
+  let syncPlateVis: (() => void) | null = null;
+  const loadPlate = (key: PlateKey, url: string): THREE.Texture => {
+    const tex = texLoader.load(
+      url,
+      (loaded) => {
+        loaded.colorSpace = THREE.SRGBColorSpace;
+        loaded.generateMipmaps = false;
+        loaded.minFilter = THREE.LinearFilter;
+        loaded.magFilter = THREE.LinearFilter;
+        loaded.needsUpdate = true;
+        plateLoaded[key] = true;
+        syncPlateVis?.();
+      },
+      undefined,
+      () => {
+        plateLoaded[key] = false;
+      },
+    );
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.matrixAutoUpdate = true;
+    return tex;
+  };
+  const plateTexMap: Record<PlateKey, THREE.Texture> = {
+    golden_waterfall: loadPlate('golden_waterfall', stageGoldenUrl),
+    twilight_citadel: loadPlate('twilight_citadel', stageTwilightUrl),
+    verdant_shrine: loadPlate('verdant_shrine', stageVerdantUrl),
+    garage: loadPlate('garage', stageGarageUrl),
+  };
+
+  // Transparent directional shadow-catcher floor + ambient soft ground contact halo over backdrop plates
+  const plateOverlayGroup = new THREE.Group();
+  const shadowCatcher = new THREE.Mesh(
+    new THREE.PlaneGeometry(24, 24),
+    new THREE.ShadowMaterial({ opacity: 0.44 }),
+  );
+  shadowCatcher.rotation.x = -Math.PI / 2;
+  shadowCatcher.position.y = 0.004;
+  shadowCatcher.receiveShadow = true;
+  plateOverlayGroup.add(shadowCatcher);
+
+  const softDotCanvas = document.createElement('canvas');
+  softDotCanvas.width = 64;
+  softDotCanvas.height = 64;
+  const sdCtx = softDotCanvas.getContext('2d');
+  if (sdCtx) {
+    const g = sdCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    sdCtx.fillStyle = g;
+    sdCtx.fillRect(0, 0, 64, 64);
+  }
+  const softMoteTex = new THREE.CanvasTexture(softDotCanvas);
+  softMoteTex.colorSpace = THREE.SRGBColorSpace;
+
+  const moteCount = isSoftwareGl ? 22 : 48;
+  const motePos = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    motePos[i * 3] = (((i * 53) % 100) / 100) * 8.4 - 4.2;
+    motePos[i * 3 + 1] = (((i * 37) % 100) / 100) * 3.4 + 0.15;
+    motePos[i * 3 + 2] = (((i * 71) % 100) / 100) * 5.2 - 1.2;
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  const moteMat = new THREE.PointsMaterial({
+    color: 0xffc6d6,
+    map: softMoteTex,
+    size: 0.11,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const plateMotes = new THREE.Points(moteGeo, moteMat);
+  plateOverlayGroup.add(plateMotes);
+  plateOverlayGroup.visible = false;
+  group.add(plateOverlayGroup);
 
   // --- Shared opaque sky dome (swapped textures per theme) ---
   const skyTexMap: Record<Exclude<LobbyStageThemeId, 'himachal_ridge'>, THREE.CanvasTexture> = {
@@ -1181,23 +1277,63 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   let currentTheme: LobbyStageThemeId = 'golden_waterfall';
   let currentMode: LobbyStageMode = 'lobby';
 
+  const getActivePlateKey = (): PlateKey | null => {
+    if (currentMode === 'garage') return 'garage';
+    if (currentMode === 'hangar') return null;
+    const effectiveTheme: LobbyStageThemeId = currentMode === 'xsuit_forge' ? 'verdant_shrine' : currentTheme;
+    if (
+      effectiveTheme === 'golden_waterfall' ||
+      effectiveTheme === 'twilight_citadel' ||
+      effectiveTheme === 'verdant_shrine'
+    ) {
+      return effectiveTheme;
+    }
+    return null;
+  };
+
   const applyVisibilityAndLighting = () => {
     const isGarage = currentMode === 'garage';
     const isHangar = currentMode === 'hangar';
     const isForge = currentMode === 'xsuit_forge';
     const effectiveTheme: LobbyStageThemeId = isForge ? 'verdant_shrine' : currentTheme;
+    const activePlateKey = getActivePlateKey();
+    const usePlate = Boolean(activePlateKey && plateLoaded[activePlateKey]);
 
-    garageGroup.visible = isGarage;
+    // When the high-res UE5 backdrop plate is loaded, hide primitive placeholder 3D stage meshes
+    // and show only the shadow-catcher ground plane + live drifting 3D atmospheric motes.
+    garageGroup.visible = isGarage && !usePlate;
     hangarGroup.visible = isHangar;
 
     const showTheme = !isGarage && !isHangar;
-    waterfallGroup.visible = showTheme && effectiveTheme === 'golden_waterfall';
-    citadelGroup.visible = showTheme && effectiveTheme === 'twilight_citadel';
-    shrineGroup.visible = showTheme && effectiveTheme === 'verdant_shrine';
+    waterfallGroup.visible = showTheme && effectiveTheme === 'golden_waterfall' && !usePlate;
+    citadelGroup.visible = showTheme && effectiveTheme === 'twilight_citadel' && !usePlate;
+    shrineGroup.visible = showTheme && effectiveTheme === 'verdant_shrine' && !usePlate;
     stationGroup.visible = showTheme && effectiveTheme === 'alpine_station';
     ridgePad.visible = showTheme && effectiveTheme === 'himachal_ridge';
+    plateOverlayGroup.visible = usePlate;
 
-    if (showTheme && effectiveTheme !== 'himachal_ridge') {
+    if (usePlate && activePlateKey) {
+      if (activePlateKey === 'golden_waterfall') {
+        moteMat.color.setHex(0xffb8cc);
+        moteMat.size = 0.095;
+        moteMat.opacity = 0.86;
+        plateMotes.visible = true;
+      } else if (activePlateKey === 'verdant_shrine') {
+        moteMat.color.setHex(0xa3ff66);
+        moteMat.size = 0.115;
+        moteMat.opacity = 0.84;
+        plateMotes.visible = true;
+      } else if (activePlateKey === 'twilight_citadel') {
+        moteMat.color.setHex(0xff526b);
+        moteMat.size = 0.105;
+        moteMat.opacity = 0.78;
+        plateMotes.visible = true;
+      } else {
+        plateMotes.visible = false;
+      }
+    }
+
+    if (showTheme && effectiveTheme !== 'himachal_ridge' && !usePlate) {
       skyDome.visible = true;
       skyMat.map = skyTexMap[effectiveTheme];
       skyMat.needsUpdate = true;
@@ -1207,60 +1343,61 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
 
     if (isGarage) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 0.92;
+      keyLight.intensity = 1.18;
       fillLight.color.setHex(0x9ed8ff);
-      fillLight.intensity = 0.48;
+      fillLight.intensity = 0.62;
       rimLight.color.setHex(0xffe0a3);
-      rimLight.intensity = 0.72;
+      rimLight.intensity = 0.92;
       bounceLight.color.setHex(0xd6f0ff);
-      bounceLight.intensity = 0.22;
+      bounceLight.intensity = 0.28;
     } else if (isHangar) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 1.3;
+      keyLight.intensity = 1.38;
       fillLight.color.setHex(0x90b8e8);
-      fillLight.intensity = 0.52;
+      fillLight.intensity = 0.56;
       rimLight.color.setHex(0xffe49e);
-      rimLight.intensity = 1.05;
-      bounceLight.intensity = 0.3;
+      rimLight.intensity = 1.12;
+      bounceLight.intensity = 0.34;
     } else if (effectiveTheme === 'golden_waterfall') {
-      keyLight.color.setHex(0xffe6bd);
-      keyLight.intensity = 1.28;
-      fillLight.color.setHex(0x9ec4f0);
-      fillLight.intensity = 0.45;
-      rimLight.color.setHex(0xffb354);
-      rimLight.intensity = 0.88;
-      bounceLight.color.setHex(0xffc882);
-      bounceLight.intensity = 0.28;
+      keyLight.color.setHex(0xffe8c2);
+      keyLight.intensity = 1.48;
+      fillLight.color.setHex(0xa2c8f2);
+      fillLight.intensity = 0.52;
+      rimLight.color.setHex(0xffb85c);
+      rimLight.intensity = 1.08;
+      bounceLight.color.setHex(0xffcf8f);
+      bounceLight.intensity = 0.34;
     } else if (effectiveTheme === 'twilight_citadel') {
       keyLight.color.setHex(0xdce8ff);
-      keyLight.intensity = 1.2;
-      fillLight.color.setHex(0x6f9be8);
-      fillLight.intensity = 0.48;
-      rimLight.color.setHex(0xff4f6d);
-      rimLight.intensity = 1.15;
+      keyLight.intensity = 1.38;
+      fillLight.color.setHex(0x7ca6f0);
+      fillLight.intensity = 0.58;
+      rimLight.color.setHex(0xff5270);
+      rimLight.intensity = 1.28;
       bounceLight.color.setHex(0xff9e8f);
-      bounceLight.intensity = 0.3;
+      bounceLight.intensity = 0.36;
     } else if (effectiveTheme === 'verdant_shrine') {
-      keyLight.color.setHex(0xeefcf3);
-      keyLight.intensity = 1.25;
-      fillLight.color.setHex(0x8fd4e8);
-      fillLight.intensity = 0.52;
-      rimLight.color.setHex(0x8cff5c);
-      rimLight.intensity = 1.1;
-      bounceLight.color.setHex(0xaef595);
-      bounceLight.intensity = 0.34;
+      keyLight.color.setHex(0xeefcf5);
+      keyLight.intensity = 1.46;
+      fillLight.color.setHex(0x9ad8ee);
+      fillLight.intensity = 0.60;
+      rimLight.color.setHex(0xa2ff70);
+      rimLight.intensity = 1.18;
+      bounceLight.color.setHex(0xb8f7a0);
+      bounceLight.intensity = 0.38;
     } else {
       keyLight.color.setHex(0xfff4e0);
-      keyLight.intensity = 1.28;
+      keyLight.intensity = 1.38;
       fillLight.color.setHex(0xb2d4f5);
-      fillLight.intensity = 0.52;
+      fillLight.intensity = 0.56;
       rimLight.color.setHex(0xffe0a8);
-      rimLight.intensity = 0.72;
+      rimLight.intensity = 0.85;
       bounceLight.color.setHex(0xffe8c2);
-      bounceLight.intensity = 0.28;
+      bounceLight.intensity = 0.32;
     }
   };
 
+  syncPlateVis = applyVisibilityAndLighting;
   applyVisibilityAndLighting();
 
   return {
@@ -1281,11 +1418,47 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
       if (currentMode === 'garage' || currentMode === 'hangar' || currentMode === 'xsuit_forge') return true;
       return currentTheme !== 'himachal_ridge';
     },
+    isUsingBackdropPlate() {
+      const k = getActivePlateKey();
+      return Boolean(k && plateLoaded[k]);
+    },
+    getBackdropTexture() {
+      const k = getActivePlateKey();
+      if (!k || !plateLoaded[k]) return null;
+      return plateTexMap[k];
+    },
     getTurntable() {
       return turntable;
     },
     update(dt, elapsed) {
       const safeDt = Math.min(0.05, Math.max(0.001, dt));
+      if (plateOverlayGroup.visible && plateMotes.visible) {
+        const k = getActivePlateKey();
+        const isFalling = k === 'golden_waterfall';
+        const attr = moteGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < moteCount; i++) {
+          let x = motePos[i * 3];
+          let y = motePos[i * 3 + 1];
+          if (isFalling) {
+            x -= safeDt * 0.38;
+            y -= safeDt * 0.30;
+            if (y < 0.08 || x < -4.4) {
+              x = 0.8 + (((i * 29) % 100) / 100) * 4.2;
+              y = 2.9 + (((i * 17) % 100) / 100) * 1.1;
+            }
+          } else {
+            x += Math.sin(elapsed * 0.9 + i * 1.7) * safeDt * 0.16;
+            y += safeDt * (k === 'twilight_citadel' ? 0.42 : 0.24);
+            if (y > 3.6) {
+              x = (((i * 53) % 100) / 100) * 7.6 - 3.8;
+              y = 0.12 + (((i * 13) % 100) / 100) * 0.45;
+            }
+          }
+          motePos[i * 3] = x + Math.sin(elapsed * 1.8 + i) * 0.003;
+          motePos[i * 3 + 1] = y;
+        }
+        attr.needsUpdate = true;
+      }
       if (waterfallGroup.visible) {
         waterfallMat.uniforms.uTime.value = elapsed;
         const attr = petalGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -1312,7 +1485,10 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
       }
     },
     dispose() {
+      syncPlateVis = null;
       for (const tex of Object.values(skyTexMap)) tex.dispose();
+      for (const tex of Object.values(plateTexMap)) tex.dispose();
+      softMoteTex.dispose();
       disposeHierarchy(group);
     },
   };

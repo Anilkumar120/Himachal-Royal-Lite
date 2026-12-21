@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Backpack,
   Car,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   CloudFog,
   CloudLightning,
@@ -23,6 +25,7 @@ import {
   Moon,
   PackageOpen,
   Plane,
+  Radio,
   RotateCw,
   Settings,
   Skull,
@@ -108,6 +111,10 @@ interface GameHudProps {
   onTriggerSlide: () => void;
   onToggleAutoSprint: () => void;
   onToggleFollowLeader?: (following: boolean) => void;
+  onToggleVoiceSpeaker?: () => void;
+  voiceMicStatus?: 'idle' | 'connecting' | 'live' | 'denied' | 'unavailable';
+  onCycleSpectate?: (dir: -1 | 1) => void;
+  onRecallSquad?: () => void;
 }
 
 function formatLootLabel(kind: LootKind, node?: LootNodeState | null): string {
@@ -220,6 +227,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTriggerSlide,
   onToggleAutoSprint,
   onToggleFollowLeader,
+  onToggleVoiceSpeaker,
+  voiceMicStatus = 'idle',
+  onCycleSpectate,
+  onRecallSquad,
 }) => {
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
   const [joyAnchorPct, setJoyAnchorPct] = useState<{ xPct: number; yPct: number } | null>(null);
@@ -1043,11 +1054,18 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 onClick={onToggleMic}
                 className={`flex items-center rounded px-1.5 py-0.5 ${
-                  settings.micEnabled
+                  voiceMicStatus === 'denied' || voiceMicStatus === 'unavailable'
+                    ? 'bg-rose-600 text-white'
+                    : settings.micEnabled
                     ? 'bg-emerald-500 text-slate-950'
                     : 'bg-slate-800 text-slate-300 hover:text-white'
                 }`}
-                title="Toggle Live Voice Mic"
+                title={
+                  voiceMicStatus === 'denied'
+                    ? 'Allow mic permission in browser settings'
+                    : 'Toggle Live Voice Mic'
+                }
+                aria-label="Toggle Voice Microphone"
               >
                 {settings.micEnabled ? (
                   <Mic className="h-3 w-3" />
@@ -1055,6 +1073,25 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <MicOff className="h-3 w-3" />
                 )}
               </button>
+              {onToggleVoiceSpeaker && (
+                <button
+                  type="button"
+                  onClick={onToggleVoiceSpeaker}
+                  className={`flex items-center rounded px-1.5 py-0.5 ${
+                    settings.voiceMuted
+                      ? 'bg-rose-900/90 text-rose-200'
+                      : 'bg-slate-800 text-sky-300 hover:text-white'
+                  }`}
+                  title={settings.voiceMuted ? 'Unmute Voice Speaker' : 'Mute Voice Speaker'}
+                  aria-label="Toggle Voice Speaker"
+                >
+                  {settings.voiceMuted ? (
+                    <VolumeX className="h-3 w-3" />
+                  ) : (
+                    <Volume2 className="h-3 w-3" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1173,6 +1210,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                         stroke="#38bdf8"
                         strokeWidth="0.75"
                       />
+                    );
+                  })}
+                {hud.recallWindowOpen &&
+                  hud.recallTowers?.map((t) => {
+                    const tp = mapWorldToMini(t.x, t.z);
+                    const active = t.ready;
+                    return (
+                      <g key={t.id}>
+                        <polygon
+                          points={`${tp.x},${tp.y - 2.9} ${tp.x + 2.6},${tp.y} ${tp.x},${tp.y + 2.9} ${tp.x - 2.6},${tp.y}`}
+                          fill={active ? '#38bdf8' : '#f59e0b'}
+                          stroke="#020617"
+                          strokeWidth="0.6"
+                        />
+                      </g>
                     );
                   })}
                 {hud.matchPhase === 'plane' && hud.planeProgress < 1 && (
@@ -1498,7 +1550,82 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+2rem)] z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col items-center gap-1 desktop:top-12">
           <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-slate-950/92 px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider text-amber-300 shadow-xl desktop:gap-2 desktop:px-3.5 desktop:py-1.5 desktop:text-xs">
             <Plane className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span className="truncate">Warmup · Boarding in {hud.phaseCountdownSec}s</span>
+            <span className="truncate">
+              {hud.syncWaitingForParty
+                ? 'Syncing Squad · Waiting...'
+                : `Warmup · Boarding in ${hud.phaseCountdownSec}s`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {hud.recalledNotice && (
+        <div className="pointer-events-none fixed left-1/2 top-[calc(var(--hr-safe-top)+4.4rem)] z-20 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border border-sky-400/80 bg-slate-950/95 px-3.5 py-1.5 text-center text-[11px] font-black uppercase tracking-wider text-sky-300 shadow-2xl">
+          {hud.recalledNotice}
+        </div>
+      )}
+
+      {hud.spectating && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed bottom-[calc(var(--hr-safe-bottom)+0.75rem)] left-1/2 z-20 flex w-[min(32rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-1.5 rounded-xl border border-sky-400/65 bg-slate-950/94 px-3 py-2 text-slate-100 shadow-2xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-sky-300">
+                Spectating
+              </span>
+              <span className="truncate text-xs font-black text-white desktop:text-sm">
+                {hud.spectateTargetName ?? 'Squadmate'}
+              </span>
+              <span className="text-[10px] font-bold text-amber-300">
+                {hud.spectateTargetKills ?? 0} Kills
+              </span>
+            </div>
+            <div className="text-[10px] font-bold uppercase text-emerald-300">
+              {hud.canBeRecalled ? 'Teammate can Recall you!' : 'No Recall Left'}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="h-2 flex-1 overflow-hidden rounded bg-slate-800">
+              <div
+                className="h-full bg-emerald-400 transition-all"
+                style={{ width: `${Math.max(0, Math.min(100, hud.spectateTargetHp ?? 0))}%` }}
+              />
+            </div>
+            <span className="w-10 text-right font-mono text-[10px] font-bold text-slate-200">
+              {hud.spectateTargetHp ?? 0} HP
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onCycleSpectate?.(-1)}
+                disabled={(hud.aliveTeammatesCount ?? 0) <= 1}
+                className="flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-black uppercase text-slate-100 hover:border-sky-400 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => onCycleSpectate?.(1)}
+                disabled={(hud.aliveTeammatesCount ?? 0) <= 1}
+                className="flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] font-black uppercase text-slate-100 hover:border-sky-400 disabled:opacity-40"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onRequestExit}
+              className="flex items-center gap-1 rounded border border-emerald-400/70 bg-emerald-600/90 px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-950 hover:bg-emerald-500"
+            >
+              <LogOut className="h-3 w-3" />
+              Exit · 0 RP Loss
+            </button>
           </div>
         </div>
       )}
@@ -1697,6 +1824,27 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
         </div>
+      ) : !hud.inPlane &&
+        !hud.freefalling &&
+        !hud.parachuting &&
+        !hud.knocked &&
+        !hud.spectating &&
+        hud.nearbyRecallTower &&
+        (hud.deadRecallableTeammatesCount ?? 0) > 0 ? (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onRecallSquad?.();
+          }}
+          className="pointer-events-auto fixed bottom-[calc(var(--hr-safe-bottom)+5rem)] left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-lg border-2 border-sky-400 bg-slate-950/95 px-4 py-2 text-xs font-black uppercase tracking-wider text-sky-300 shadow-xl desktop:bottom-28"
+        >
+          <Radio className="h-4 w-4 text-sky-400" />
+          {useMobileControls
+            ? `Recall Squad (${hud.deadRecallableTeammatesCount}) · ${hud.nearbyRecallTower.name}`
+            : `[F] Recall Squad (${hud.deadRecallableTeammatesCount}) · ${hud.nearbyRecallTower.name}`}
+        </button>
       ) : !hud.inPlane && !hud.freefalling && !hud.parachuting && hud.nearbyAirDrop ? (
         <button
           type="button"

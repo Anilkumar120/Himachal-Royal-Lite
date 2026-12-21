@@ -36,8 +36,13 @@ import {
   getMatchTierForLevel,
   HIMACHAL_DROP_ZONES,
   MATCH_MODES,
+  MAX_RECALLS_PER_PLAYER,
   normalizeEquippedSkins,
   PLANE_JUMP_LOCK_SEC,
+  RECALL_CLOSE_SEC,
+  RECALL_CLOSE_ZONE_STAGE,
+  RECALL_COOLDOWN_SEC,
+  RECALL_TOWERS,
   VEHICLE_SPEC_MAP,
   WEAPON_SPECS,
   ZONE_SCHEDULE_10MIN,
@@ -59,6 +64,7 @@ import {
   type PetId,
   type PetVariantId,
   type PlayerPosture,
+  type RecallTowerState,
   type RedZoneState,
   type RemoteActorState,
   type RoomSnapshot,
@@ -108,6 +114,9 @@ interface ServerActor extends RemoteActorState {
   ws?: WebSocket;
   recordedResult?: boolean;
   followingLeader?: boolean;
+  recallable?: boolean;
+  timesRecalled?: number;
+  eliminatedPlacement?: number;
 }
 
 interface GameRoom {
@@ -122,6 +131,9 @@ interface GameRoom {
   phase: 'active' | 'ended';
   matchPhase: MatchPhase;
   phaseTimerSec: number;
+  phaseEndsAtMs: number;
+  expectedPartyIds: Set<string>;
+  syncHoldUntilMs: number;
   planeProgress: number;
   planeStartX: number;
   planeStartZ: number;
@@ -142,6 +154,7 @@ interface GameRoom {
   nextZoneRadius: number;
   spawnedDropStages: Set<number>;
   airdrops: Map<string, AirDropState>;
+  recallTowers: Map<string, RecallTowerState>;
   redZone: RedZoneState;
   artilleryAccumSec: number;
   actors: Map<string, ServerActor>;
@@ -494,6 +507,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       phase: 'active',
       matchPhase: isTdm ? 'plane' : 'warmup',
       phaseTimerSec: isTdm ? 0 : WARMUP_DURATION_SEC,
+      phaseEndsAtMs: isTdm ? Date.now() : Date.now() + WARMUP_DURATION_SEC * 1000,
+      expectedPartyIds: new Set(),
+      syncHoldUntilMs: 0,
       planeProgress: isTdm ? 1 : 0,
       planeStartX: route.startX,
       planeStartZ: route.startZ,
@@ -514,6 +530,9 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       nextZoneRadius: isTdm ? 52 : ZONE_SCHEDULE_10MIN[0].endRadius,
       spawnedDropStages: new Set(),
       airdrops: new Map(),
+      recallTowers: new Map(
+        (isTdm ? [] : RECALL_TOWERS).map((t) => [t.id, { ...t, ready: true, cooldownSec: 0 }])
+      ),
       redZone: {
         active: false,
         x: 0,
@@ -535,7 +554,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       mvpDamage: 0,
       winningTeam: [],
       medals: [],
-      weather: getCachedOrFallbackWeather('Shimla'),
+      weather: { ...getCachedOrFallbackWeather('Shimla'), isNight: false },
       weatherDistrict: 'Shimla',
       lastWeatherRefreshMs: 0,
       lastTickMs: Date.now(),
@@ -547,7 +566,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       snapshotSeq: 0,
     };
     void fetchLiveHimachalWeather('Shimla').then((w) => {
-      room.weather = w;
+      room.weather = { ...w, isNight: false };
       room.lastWeatherRefreshMs = Date.now();
     });
 
@@ -892,7 +911,38 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
 
     room.lastElimAtSec = room.elapsedSec;
     const aliveList = Array.from(room.actors.values()).filter((a) => a.alive);
-    finalizePlayer(target, false, aliveList.length + 1);
+    const aliveTeamMates = aliveList.filter((a) => a.teamId === target.teamId);
+    const recallWindowOpen =
+      room.zoneStage <= RECALL_CLOSE_ZONE_STAGE && room.elapsedSec < RECALL_CLOSE_SEC;
+    const canBeRecalled =
+      recallWindowOpen && (target.timesRecalled ?? 0) < MAX_RECALLS_PER_PLAYER;
+    target.eliminatedPlacement = aliveList.length + 1;
+    target.recallable = aliveTeamMates.length > 0 && canBeRecalled;
+
+    if (aliveTeamMates.length === 0) {
+      finalizePlayer(target, false, aliveList.length + 1);
+    } else if (!target.isBot && target.ws && target.ws.readyState === WebSocket.OPEN) {
+      // Duo/Squad spectate mode: keep WS alive so player watches teammates and can be recalled or exit safely!
+      target.ws.send(
+        JSON.stringify({
+          type: 'eliminated',
+          actorId: target.id,
+          teamAliveCount: aliveTeamMates.length,
+          canBeRecalled: target.recallable,
+          placement: target.eliminatedPlacement,
+          kills: target.kills,
+          damageDealt: Math.round(target.damageDealt),
+          killer: attacker ? attacker.name : 'Blue Zone',
+          weapon: weaponName,
+          aliveTeammates: aliveTeamMates.map((m) => ({
+            id: m.id,
+            name: m.name,
+            hp: Math.round(m.hp),
+            kills: m.kills,
+          })),
+        })
+      );
+    }
 
     // Drop a lootable Death Crate ("Death Box") from any eliminated player or enemy
     if (!target.inPlane) {
@@ -936,7 +986,16 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           mate.alive = false;
           mate.knocked = false;
           mate.hp = 0;
+          mate.recallable = false;
+          mate.eliminatedPlacement = aliveList.length;
           finalizePlayer(mate, false, aliveList.length);
+        }
+      }
+      // Also finalize previously eliminated members of this wiped squad
+      for (const deadMate of room.actors.values()) {
+        if (!deadMate.alive && deadMate.teamId === target.teamId) {
+          deadMate.recallable = false;
+          finalizePlayer(deadMate, false, deadMate.eliminatedPlacement ?? aliveList.length + 1);
         }
       }
     }
@@ -1227,6 +1286,62 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         return;
       }
 
+      if (msg.type === 'voice:signal' && msg.scope === 'lobby' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party) return;
+        const toId = typeof msg.toId === 'string' ? msg.toId : '';
+        const sender = party.members.find((m) => m.id === lobbyUserId);
+        const signalPayload = {
+          type: 'voice:signal',
+          scope: 'lobby',
+          channel: 'team',
+          fromId: lobbyUserId,
+          fromName: sender?.name ?? 'Squad Mate',
+          toId: toId || undefined,
+          teamId: party.partyId,
+          signalKind: msg.signalKind,
+          sdp: msg.sdp,
+          candidate: msg.candidate,
+        };
+        if (toId) {
+          if (party.members.some((m) => m.id === toId) && toId !== lobbyUserId) {
+            sendToLobbyUser(toId, signalPayload);
+          }
+        } else {
+          for (const m of party.members) {
+            if (m.id !== lobbyUserId) {
+              sendToLobbyUser(m.id, signalPayload);
+            }
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'lobby:voice_audio' && lobbyUserId) {
+        const party = findPartyContainingUser(lobbyUserId);
+        if (!party) return;
+        const audioB64 = typeof msg.audioB64 === 'string' ? msg.audioB64 : '';
+        const mimeType = typeof msg.mimeType === 'string' ? msg.mimeType.slice(0, 48) : 'audio/webm';
+        if (!audioB64 || audioB64.length > 140000) return;
+        const sender = party.members.find((m) => m.id === lobbyUserId);
+        const payload = {
+          type: 'voice:audio',
+          scope: 'lobby',
+          senderId: lobbyUserId,
+          senderName: sender?.name ?? 'Squad Mate',
+          teamId: party.partyId,
+          channel: 'team',
+          mimeType,
+          audioB64,
+        };
+        for (const m of party.members) {
+          if (m.id !== lobbyUserId) {
+            sendToLobbyUser(m.id, payload);
+          }
+        }
+        return;
+      }
+
       if (msg.type === 'lobby:invite' && lobbyUserId) {
         const toUserId = typeof msg.toUserId === 'string' ? msg.toUserId : '';
         const party = findPartyContainingUser(lobbyUserId);
@@ -1423,6 +1538,19 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         const matchRoomCode =
           party.roomCode || `HP-${party.partyId.replace(/[^a-zA-Z0-9]/g, '').slice(-5).toUpperCase() || 'LIVE1'}`;
         party.roomCode = matchRoomCode;
+
+        // Pre-create synchronized room immediately so all squadmates share one authoritative clock & plane route
+        const preRoom = getOrCreateRoom(matchRoomCode, party.mode, party.modeVariant);
+        const startedAtMs = Date.now();
+        if (!party.modeVariant.startsWith('tdm_')) {
+          preRoom.expectedPartyIds = new Set(party.members.map((m) => m.id));
+          preRoom.syncHoldUntilMs = party.members.length > 1 ? startedAtMs + 9500 : 0;
+          preRoom.matchPhase = 'warmup';
+          preRoom.phaseTimerSec = WARMUP_DURATION_SEC;
+          preRoom.phaseEndsAtMs = startedAtMs + WARMUP_DURATION_SEC * 1000 + (preRoom.syncHoldUntilMs ? 4000 : 0);
+        }
+        preRoom.jumpLeaders.set(`team_p_${party.partyId}`, party.leaderId);
+
         const payload = {
           type: 'lobby:match_starting',
           partyId: party.partyId,
@@ -1432,7 +1560,8 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           modeVariant: party.modeVariant,
           dropZone: party.dropZone,
           party,
-          startedAtMs: Date.now(),
+          startedAtMs,
+          warmupEndsAtMs: preRoom.phaseEndsAtMs,
         };
         for (const m of party.members) {
           sendToLobbyUser(m.id, payload);
@@ -1628,6 +1757,24 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         };
         room.actors.set(actorId, actor);
 
+        // If all expected duo/squad members have now joined the warmup, release sync hold immediately so everyone starts the exact same countdown!
+        if (room.syncHoldUntilMs > 0 && room.expectedPartyIds.size > 0) {
+          const allJoined = Array.from(room.expectedPartyIds).every((uidExpected) =>
+            room.actors.has(uidExpected)
+          );
+          if (allJoined) {
+            room.syncHoldUntilMs = 0;
+            if (room.matchPhase === 'warmup') {
+              room.phaseTimerSec = Math.min(room.phaseTimerSec, WARMUP_DURATION_SEC);
+              room.phaseEndsAtMs = Date.now() + room.phaseTimerSec * 1000;
+            }
+          }
+        }
+
+        const voicePeers = Array.from(room.actors.values())
+          .filter((a) => !a.isBot && a.id !== actorId && a.ws && a.ws.readyState === WebSocket.OPEN)
+          .map((a) => ({ id: a.id, name: a.name, teamId: a.teamId }));
+
         ws.send(
           JSON.stringify({
             type: 'joined',
@@ -1640,6 +1787,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
             targetLevel: room.targetLevel,
             matchPhase: room.matchPhase,
             phaseCountdownSec: Math.ceil(room.phaseTimerSec),
+            phaseEndsAtMs: room.phaseEndsAtMs,
+            syncWaitingForParty: room.syncHoldUntilMs > Date.now(),
+            planeProgress: room.planeProgress,
+            planePos: { x: room.planeX, y: room.planeY, z: room.planeZ },
             planeRoute: {
               startX: room.planeStartX,
               startZ: room.planeStartZ,
@@ -1651,6 +1802,10 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
             loot: Array.from(room.loot.values()),
             vehicles: Array.from(room.vehicles.values()),
             doors: Array.from(room.doors.values()),
+            recallTowers: Array.from(room.recallTowers.values()),
+            recallWindowOpen:
+              room.zoneStage <= RECALL_CLOSE_ZONE_STAGE && room.elapsedSec < RECALL_CLOSE_SEC,
+            voicePeers,
           })
         );
         return;
@@ -2062,8 +2217,122 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           actor.helmetHp = 100;
           broadcast(currentRoom, { type: 'airdrop:claimed', dropId, byId: actor.id });
         }
-      } else if (msg.type === 'voice:pack' && actor.alive) {
+      } else if (msg.type === 'recall:activate' && actor.alive && !actor.knocked) {
+        if (currentRoom.modeVariant.startsWith('tdm_')) return;
+        const recallWindowOpen =
+          currentRoom.zoneStage <= RECALL_CLOSE_ZONE_STAGE && currentRoom.elapsedSec < RECALL_CLOSE_SEC;
+        if (!recallWindowOpen) return;
+        const towerId = typeof msg.towerId === 'string' ? msg.towerId : '';
+        const tower = currentRoom.recallTowers.get(towerId);
+        if (!tower || !tower.ready) return;
+        if (Math.hypot(actor.x - tower.x, actor.z - tower.z) > 10.5) return;
+
+        const recallTargets = Array.from(currentRoom.actors.values()).filter(
+          (m) => m.teamId === actor.teamId && !m.alive && m.recallable && (m.timesRecalled ?? 0) < MAX_RECALLS_PER_PLAYER
+        );
+        if (recallTargets.length === 0) return;
+
+        const spawnY = surfaceHeightAt(tower.x, tower.z) + 64;
+        const revivedIds: string[] = [];
+        for (let i = 0; i < recallTargets.length; i++) {
+          const mate = recallTargets[i];
+          const offsetAngle = (i / Math.max(1, recallTargets.length)) * Math.PI * 2;
+          const rx = tower.x + Math.cos(offsetAngle) * 3.5;
+          const rz = tower.z + Math.sin(offsetAngle) * 3.5;
+          mate.alive = true;
+          mate.knocked = false;
+          mate.hp = 100;
+          mate.armor = 0;
+          mate.vestLevel = 0;
+          mate.helmetLevel = 0;
+          mate.helmetHp = 0;
+          mate.bleedHp = 100;
+          mate.inPlane = false;
+          mate.freefalling = false;
+          mate.parachuting = true;
+          mate.inVehicleId = null;
+          mate.x = rx;
+          mate.y = spawnY;
+          mate.z = rz;
+          mate.recallable = false;
+          mate.timesRecalled = (mate.timesRecalled ?? 0) + 1;
+          mate.recordedResult = false;
+          revivedIds.push(mate.id);
+          if (!mate.isBot && mate.ws && mate.ws.readyState === WebSocket.OPEN) {
+            mate.ws.send(
+              JSON.stringify({
+                type: 'recalled',
+                x: rx,
+                y: spawnY,
+                z: rz,
+                hp: 100,
+                byName: actor.name,
+                towerName: tower.name,
+              })
+            );
+          }
+        }
+        tower.ready = false;
+        tower.cooldownSec = RECALL_COOLDOWN_SEC;
+        broadcast(currentRoom, {
+          type: 'recall:completed',
+          towerId: tower.id,
+          towerName: tower.name,
+          teamId: actor.teamId,
+          byName: actor.name,
+          revivedIds,
+        });
+      } else if (msg.type === 'player:leave') {
+        const aliveCount = Array.from(currentRoom.actors.values()).filter((a) => a.alive).length;
+        if (!actor.alive) {
+          actor.recallable = false;
+          finalizePlayer(actor, false, actor.eliminatedPlacement ?? aliveCount + 1);
+        } else {
+          actor.alive = false;
+          actor.knocked = false;
+          actor.hp = 0;
+          if (actor.inVehicleId) {
+            const veh = currentRoom.vehicles.get(actor.inVehicleId);
+            if (veh && veh.driverId === actor.id) veh.driverId = null;
+            actor.inVehicleId = null;
+          }
+          checkTeamVictory(currentRoom);
+        }
+      } else if (msg.type === 'voice:signal') {
         const channel = msg.channel === 'all' ? 'all' : 'team';
+        if (!actor.alive && channel === 'all') return;
+        const toId = typeof msg.toId === 'string' ? msg.toId : '';
+        const signalPayload = {
+          type: 'voice:signal',
+          scope: 'match',
+          channel,
+          fromId: actor.id,
+          fromName: actor.name,
+          toId: toId || undefined,
+          teamId: actor.teamId,
+          signalKind: msg.signalKind,
+          sdp: msg.sdp,
+          candidate: msg.candidate,
+        };
+        if (toId) {
+          const target = currentRoom.actors.get(toId);
+          if (
+            target &&
+            !target.isBot &&
+            target.ws &&
+            target.ws.readyState === WebSocket.OPEN &&
+            (channel === 'all' || target.teamId === actor.teamId)
+          ) {
+            target.ws.send(JSON.stringify(signalPayload));
+          }
+        } else if (channel === 'all') {
+          broadcast(currentRoom, signalPayload, actor.id);
+        } else {
+          broadcastToTeam(currentRoom, actor.teamId, signalPayload, actor.id);
+        }
+      } else if (msg.type === 'voice:pack') {
+        const channel = msg.channel === 'all' ? 'all' : 'team';
+        if (!actor.alive && channel === 'all') return;
         const text = typeof msg.text === 'string' ? msg.text.slice(0, 140) : '';
         if (!text) return;
         const voiceMsg = {
@@ -2081,13 +2350,15 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         } else {
           broadcastToTeam(currentRoom, actor.teamId, voiceMsg, actor.id);
         }
-      } else if (msg.type === 'voice:audio' && actor.alive) {
+      } else if (msg.type === 'voice:audio') {
         const channel = msg.channel === 'all' ? 'all' : 'team';
+        if (!actor.alive && channel === 'all') return;
         const audioB64 = typeof msg.audioB64 === 'string' ? msg.audioB64 : '';
         const mimeType = typeof msg.mimeType === 'string' ? msg.mimeType.slice(0, 48) : 'audio/webm';
-        if (!audioB64 || audioB64.length > 90000) return;
+        if (!audioB64 || audioB64.length > 140000) return;
         const payload = {
           type: 'voice:audio',
+          scope: 'match',
           senderId: actor.id,
           senderName: actor.name,
           teamId: actor.teamId,
@@ -2159,7 +2430,17 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         const aliveActors = actors.filter((a) => a.alive);
 
         if (room.matchPhase === 'warmup') {
-          room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+          const waitingForSquad =
+            room.syncHoldUntilMs > now &&
+            room.expectedPartyIds.size > 0 &&
+            !Array.from(room.expectedPartyIds).every((uidExpected) => room.actors.has(uidExpected));
+          if (!waitingForSquad) {
+            room.syncHoldUntilMs = 0;
+            room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+            room.phaseEndsAtMs = now + room.phaseTimerSec * 1000;
+          } else {
+            room.phaseEndsAtMs = now + room.phaseTimerSec * 1000;
+          }
           const isDoorOpen = roomDoorChecker(room);
           for (const actor of aliveActors) {
             if (actor.isBot) {
@@ -2205,6 +2486,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           if (room.phaseTimerSec <= 0) {
             room.matchPhase = 'boarding';
             room.phaseTimerSec = BOARDING_DURATION_SEC;
+            room.phaseEndsAtMs = now + BOARDING_DURATION_SEC * 1000;
             room.planeProgress = 0;
             room.planeX = AIRSTRIP_CENTER_X;
             room.planeY = Math.max(AIRSTRIP_ELEVATION, walkHeightAt(AIRSTRIP_CENTER_X, AIRSTRIP_PLANE_Z));
@@ -2216,6 +2498,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           }
         } else if (room.matchPhase === 'boarding') {
           room.phaseTimerSec = Math.max(0, room.phaseTimerSec - dt);
+          room.phaseEndsAtMs = now + room.phaseTimerSec * 1000;
           const boardElapsed = BOARDING_DURATION_SEC - room.phaseTimerSec;
           const isDoorOpen = roomDoorChecker(room);
           for (const actor of aliveActors) {
@@ -2254,6 +2537,7 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           if (room.phaseTimerSec <= 0) {
             room.matchPhase = 'plane';
             room.phaseTimerSec = PLANE_DURATION_SEC;
+            room.phaseEndsAtMs = now + PLANE_DURATION_SEC * 1000;
             room.planeProgress = 0;
             const p0 = evaluatePlaneTransform(
               {
@@ -2999,17 +3283,32 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
       }
 
       room.snapshotSeq += 1;
+      for (const tower of room.recallTowers.values()) {
+        if (!tower.ready && tower.cooldownSec > 0) {
+          tower.cooldownSec = Math.max(0, tower.cooldownSec - dt);
+          if (tower.cooldownSec <= 0) {
+            tower.ready = true;
+          }
+        }
+      }
       if (now - room.lastWeatherRefreshMs > 90_000) {
         room.lastWeatherRefreshMs = now;
         void fetchLiveHimachalWeather(room.weatherDistrict).then((w) => {
-          room.weather = w;
+          room.weather = { ...w, isNight: false };
         });
       } else if (room.snapshotSeq % 10 === 0) {
-        room.weather = refreshWeatherClock(room.weather);
+        room.weather = { ...refreshWeatherClock(room.weather), isNight: false };
       }
 
       const aliveOnly = Array.from(room.actors.values()).filter((a) => a.alive);
+      const deadTeammates = Array.from(room.actors.values())
+        .filter((a) => !a.alive && !a.isBot && a.recallable)
+        .map((a) => ({ id: a.id, name: a.name, teamId: a.teamId, recallable: Boolean(a.recallable) }));
       const playersInPlane = aliveOnly.filter((a) => a.inPlane).length;
+      const recallWindowOpen =
+        !room.modeVariant.startsWith('tdm_') &&
+        room.zoneStage <= RECALL_CLOSE_ZONE_STAGE &&
+        room.elapsedSec < RECALL_CLOSE_SEC;
       const snapshot: RoomSnapshot = {
         roomId: room.id,
         mapName: 'Himachal Pradesh',
@@ -3021,6 +3320,14 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
         targetLevel: room.targetLevel,
         matchPhase: room.matchPhase,
         phaseCountdownSec: Math.round(room.phaseTimerSec * 100) / 100,
+        phaseEndsAtMs: room.phaseEndsAtMs,
+        syncWaitingForParty: room.syncHoldUntilMs > now,
+        recallWindowOpen,
+        recallTowers: Array.from(room.recallTowers.values()).map((t) => ({
+          ...t,
+          cooldownSec: Math.ceil(t.cooldownSec),
+        })),
+        deadTeammates,
         planeProgress: Math.round(room.planeProgress * 100000) / 100000,
         planeDistanceM: Math.round(room.planeProgress * PLANE_FLIGHT_METERS),
         planeStartX: room.planeStartX,
@@ -3086,10 +3393,12 @@ export function attachMultiplayerServer(httpServer: HttpServer): {
           activeEmote: a.activeEmote ?? null,
           kills: a.kills,
           damageDealt: Math.round(a.damageDealt),
+          recallable: Boolean(a.recallable),
+          timesRecalled: a.timesRecalled ?? 0,
         })),
         vehicles: Array.from(room.vehicles.values()),
         doors: room.doorsDirty || room.snapshotSeq % 20 === 1 ? Array.from(room.doors.values()) : [],
-        weather: room.weather,
+        weather: { ...room.weather, isNight: false },
         winnerId: room.winnerId,
         winnerName: room.winnerName,
         mvpName: room.mvpName,

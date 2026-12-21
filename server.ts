@@ -520,6 +520,7 @@ async function startServer() {
       const isRanked = Boolean((item as Record<string, unknown>).isRanked);
       const earlyExit = Boolean((item as Record<string, unknown>).earlyExit);
       const inPlaneOrLater = Boolean((item as Record<string, unknown>).inPlaneOrLater);
+      const eliminated = Boolean((item as Record<string, unknown>).eliminated);
       const playerId = authUser
         ? authUser.id
         : typeof (item as Record<string, unknown>).playerId === 'string'
@@ -537,6 +538,7 @@ async function startServer() {
         isRanked,
         earlyExit,
         inPlaneOrLater,
+        eliminated,
       });
       if (result.user) latestUser = result.user;
       latestProgress = result.progress;

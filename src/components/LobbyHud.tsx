@@ -14,6 +14,8 @@ import {
   MapPin,
   Maximize2,
   MessageSquare,
+  Mic,
+  MicOff,
   Minimize2,
   Moon,
   Package,
@@ -29,6 +31,8 @@ import {
   Upload,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { type LobbyCameraFocus } from '../game/GameEngine.ts';
@@ -129,6 +133,10 @@ interface LobbyHudProps {
   onToggleReady?: (ready: boolean) => void;
   onLeaveParty?: () => void;
   onKickMember?: (targetUserId: string) => void;
+  onToggleLobbyMic?: () => void;
+  onToggleLobbySpeaker?: () => void;
+  voiceMicStatus?: 'idle' | 'connecting' | 'live' | 'denied' | 'unavailable';
+  speakingPeerIds?: string[];
 }
 
 export const LobbyHud: React.FC<LobbyHudProps> = ({
@@ -187,6 +195,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onToggleReady,
   onLeaveParty,
   onKickMember,
+  onToggleLobbyMic,
+  onToggleLobbySpeaker,
+  voiceMicStatus = 'idle',
+  speakingPeerIds = [],
 }) => {
   const dragPointerRef = useRef<number | null>(null);
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -614,7 +626,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
         </div>
 
         {/* Right Side: Compact Prize Path / Royal Pass Showcase */}
-        <div className="hr-no-scrollbar pointer-events-auto flex max-h-full w-28 shrink-0 flex-col gap-1 overflow-y-auto wide:w-32 desktop:w-40 desktop:gap-1.5">
+        <div className="hr-no-scrollbar pointer-events-auto flex max-h-full w-32 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto wide:w-36 desktop:w-44 desktop:gap-1.5">
           <div className="overflow-hidden rounded-md border border-amber-400/75 bg-slate-950/92 shadow-xl">
             <button
               type="button"
@@ -663,27 +675,27 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-950/90 px-1.5 py-1.5 text-[9.5px] font-extrabold uppercase text-amber-300 shadow hover:border-amber-400"
+              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded border border-slate-700 bg-slate-950/90 px-1 py-1.5 text-[8.5px] font-extrabold uppercase text-amber-300 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
             >
-              <Crown className="h-3 w-3 text-amber-400" />
-              <span>Pass</span>
+              <Crown className="h-3 w-3 shrink-0 text-amber-400" />
+              <span className="truncate">Pass</span>
             </button>
             <button
               type="button"
               onClick={onOpenGarage ?? onOpenArmory}
-              className="flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-950/90 px-1.5 py-1 text-[9.5px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400"
+              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded border border-slate-700 bg-slate-950/90 px-1 py-1 text-[8.5px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
               title="3D Car Garage & Pets"
             >
               {activePetSpec ? (
                 <PetPortraitIcon
                   petId={selectedPet}
                   variantId={user?.equippedPetVariant}
-                  className="h-5 w-5 shrink-0"
+                  className="h-3.5 w-3.5 shrink-0 wide:h-4 wide:w-4"
                 />
               ) : (
-                <HimachalCrest size="sm" className="h-3.5 w-3.5 shrink-0" />
+                <HimachalCrest size="sm" className="h-3 w-3 shrink-0 wide:h-3.5 wide:w-3.5" />
               )}
-              <span>{activePetSpec ? 'Garage' : 'Hero'}</span>
+              <span className="truncate">{activePetSpec ? 'Garage' : 'Hero'}</span>
             </button>
           </div>
 
@@ -849,6 +861,60 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                   <X className="h-2.5 w-2.5" />
                 </button>
               </div>
+            )}
+            {onToggleLobbyMic && (
+              <button
+                type="button"
+                onClick={onToggleLobbyMic}
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                  voiceMicStatus === 'denied' || voiceMicStatus === 'unavailable'
+                    ? 'border-rose-500/80 bg-rose-950/90 text-rose-200'
+                    : settings.micEnabled
+                    ? speakingPeerIds.includes(effectiveLocalId)
+                      ? 'border-emerald-300 bg-emerald-400 text-slate-950 ring-2 ring-emerald-300/70'
+                      : 'border-emerald-400/90 bg-emerald-500/90 text-slate-950'
+                    : 'border-slate-700/90 bg-slate-950/88 text-slate-200 hover:border-emerald-400'
+                }`}
+                title={
+                  voiceMicStatus === 'denied'
+                    ? 'Mic blocked — allow microphone permission'
+                    : settings.micEnabled
+                    ? 'Mute Lobby Mic'
+                    : 'Turn On Lobby Mic'
+                }
+                aria-label="Toggle Lobby Microphone"
+              >
+                {settings.micEnabled ? (
+                  <Mic className="h-3 w-3 shrink-0" />
+                ) : (
+                  <MicOff className="h-3 w-3 shrink-0" />
+                )}
+                <span className="hidden uppercase tracking-wider sm:inline">
+                  {voiceMicStatus === 'denied' ? 'Blocked' : settings.micEnabled ? 'Mic On' : 'Mic'}
+                </span>
+              </button>
+            )}
+            {onToggleLobbySpeaker && (
+              <button
+                type="button"
+                onClick={onToggleLobbySpeaker}
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                  settings.voiceMuted
+                    ? 'border-rose-500/60 bg-slate-950/88 text-rose-300'
+                    : 'border-slate-700/90 bg-slate-950/88 text-sky-300 hover:border-sky-400'
+                }`}
+                title={settings.voiceMuted ? 'Unmute Squad Speaker' : 'Mute Squad Speaker'}
+                aria-label="Toggle Lobby Speaker"
+              >
+                {settings.voiceMuted ? (
+                  <VolumeX className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Volume2 className="h-3 w-3 shrink-0" />
+                )}
+                <span className="hidden uppercase tracking-wider sm:inline">
+                  {settings.voiceMuted ? 'Muted' : 'Spk'}
+                </span>
+              </button>
             )}
             {onCycleLobbyTheme && (
               <button

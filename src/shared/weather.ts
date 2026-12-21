@@ -66,13 +66,13 @@ export function getIstClock(now: Date = new Date()): IstClockInfo {
     minute = ist.getMinutes();
   }
 
-  // Night: 7:00 PM (19:00) through 6:59 AM (< 7)
-  // Day:   7:00 AM (07:00) through 6:59 PM (18:59)
-  const isNight = hour >= 19 || hour < 7;
+  // Always lock game lighting to crisp bright daylight across all players & devices
+  const isNight = false;
+  const daylightHour = hour >= 9 && hour <= 16 ? hour : 12;
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   const ampm = hour >= 12 ? 'PM' : 'AM';
   const timeLabel = `${h12}:${String(minute).padStart(2, '0')} ${ampm} IST`;
-  return { hour, minute, isNight, timeLabel };
+  return { hour: daylightHour, minute, isNight, timeLabel };
 }
 
 export function mapWmoToCondition(
@@ -156,10 +156,10 @@ export function refreshWeatherClock(
   }
   return {
     ...weather,
-    isNight: clock.isNight,
+    isNight: false,
     istHour: clock.hour,
     istMinute: clock.minute,
     istTimeLabel: clock.timeLabel,
-    label: formatWeatherLabel(weather.condition, clock.isNight),
+    label: formatWeatherLabel(weather.condition, false),
   };
 }

@@ -17,15 +17,15 @@ export interface XSuitPaletteSpec {
 
 export const XSUIT_PALETTES: Record<string, XSuitPaletteSpec> = {
   xsuit_pharaoh: {
-    primary: 0xa67c22,
-    secondary: 0x15275c,
-    trim: 0xe6bc4e,
-    glow: 0xf5b942,
-    glowAlt: 0x3ec6ff,
-    cloth: 0xebe5d8,
+    primary: 0xd4a442,
+    secondary: 0x162d66,
+    trim: 0xe6b94c,
+    glow: 0xf5bc3e,
+    glowAlt: 0x2ec4ff,
+    cloth: 0xe8e2d5,
     spirit: 'falcon',
     crown: 'nemes',
-    maskColor: 0xf2eee4,
+    maskColor: 0xf4f0e8,
   },
   xsuit_verdant: {
     primary: 0xf2f0e8,
@@ -36,8 +36,8 @@ export const XSUIT_PALETTES: Record<string, XSuitPaletteSpec> = {
     cloth: 0xeaf6ef,
     spirit: 'stag',
     crown: 'antler',
-    hairColor: 0x73e848,
-    hairEmissive: 0x2ea824,
+    hairColor: 0x0f5c44,
+    hairEmissive: 0x042f22,
     skinTone: 0xf3cbb1,
   },
   xsuit_twilight: {
@@ -138,7 +138,7 @@ function disposeGroupResources(root: THREE.Object3D): void {
     for (const m of mats) {
       if (m && !seenMat.has(m)) {
         seenMat.add(m);
-        const texKeys = ['map', 'alphaMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap'] as const;
+        const texKeys = ['map', 'alphaMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'bumpMap'] as const;
         const rec = m as unknown as Record<string, unknown>;
         for (const k of texKeys) {
           const t = rec[k];
@@ -178,6 +178,566 @@ function getSoftSparkTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.userData.shared = true;
   cachedSparkTex = tex;
+  return tex;
+}
+
+let cachedGoldArmorMaps: { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } | null = null;
+function getOrnateGoldArmorMaps(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  if (cachedGoldArmorMaps) return cachedGoldArmorMaps;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const b = document.createElement('canvas');
+  b.width = 256;
+  b.height = 256;
+  const ctx = c.getContext('2d');
+  const bctx = b.getContext('2d');
+  if (ctx && bctx) {
+    // Rich brushed antique gold-bronze gradient (neutral bright base so material color tints accurately)
+    const g = ctx.createLinearGradient(0, 0, 256, 256);
+    g.addColorStop(0.0, '#d8c59e');
+    g.addColorStop(0.35, '#fff3d6');
+    g.addColorStop(0.68, '#b89f6e');
+    g.addColorStop(1.0, '#e8d7b2');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    bctx.fillStyle = '#808080';
+    bctx.fillRect(0, 0, 256, 256);
+
+    // Fine directional brushed metal streaks
+    for (let y = 0; y < 256; y += 2) {
+      const a = y % 4 === 0 ? 0.08 : 0.05;
+      ctx.fillStyle = y % 4 === 0 ? `rgba(255,255,255,${a})` : `rgba(28,18,4,${a})`;
+      ctx.fillRect(0, y, 256, 1);
+      bctx.fillStyle = y % 4 === 0 ? 'rgba(200,200,200,0.18)' : 'rgba(60,60,60,0.18)';
+      bctx.fillRect(0, y, 256, 1);
+    }
+    // Etched geometric Egyptian/celestial filigree borders & chevrons
+    ctx.strokeStyle = 'rgba(28,18,4,0.58)';
+    ctx.lineWidth = 3;
+    bctx.strokeStyle = '#181818';
+    bctx.lineWidth = 3;
+    for (const r of [10, 22]) {
+      ctx.strokeRect(r, r, 256 - r * 2, 256 - r * 2);
+      bctx.strokeRect(r, r, 256 - r * 2, 256 - r * 2);
+    }
+    for (let y = 44; y <= 212; y += 42) {
+      ctx.beginPath();
+      bctx.beginPath();
+      for (let x = 24; x <= 232; x += 26) {
+        const yy = (Math.floor((x - 24) / 26) % 2 === 0) ? y - 12 : y + 12;
+        if (x === 24) {
+          ctx.moveTo(x, yy);
+          bctx.moveTo(x, yy);
+        } else {
+          ctx.lineTo(x, yy);
+          bctx.lineTo(x, yy);
+        }
+      }
+      ctx.stroke();
+      bctx.stroke();
+    }
+    // Embossed bright bevel highlights beside filigree
+    ctx.strokeStyle = 'rgba(255,248,225,0.42)';
+    ctx.lineWidth = 1.5;
+    bctx.strokeStyle = '#e8e8e8';
+    bctx.lineWidth = 1.5;
+    ctx.strokeRect(14, 14, 228, 228);
+    bctx.strokeRect(14, 14, 228, 228);
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.userData.shared = true;
+  const bumpMap = new THREE.CanvasTexture(b);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.userData.shared = true;
+  cachedGoldArmorMaps = { map, bumpMap };
+  return cachedGoldArmorMaps;
+}
+
+let cachedNemesStripeTex: THREE.CanvasTexture | null = null;
+function getNemesStripeTexture(): THREE.CanvasTexture {
+  if (cachedNemesStripeTex) return cachedNemesStripeTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0f2357';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 42) {
+      const g = ctx.createLinearGradient(0, y, 0, y + 18);
+      g.addColorStop(0, '#a8781d');
+      g.addColorStop(0.5, '#f6cf68');
+      g.addColorStop(1, '#946716');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, y, 256, 18);
+      ctx.fillStyle = '#07112e';
+      ctx.fillRect(0, y + 18, 256, 4);
+      ctx.fillStyle = '#1b3b8a';
+      ctx.fillRect(0, y + 26, 256, 6);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.4, 1.65);
+  tex.userData.shared = true;
+  cachedNemesStripeTex = tex;
+  return tex;
+}
+
+let cachedVerdantBodiceTex: THREE.CanvasTexture | null = null;
+function getVerdantBodiceTexture(): THREE.CanvasTexture {
+  if (cachedVerdantBodiceTex) return cachedVerdantBodiceTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    // Pearlescent ivory-cream satin corset base
+    const base = ctx.createLinearGradient(0, 0, 0, 512);
+    base.addColorStop(0, '#f7f3e8');
+    base.addColorStop(0.5, '#ede5d2');
+    base.addColorStop(1, '#d8cfb8');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Sculpted emerald botanical side waist panels
+    for (const dir of [-1, 1]) {
+      const sideGrad = ctx.createLinearGradient(256 + dir * 60, 0, 256 + dir * 240, 0);
+      sideGrad.addColorStop(0, '#145338');
+      sideGrad.addColorStop(0.5, '#0d3b27');
+      sideGrad.addColorStop(1, '#08261a');
+      ctx.fillStyle = sideGrad;
+      ctx.beginPath();
+      ctx.moveTo(256 + dir * 256, 40);
+      ctx.lineTo(256 + dir * 135, 95);
+      ctx.quadraticCurveTo(256 + dir * 72, 265, 256 + dir * 108, 460);
+      ctx.lineTo(256 + dir * 256, 512);
+      ctx.closePath();
+      ctx.fill();
+
+      // Delicate gold filigree vine ribs & leaf motifs
+      ctx.strokeStyle = '#d9b24c';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(256 + dir * 135, 95);
+      ctx.quadraticCurveTo(256 + dir * 72, 265, 256 + dir * 108, 460);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f0cf73';
+      ctx.lineWidth = 2.6;
+      for (let i = 0; i < 4; i++) {
+        const y = 140 + i * 74;
+        ctx.beginPath();
+        ctx.ellipse(256 + dir * (158 - i * 8), y, 22, 8, dir * 0.48, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Center corset boning lines
+      ctx.strokeStyle = 'rgba(184, 144, 52, 0.58)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(256 + dir * 48, 72);
+      ctx.lineTo(256 + dir * 32, 430);
+      ctx.stroke();
+    }
+
+    // Gold-braided waist sash
+    const beltGrad = ctx.createLinearGradient(0, 412, 0, 468);
+    beltGrad.addColorStop(0, '#a98025');
+    beltGrad.addColorStop(0.5, '#f6d87a');
+    beltGrad.addColorStop(1, '#8d6718');
+    ctx.fillStyle = beltGrad;
+    ctx.fillRect(0, 418, 512, 44);
+    ctx.strokeStyle = '#0f4c31';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(0, 424, 512, 32);
+
+    // Sweetheart gold neckline trim & emerald teardrop sternum jewel
+    ctx.strokeStyle = '#e5be56';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(28, 86);
+    ctx.quadraticCurveTo(150, 18, 256, 118);
+    ctx.quadraticCurveTo(362, 18, 484, 86);
+    ctx.stroke();
+
+    const gemGrad = ctx.createRadialGradient(252, 160, 4, 256, 170, 32);
+    gemGrad.addColorStop(0, '#86efac');
+    gemGrad.addColorStop(0.45, '#10b981');
+    gemGrad.addColorStop(1, '#064e3b');
+    ctx.fillStyle = gemGrad;
+    ctx.beginPath();
+    ctx.moveTo(256, 128);
+    ctx.quadraticCurveTo(286, 172, 256, 206);
+    ctx.quadraticCurveTo(226, 172, 256, 128);
+    ctx.fill();
+    ctx.strokeStyle = '#f6d87a';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedVerdantBodiceTex = tex;
+  return tex;
+}
+
+let cachedVerdantSkirtTex: THREE.CanvasTexture | null = null;
+function getVerdantSkirtTexture(): THREE.CanvasTexture {
+  if (cachedVerdantSkirtTex) return cachedVerdantSkirtTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 512);
+    grad.addColorStop(0, '#f4efe2');
+    grad.addColorStop(0.28, '#d9eadb');
+    grad.addColorStop(0.68, '#19754c');
+    grad.addColorStop(1, '#093422');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 512);
+
+    // Soft vertical silk pleats
+    for (let x = 0; x < 256; x += 16) {
+      ctx.fillStyle = x % 32 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(4, 24, 15, 0.14)';
+      ctx.fillRect(x, 0, 7, 512);
+    }
+
+    // Gold-leaf embroidered hem & side border
+    ctx.strokeStyle = '#e5be56';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 6, 240, 492);
+    ctx.fillStyle = '#f3d272';
+    ctx.fillRect(8, 466, 240, 10);
+    ctx.strokeStyle = '#a7f3d0';
+    ctx.lineWidth = 2.5;
+    for (let x = 28; x <= 228; x += 40) {
+      ctx.beginPath();
+      ctx.ellipse(x, 444, 12, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedVerdantSkirtTex = tex;
+  return tex;
+}
+
+let cachedPharaohCuirassTex: THREE.CanvasTexture | null = null;
+function getPharaohCuirassTexture(): THREE.CanvasTexture {
+  if (cachedPharaohCuirassTex) return cachedPharaohCuirassTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    // Rich satin obsidian-slate undersuit with subtle woven rib shading
+    const base = ctx.createLinearGradient(0, 0, 0, 512);
+    base.addColorStop(0, '#222c42');
+    base.addColorStop(0.5, '#192133');
+    base.addColorStop(1, '#141a28');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle quilted vertical armor seam lines on flanks
+    ctx.strokeStyle = 'rgba(218,176,78,0.18)';
+    ctx.lineWidth = 2;
+    for (let x = 24; x < 512; x += 28) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 512);
+      ctx.stroke();
+    }
+
+    // Layered golden-and-lapis Egyptian Usekh pectoral plate across upper chest (V-shaped)
+    const goldGrad = ctx.createLinearGradient(256, 40, 256, 310);
+    goldGrad.addColorStop(0, '#f7d572');
+    goldGrad.addColorStop(0.45, '#d9a63a');
+    goldGrad.addColorStop(0.85, '#9f711c');
+    goldGrad.addColorStop(1, '#e5b84b');
+
+    for (const s of [-1, 1]) {
+      // Dark lapis winged backing under upper pectoral
+      ctx.fillStyle = '#14295e';
+      ctx.beginPath();
+      ctx.moveTo(256, 54);
+      ctx.lineTo(256 + s * 222, 24);
+      ctx.lineTo(256 + s * 204, 186);
+      ctx.lineTo(256 + s * 112, 286);
+      ctx.lineTo(256, 252);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main sculpted ivory & brushed-gold pectoral wing plate
+      ctx.fillStyle = goldGrad;
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 10, 74);
+      ctx.lineTo(256 + s * 196, 42);
+      ctx.lineTo(256 + s * 184, 162);
+      ctx.lineTo(256 + s * 106, 258);
+      ctx.lineTo(256 + s * 14, 224);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp ivory porcelain collar inlay stripe (matches BGMI Pharaoh Image 2!)
+      ctx.fillStyle = '#f2ece0';
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 18, 86);
+      ctx.lineTo(256 + s * 172, 60);
+      ctx.lineTo(256 + s * 158, 92);
+      ctx.lineTo(256 + s * 22, 114);
+      ctx.closePath();
+      ctx.fill();
+
+      // Radiating etched lapis sun-feather ribs across each pectoral
+      for (let f = 0; f < 5; f++) {
+        const t = f / 4;
+        ctx.strokeStyle = '#0e1f4d';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(256 + s * (28 + t * 24), 132 + t * 24);
+        ctx.lineTo(256 + s * (174 - t * 18), 108 + t * 34);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fae08a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(256 + s * (28 + t * 24), 127 + t * 24);
+        ctx.lineTo(256 + s * (174 - t * 18), 103 + t * 34);
+        ctx.stroke();
+      }
+
+      // Bold gold outer bevel border around pectoral
+      ctx.strokeStyle = '#f7d87c';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 10, 74);
+      ctx.lineTo(256 + s * 196, 42);
+      ctx.lineTo(256 + s * 184, 162);
+      ctx.lineTo(256 + s * 106, 258);
+      ctx.lineTo(256 + s * 14, 224);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Segmented V-tapering gold & lapis abdominal armor chevrons
+      for (let r = 0; r < 4; r++) {
+        const y0 = 266 + r * 54;
+        const w = 128 - r * 18;
+        ctx.fillStyle = r % 2 === 0 ? '#162c63' : '#24304a';
+        ctx.beginPath();
+        ctx.moveTo(256 + s * 10, y0);
+        ctx.lineTo(256 + s * w, y0 - 22);
+        ctx.lineTo(256 + s * (w - 14), y0 + 18);
+        ctx.lineTo(256 + s * 10, y0 + 36);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = goldGrad;
+        ctx.beginPath();
+        ctx.moveTo(256 + s * 12, y0 + 3);
+        ctx.lineTo(256 + s * (w - 12), y0 - 15);
+        ctx.lineTo(256 + s * (w - 20), y0 + 2);
+        ctx.lineTo(256 + s * 12, y0 + 19);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Side oblique gold piping
+      ctx.strokeStyle = '#cfa038';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 190, 178);
+      ctx.lineTo(256 + s * 142, 470);
+      ctx.stroke();
+    }
+
+    // Central golden sternum spine strip + winged scarab medallion frame
+    ctx.fillStyle = goldGrad;
+    ctx.fillRect(244, 62, 24, 420);
+    ctx.fillStyle = '#0f2252';
+    ctx.fillRect(250, 62, 12, 420);
+
+    // Ornate central diamond bezel
+    ctx.fillStyle = '#f3cc65';
+    ctx.beginPath();
+    ctx.moveTo(256, 122);
+    ctx.lineTo(294, 178);
+    ctx.lineTo(256, 236);
+    ctx.lineTo(218, 178);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#0c1f4a';
+    ctx.beginPath();
+    ctx.moveTo(256, 136);
+    ctx.lineTo(280, 178);
+    ctx.lineTo(256, 222);
+    ctx.lineTo(232, 178);
+    ctx.closePath();
+    ctx.fill();
+    const gemGrad = ctx.createRadialGradient(256, 172, 2, 256, 178, 28);
+    gemGrad.addColorStop(0, '#9ef0ff');
+    gemGrad.addColorStop(0.5, '#0ea5e9');
+    gemGrad.addColorStop(1, '#0c3b6e');
+    ctx.fillStyle = gemGrad;
+    ctx.beginPath();
+    ctx.moveTo(256, 148);
+    ctx.lineTo(271, 178);
+    ctx.lineTo(256, 208);
+    ctx.lineTo(241, 178);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedPharaohCuirassTex = tex;
+  return tex;
+}
+
+let cachedPharaohMaskTex: THREE.CanvasTexture | null = null;
+function getPharaohMaskTexture(): THREE.CanvasTexture {
+  if (cachedPharaohMaskTex) return cachedPharaohMaskTex;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    // Matte sculpted ivory-porcelain base with cool porcelain ambient shading
+    const bg = ctx.createRadialGradient(256, 245, 36, 256, 275, 275);
+    bg.addColorStop(0.0, '#fcf9f3');
+    bg.addColorStop(0.62, '#e8e2d6');
+    bg.addColorStop(1.0, '#a39c90');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle dark lapis forehead diadem shadow & small gold brow chevron above eyes
+    const browShadow = ctx.createLinearGradient(0, 120, 0, 215);
+    browShadow.addColorStop(0, 'rgba(15,28,62,0.52)');
+    browShadow.addColorStop(1, 'rgba(15,28,62,0)');
+    ctx.fillStyle = browShadow;
+    ctx.fillRect(0, 120, 512, 95);
+
+    ctx.fillStyle = '#d9a83c';
+    ctx.beginPath();
+    ctx.moveTo(256, 172);
+    ctx.lineTo(278, 198);
+    ctx.lineTo(256, 224);
+    ctx.lineTo(234, 198);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#14306e';
+    ctx.beginPath();
+    ctx.moveTo(256, 182);
+    ctx.lineTo(268, 198);
+    ctx.lineTo(256, 214);
+    ctx.lineTo(244, 198);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark satin obsidian sculpted side-jaw / cheekbone contour framing the narrow mask
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = '#1a2338';
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 256, 155);
+      ctx.lineTo(256 + s * 158, 268);
+      ctx.lineTo(256 + s * 118, 402);
+      ctx.lineTo(256 + s * 66, 512);
+      ctx.lineTo(256 + s * 256, 512);
+      ctx.closePath();
+      ctx.fill();
+
+      // Burnished gold trim along sculpted cheek-plate seam
+      ctx.strokeStyle = '#dfb042';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 192, 228);
+      ctx.lineTo(256 + s * 150, 278);
+      ctx.lineTo(256 + s * 112, 404);
+      ctx.lineTo(256 + s * 62, 502);
+      ctx.stroke();
+
+      // Fierce winged royal-lapis & obsidian Egyptian kohl eye markings (lowered clearly beneath diadem!)
+      ctx.fillStyle = '#0e1936';
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 30, 262);
+      ctx.lineTo(256 + s * 108, 236);
+      ctx.lineTo(256 + s * 164, 218);
+      ctx.lineTo(256 + s * 128, 258);
+      ctx.lineTo(256 + s * 70, 272);
+      ctx.closePath();
+      ctx.fill();
+
+      // Crisp cyan-azure eye slit
+      ctx.fillStyle = '#38cfff';
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 42, 260);
+      ctx.lineTo(256 + s * 106, 242);
+      ctx.lineTo(256 + s * 86, 262);
+      ctx.closePath();
+      ctx.fill();
+
+      // Gold angled brow arch
+      ctx.strokeStyle = '#dfb042';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(256 + s * 18, 236);
+      ctx.lineTo(256 + s * 106, 210);
+      ctx.lineTo(256 + s * 158, 220);
+      ctx.stroke();
+    }
+
+    // Subtle sculpted nose-bridge gold filigree ridge & shadow
+    ctx.fillStyle = 'rgba(72,62,48,0.22)';
+    ctx.beginPath();
+    ctx.moveTo(256, 230);
+    ctx.lineTo(274, 338);
+    ctx.lineTo(256, 354);
+    ctx.lineTo(238, 338);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#d4a43a';
+    ctx.beginPath();
+    ctx.moveTo(256, 220);
+    ctx.lineTo(263, 256);
+    ctx.lineTo(259, 334);
+    ctx.lineTo(256, 346);
+    ctx.lineTo(253, 334);
+    ctx.lineTo(249, 256);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle stoic mouth seam line
+    ctx.strokeStyle = 'rgba(40,36,32,0.48)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(226, 392);
+    ctx.lineTo(256, 398);
+    ctx.lineTo(286, 392);
+    ctx.stroke();
+
+    // Center dark lapis chin-plate accent
+    ctx.fillStyle = '#142654';
+    ctx.beginPath();
+    ctx.moveTo(240, 438);
+    ctx.lineTo(272, 438);
+    ctx.lineTo(262, 502);
+    ctx.lineTo(250, 502);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedPharaohMaskTex = tex;
   return tex;
 }
 
@@ -387,111 +947,237 @@ export function buildXSuitBodyArmor(
   const group = new THREE.Group();
   group.name = `xsuit_armor_${xsuitId}`;
 
+  const goldMaps = getOrnateGoldArmorMaps();
+  const useOrnateMaps = xsuitId !== 'xsuit_verdant';
   const metalTrimMat = new THREE.MeshStandardMaterial({
     color: pal.trim,
-    metalness: 0.88,
-    roughness: 0.24,
+    map: useOrnateMaps ? goldMaps.map : null,
+    bumpMap: useOrnateMaps ? goldMaps.bumpMap : null,
+    bumpScale: 0.014,
+    metalness: 0.72,
+    roughness: 0.28,
     emissive: pal.trim,
-    emissiveIntensity: 0.02 + lv * 0.015,
+    emissiveIntensity: 0.08 + lv * 0.012,
   });
   const plateMat = new THREE.MeshStandardMaterial({
     color: pal.primary,
-    metalness: xsuitId === 'xsuit_verdant' ? 0.28 : 0.78,
-    roughness: xsuitId === 'xsuit_verdant' ? 0.34 : 0.28,
+    map: useOrnateMaps ? goldMaps.map : null,
+    bumpMap: useOrnateMaps ? goldMaps.bumpMap : null,
+    bumpScale: 0.014,
+    metalness: xsuitId === 'xsuit_verdant' ? 0.24 : 0.62,
+    roughness: xsuitId === 'xsuit_verdant' ? 0.36 : 0.32,
+    emissive: xsuitId === 'xsuit_pharaoh' ? 0x3b2708 : 0x000000,
+    emissiveIntensity: xsuitId === 'xsuit_pharaoh' ? 0.14 : 0,
+  });
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: 0x222b3e,
+    metalness: 0.46,
+    roughness: 0.44,
   });
   const accentPlateMat = new THREE.MeshStandardMaterial({
     color: pal.secondary,
-    metalness: 0.62,
-    roughness: 0.3,
+    metalness: 0.56,
+    roughness: 0.32,
+    emissive: xsuitId === 'xsuit_pharaoh' ? 0x0a1c4a : 0x000000,
+    emissiveIntensity: xsuitId === 'xsuit_pharaoh' ? 0.18 : 0,
   });
   const clothMat = new THREE.MeshStandardMaterial({
     color: pal.cloth,
     metalness: 0.14,
-    roughness: 0.56,
+    roughness: 0.52,
     side: THREE.DoubleSide,
   });
   const glowMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: pal.glow,
-    emissiveIntensity: 1.8 + lv * 0.35,
+    emissiveIntensity: 1.35 + lv * 0.22,
     roughness: 0.15,
     metalness: 0.1,
   });
   const glowAltMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: xsuitId === 'xsuit_pharaoh' ? 0x38bdf8 : 0xffffff,
     emissive: pal.glowAlt,
-    emissiveIntensity: 1.4 + lv * 0.25,
-    roughness: 0.18,
-    metalness: 0.15,
+    emissiveIntensity: xsuitId === 'xsuit_pharaoh' ? 0.88 : 1.35 + lv * 0.22,
+    roughness: 0.16,
+    metalness: 0.18,
   });
 
-  // --- 1. Sculpted Chest Cuirass & Glowing Core ---
+  // --- 1. Sculpted V-Taper Chest Cuirass & Glowing Core ---
   // Note: upperBody origin in characters.ts is at waist (y=0.91); chest center ~y=0.38, shoulders ~y=0.525, head center ~y=0.824.
   const cuirass = new THREE.Group();
   cuirass.position.set(0, 0.36, 0);
   group.add(cuirass);
 
-  const chestGeo = new THREE.CylinderGeometry(0.185, 0.142, 0.34, 12, 1, false, -Math.PI * 0.44, Math.PI * 0.88);
-  const chestPlate = new THREE.Mesh(chestGeo, plateMat);
-  chestPlate.scale.set(1.08, 1, 0.80);
-  chestPlate.position.set(0, 0.04, 0.022);
-  chestPlate.castShadow = castShadow;
-  cuirass.add(chestPlate);
-
-  // V-shaped ornate gold collar / gorget
-  const collarTorus = new THREE.Mesh(new THREE.TorusGeometry(0.142, 0.022, 8, 20, Math.PI * 1.2), metalTrimMat);
-  collarTorus.rotation.x = Math.PI * 0.62;
-  collarTorus.rotation.z = -Math.PI * 0.1;
-  collarTorus.position.set(0, 0.215, 0.036);
-  cuirass.add(collarTorus);
-
-  // Dark obsidian under-armor waist & rib contrast plates for Pharaoh/Armored X-Suits
   if (xsuitId !== 'xsuit_verdant') {
-    const underMat = new THREE.MeshStandardMaterial({ color: 0x161b26, metalness: 0.45, roughness: 0.52 });
-    const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.140, 0.16, 12), underMat);
-    abdomen.scale.set(1.06, 1, 0.82);
-    abdomen.position.set(0, -0.17, 0.008);
-    cuirass.add(abdomen);
-  }
-
-  // Chevron trim plates across sternum
-  for (let i = 0; i < 3; i++) {
-    const bar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.24 - i * 0.048, 0.026, 0.034),
-      i === 1 ? metalTrimMat : accentPlateMat,
+    // Sleek satin obsidian athletic under-cuirass & tapered V-waist
+    const underTorso = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.172, 0.122, 0.56, 18),
+      obsidianMat,
     );
-    bar.position.set(0, 0.12 - i * 0.068, 0.154 - i * 0.008);
-    cuirass.add(bar);
+    underTorso.scale.set(1.06, 1.0, 0.78);
+    underTorso.position.set(0, -0.02, 0.004);
+    underTorso.castShadow = castShadow;
+    cuirass.add(underTorso);
+
+    if (xsuitId === 'xsuit_pharaoh') {
+      // Snug curved V-taper painted Pharaoh cuirass shell (theta=0 faces +Z -> u=0.5 front center!)
+      const cuirassMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: getPharaohCuirassTexture(),
+        bumpMap: goldMaps.bumpMap,
+        bumpScale: 0.008,
+        metalness: 0.54,
+        roughness: 0.34,
+        emissive: 0x3b2708,
+        emissiveIntensity: 0.12,
+      });
+      const frontShell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.194, 0.138, 0.52, 24, 1, true, -Math.PI * 0.48, Math.PI * 0.96),
+        cuirassMat,
+      );
+      frontShell.scale.set(1.09, 1.0, 0.9);
+      frontShell.position.set(0, -0.015, 0.014);
+      frontShell.castShadow = castShadow;
+      cuirass.add(frontShell);
+
+      // Subtle sculpted raised collarbone shoulder-strap ridges framing the Usekh pectorals
+      for (const side of [-1, 1]) {
+        const strap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.026, 0.16, 8),
+          metalTrimMat,
+        );
+        strap.scale.set(1.3, 1.0, 0.52);
+        strap.position.set(side * 0.118, 0.215, 0.048);
+        strap.rotation.set(0.32, 0, -side * 0.72);
+        cuirass.add(strap);
+      }
+    } else {
+      // Curved metallic armor chest shell for other armored X-Suits
+      const frontShell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.129, 0.5, 22, 1, true, -Math.PI * 0.46, Math.PI * 0.92),
+        plateMat,
+      );
+      frontShell.scale.set(1.06, 1.0, 0.8);
+      frontShell.position.set(0, -0.01, 0.005);
+      frontShell.castShadow = castShadow;
+      cuirass.add(frontShell);
+
+      for (const side of [-1, 1]) {
+        const inlay = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.022, 0.014), accentPlateMat);
+        inlay.position.set(side * 0.088, 0.132, 0.126);
+        inlay.rotation.set(0, -side * 0.34, side * 0.24);
+        cuirass.add(inlay);
+      }
+    }
+  } else {
+    const bodiceMat = new THREE.MeshStandardMaterial({
+      color: 0xefeae0,
+      map: getVerdantBodiceTexture(),
+      roughness: 0.44,
+      metalness: 0.18,
+      emissive: 0x064e3b,
+      emissiveIntensity: 0.03,
+    });
+    const innerBodice = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.156, 0.126, 0.48, 18),
+      plateMat,
+    );
+    innerBodice.scale.set(1.01, 1, 0.76);
+    innerBodice.position.set(0, -0.055, 0.004);
+    cuirass.add(innerBodice);
+
+    const chestGeo = new THREE.CylinderGeometry(0.168, 0.128, 0.5, 22, 1, true, -Math.PI * 0.58, Math.PI * 1.16);
+    const chestPlate = new THREE.Mesh(chestGeo, bodiceMat);
+    chestPlate.scale.set(1.03, 1, 0.78);
+    chestPlate.position.set(0, -0.045, 0.012);
+    chestPlate.castShadow = castShadow;
+    cuirass.add(chestPlate);
+
+    // Sculpted gold-leaf sweetheart neckline trim
+    for (const side of [-1, 1]) {
+      const trim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.068, 0.0075, 6, 14, Math.PI * 0.76),
+        metalTrimMat
+      );
+      trim.position.set(side * 0.056, 0.135, 0.118);
+      trim.rotation.set(0.24, -side * 0.36, side * 0.32);
+      cuirass.add(trim);
+    }
   }
 
-  // Chest reactor gem
-  const reactorFrame = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), metalTrimMat);
-  reactorFrame.scale.set(1.0, 1.35, 0.45);
-  reactorFrame.position.set(0, 0.08, 0.165);
+  // Broad collar / gorget for armored X-Suits; delicate gold collarbone pendant for Verdant Sylvan
+  if (xsuitId !== 'xsuit_verdant') {
+    const collarTorus = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.019, 8, 24), metalTrimMat);
+    collarTorus.scale.set(1.16, 1.0, 0.92);
+    collarTorus.rotation.x = Math.PI * 0.54;
+    collarTorus.position.set(0, 0.242, 0.018);
+    cuirass.add(collarTorus);
+    const collarInner = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.012, 6, 22), accentPlateMat);
+    collarInner.scale.set(1.14, 0.98, 0.9);
+    collarInner.rotation.x = Math.PI * 0.52;
+    collarInner.position.set(0, 0.254, 0.016);
+    cuirass.add(collarInner);
+  } else {
+    const choker = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0052, 6, 20), metalTrimMat);
+    choker.scale.set(1.06, 1.0, 0.94);
+    choker.rotation.x = Math.PI * 0.54;
+    choker.position.set(0, 0.278, 0.008);
+    cuirass.add(choker);
+    const pendant = new THREE.Mesh(new THREE.OctahedronGeometry(0.012, 0), glowAltMat);
+    pendant.scale.set(0.75, 1.35, 0.55);
+    pendant.position.set(0, 0.252, 0.072);
+    cuirass.add(pendant);
+  }
+
+  // Sculpted dark obsidian/gold neck-guard under mask
+  if (xsuitId !== 'xsuit_verdant') {
+    const neckGuard = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.09, 0.125, 14), obsidianMat);
+    neckGuard.position.set(0, 0.305, 0.006);
+    cuirass.add(neckGuard);
+    const neckRing = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.009, 6, 18), metalTrimMat);
+    neckRing.rotation.x = Math.PI * 0.5;
+    neckRing.position.set(0, 0.292, 0.008);
+    cuirass.add(neckRing);
+  }
+
+  // Chest scarab / reactor core medallion flush against sternum
+  const reactorFrame = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), metalTrimMat);
+  reactorFrame.scale.set(0.92, 1.32, 0.34);
+  reactorFrame.position.set(0, 0.095, 0.16);
   cuirass.add(reactorFrame);
 
-  const reactorCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), glowMat);
-  reactorCore.scale.set(0.95, 1.25, 0.55);
-  reactorCore.position.set(0, 0.08, 0.174);
+  const reactorCore = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.022, 0),
+    xsuitId === 'xsuit_pharaoh' ? glowAltMat : glowMat,
+  );
+  reactorCore.scale.set(0.86, 1.22, 0.4);
+  reactorCore.position.set(0, 0.095, 0.167);
   cuirass.add(reactorCore);
 
   // Back spine armor crest
-  const backCrest = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.30, 0.055), plateMat);
-  backCrest.position.set(0, 0.05, -0.145);
+  const backCrest = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 0.048), xsuitId === 'xsuit_verdant' ? plateMat : obsidianMat);
+  backCrest.position.set(0, 0.06, -0.132);
   cuirass.add(backCrest);
-  const backGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), glowAltMat);
-  backGem.scale.set(0.85, 1.5, 0.5);
-  backGem.position.set(0, 0.10, -0.178);
+  const backTrim = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.28, 0.022), metalTrimMat);
+  backTrim.position.set(0, 0.07, -0.154);
+  cuirass.add(backTrim);
+  const backGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.036, 0), glowAltMat);
+  backGem.scale.set(0.85, 1.45, 0.5);
+  backGem.position.set(0, 0.12, -0.168);
   cuirass.add(backGem);
 
-  // Ornate belt buckle
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.158, 0.164, 0.072, 16), metalTrimMat);
-  belt.scale.set(1.08, 1, 0.82);
-  belt.position.set(0, -0.30, 0.0);
+  // Ornate V-shaped winged royal belt & buckle
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.144, 0.068, 16), metalTrimMat);
+  belt.scale.set(1.08, 1, 0.8);
+  belt.position.set(0, -0.295, 0.0);
   cuirass.add(belt);
-  const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.046, 0), glowMat);
-  buckle.scale.set(1.05, 1.15, 0.45);
-  buckle.position.set(0, -0.30, 0.142);
+  const beltInset = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.146, 0.028, 16), accentPlateMat);
+  beltInset.scale.set(1.08, 1, 0.81);
+  beltInset.position.set(0, -0.295, 0.0);
+  cuirass.add(beltInset);
+  const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), glowMat);
+  buckle.scale.set(1.02, 1.28, 0.45);
+  buckle.position.set(0, -0.295, 0.122);
   cuirass.add(buckle);
 
   // --- 2. Sculpted Layered Pauldrons ---
@@ -503,23 +1189,23 @@ export function buildXSuitBodyArmor(
     group.add(pGroup);
 
     if (xsuitId === 'xsuit_verdant' && side === -1) {
-      // Verdant Sylvan: delicate golden vine strap on right shoulder (screen left) + white feathered mantle on left shoulder (side === +1)
-      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.012, 6, 16, Math.PI), metalTrimMat);
+      // Verdant Sylvan: delicate golden vine strap on right shoulder (screen left) + soft white feathered mantle on left shoulder
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.009, 6, 16, Math.PI), metalTrimMat);
       strap.rotation.z = Math.PI * 0.1;
-      strap.position.set(0.02, 0.01, 0);
+      strap.position.set(0.02, 0.005, 0);
       pGroup.add(strap);
-      const leaf = new THREE.Mesh(makeWingBladeGeometry(0.16, 0.055, 0.04), glowMat);
+      const leaf = new THREE.Mesh(makeWingBladeGeometry(0.105, 0.038, 0.025), metalTrimMat);
       leaf.rotation.y = Math.PI * 0.5;
-      leaf.rotation.z = 0.45;
+      leaf.rotation.z = 0.28;
       pGroup.add(leaf);
     } else if (xsuitId === 'xsuit_verdant' && side === 1) {
-      // Layered luminous white feathered left shoulder mantle (matches Image 3!)
+      // Layered soft ivory feathered left shoulder mantle
       const featherMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.38,
-        metalness: 0.08,
-        emissive: 0xdff5ea,
-        emissiveIntensity: 0.18,
+        color: 0xf2efe8,
+        roughness: 0.44,
+        metalness: 0.06,
+        emissive: 0x0f3d2e,
+        emissiveIntensity: 0.05,
       });
       for (let f = 0; f < 6; f++) {
         const blade = new THREE.Mesh(
@@ -537,37 +1223,56 @@ export function buildXSuitBodyArmor(
       twig.rotation.z = -0.5;
       pGroup.add(twig);
     } else {
-      // Swept regal multi-tier armored pauldron
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.125, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        plateMat,
+      // Hug-fitted layered beveled winged pauldrons capping the deltoid cleanly (matches Image 2!)
+      const baseCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.102, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        obsidianMat,
       );
-      dome.scale.set(1.25, 0.85, 1.05);
-      dome.rotation.z = -side * 0.26;
-      dome.castShadow = castShadow;
-      pGroup.add(dome);
+      baseCap.scale.set(1.28, 0.72, 1.02);
+      baseCap.rotation.set(0, 0, -side * 0.32);
+      baseCap.position.set(side * 0.01, -0.005, 0);
+      baseCap.castShadow = castShadow;
+      pGroup.add(baseCap);
 
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.016, 6, 16), metalTrimMat);
-      rim.rotation.x = Math.PI * 0.5;
-      rim.rotation.y = -side * 0.25;
-      rim.scale.set(1.22, 1.02, 1);
-      rim.position.y = -0.01;
-      pGroup.add(rim);
+      const capTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.102, 0.01, 6, 20),
+        metalTrimMat,
+      );
+      capTrim.scale.set(1.24, 1.0, 0.7);
+      capTrim.rotation.set(Math.PI * 0.5, side * 0.32, 0);
+      capTrim.position.set(side * 0.012, -0.012, 0);
+      pGroup.add(capTrim);
 
-      const winglet = new THREE.Mesh(makeWingBladeGeometry(0.19, 0.065, 0.09), metalTrimMat);
-      winglet.scale.x = side;
-      winglet.position.set(side * 0.03, 0.06, -0.01);
-      winglet.rotation.y = -side * 0.25;
-      pGroup.add(winglet);
+      // 3 overlapping wider arched armor lames sweeping gently over the shoulder
+      const lameSpecs: Array<[number, number, number, number, number, THREE.Material]> = [
+        [0.195, 0.088, 0.02, 0.036, 0.008, metalTrimMat],
+        [0.188, 0.082, -0.015, 0.012, 0.014, accentPlateMat],
+        [0.165, 0.072, -0.045, -0.018, 0.01, xsuitId === 'xsuit_pharaoh' ? clothMat : plateMat],
+      ];
+      lameSpecs.forEach(([len, wid, curve, py, pz, mat], idx) => {
+        const lame = new THREE.Mesh(makeWingBladeGeometry(len, wid, curve), mat);
+        lame.scale.x = side;
+        lame.position.set(-side * 0.025, py, pz);
+        lame.rotation.set(0.14 - idx * 0.08, -side * (0.2 + idx * 0.06), -side * (0.18 + idx * 0.14));
+        lame.castShadow = castShadow;
+        pGroup.add(lame);
+      });
 
-      const inlay = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), glowAltMat);
-      inlay.position.set(side * 0.09, 0.035, 0.075);
+      // Subtle curved golden rim-bezel & recessed cyan sapphire stud
+      const inlayBezel = new THREE.Mesh(new THREE.OctahedronGeometry(0.019, 0), metalTrimMat);
+      inlayBezel.scale.set(1.0, 1.15, 0.45);
+      inlayBezel.position.set(side * 0.062, 0.018, 0.082);
+      pGroup.add(inlayBezel);
+
+      const inlay = new THREE.Mesh(new THREE.OctahedronGeometry(0.013, 0), glowAltMat);
+      inlay.scale.set(0.95, 1.1, 0.5);
+      inlay.position.set(side * 0.062, 0.018, 0.088);
       pGroup.add(inlay);
 
       if (lv >= 3) {
-        const tier2 = new THREE.Mesh(makeWingBladeGeometry(0.24, 0.055, 0.14), accentPlateMat);
+        const tier2 = new THREE.Mesh(makeWingBladeGeometry(0.22, 0.044, 0.135), metalTrimMat);
         tier2.scale.x = side;
-        tier2.position.set(side * 0.02, 0.09, -0.04);
+        tier2.position.set(side * 0.01, 0.09, -0.035);
         pGroup.add(tier2);
       }
     }
@@ -653,11 +1358,28 @@ export function buildXSuitBodyArmor(
       metalness: 0.22,
       side: THREE.DoubleSide,
     });
+  } else if (xsuitId === 'xsuit_verdant') {
+    kiltMat = new THREE.MeshStandardMaterial({
+      color: 0xf0ebe2,
+      map: getVerdantSkirtTexture(),
+      roughness: 0.46,
+      metalness: 0.14,
+      emissive: 0x064e3b,
+      emissiveIntensity: 0.03,
+      side: THREE.DoubleSide,
+    });
+    const underSkirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.136, 0.182, 0.4, 18, 1, true),
+      kiltMat,
+    );
+    underSkirt.scale.set(1.04, 1, 0.8);
+    underSkirt.position.set(0, -0.14, 0.0);
+    group.add(underSkirt);
   }
 
   const frontPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.145, 0.50),
-    xsuitId === 'xsuit_pharaoh' ? accentPlateMat : clothMat,
+    new THREE.PlaneGeometry(xsuitId === 'xsuit_verdant' ? 0.175 : 0.145, 0.50),
+    xsuitId === 'xsuit_pharaoh' ? accentPlateMat : xsuitId === 'xsuit_verdant' ? kiltMat : clothMat,
   );
   frontPanel.position.set(0, -0.20, 0.144);
   frontPanel.rotation.x = -0.06;
@@ -674,15 +1396,18 @@ export function buildXSuitBodyArmor(
   frontBorder.position.set(0, -0.43, 0.160);
   group.add(frontBorder);
 
-  const tassetCount = xsuitId === 'xsuit_verdant' ? 6 : 4;
+  const tassetCount = xsuitId === 'xsuit_verdant' ? 8 : 4;
   for (let i = 0; i < tassetCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const rank = Math.floor(i / 2);
     const panel = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.135, xsuitId === 'xsuit_verdant' ? 0.46 + rank * 0.05 : 0.44),
-      rank === 0 ? kiltMat : xsuitId === 'xsuit_pharaoh' ? kiltMat : plateMat,
+      new THREE.PlaneGeometry(
+        xsuitId === 'xsuit_verdant' ? 0.142 : 0.135,
+        xsuitId === 'xsuit_verdant' ? 0.47 + rank * 0.04 : 0.44
+      ),
+      rank === 0 || xsuitId === 'xsuit_pharaoh' || xsuitId === 'xsuit_verdant' ? kiltMat : plateMat,
     );
-    const angle = side * (0.48 + rank * 0.58);
+    const angle = side * (xsuitId === 'xsuit_verdant' ? 0.36 + rank * 0.48 : 0.48 + rank * 0.58);
     panel.position.set(Math.sin(angle) * 0.175, -0.17, Math.cos(angle) * 0.145);
     panel.rotation.y = angle;
     panel.rotation.x = -0.14;
@@ -696,141 +1421,237 @@ export function buildXSuitBodyArmor(
   group.add(headCrown);
 
   if (pal.crown === 'nemes') {
-    // Golden Pharaoh Nemes headdress + cobra uraeus + white/gold sculpted face mask (phi = PI/2 faces +Z in Three.js!)
+    // Sculpted angular ivory-porcelain Pharaoh mask + bold striped lapis/gold Nemes + sleek cobra uraeus (matches Image 2!)
+    const nemesMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: getNemesStripeTexture(),
+      metalness: 0.48,
+      roughness: 0.34,
+      emissive: 0x1e1608,
+      emissiveIntensity: 0.08,
+      side: THREE.DoubleSide,
+    });
+    const maskMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: getPharaohMaskTexture(),
+      metalness: 0.14,
+      roughness: 0.32,
+      side: THREE.DoubleSide,
+    });
+    // Tapered sculpted porcelain face shell (phi = PI/2 faces +Z in Three.js!)
     const mask = new THREE.Mesh(
-      new THREE.SphereGeometry(0.132, 18, 14, Math.PI * 0.08, Math.PI * 0.84, 0.16, Math.PI * 0.80),
-      new THREE.MeshStandardMaterial({
-        color: pal.maskColor ?? 0xf2eee4,
-        metalness: 0.18,
-        roughness: 0.28,
-        side: THREE.DoubleSide,
-      }),
+      new THREE.SphereGeometry(0.128, 24, 20, Math.PI * 0.1, Math.PI * 0.8, 0.14, Math.PI * 0.82),
+      maskMat,
     );
-    mask.scale.set(0.86, 1.12, 0.98);
-    mask.position.set(0, -0.004, 0.008);
+    mask.scale.set(0.84, 1.04, 0.94);
+    mask.position.set(0, -0.004, 0.01);
     headCrown.add(mask);
 
-    // Sculpted gold cheek-contour & nose bridge ridge
-    const visorMat = new THREE.MeshStandardMaterial({ color: 0x0e1526, metalness: 0.55, roughness: 0.28 });
-    const noseBridge = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.068, 0.026), metalTrimMat);
-    noseBridge.position.set(0, 0.004, 0.132);
+    // Satin obsidian inner cranium backing so no head skin ever peeks between mask & Nemes
+    const innerHelm = new THREE.Mesh(new THREE.SphereGeometry(0.125, 18, 14), obsidianMat);
+    innerHelm.scale.set(0.88, 1.01, 0.94);
+    innerHelm.position.set(0, 0.004, -0.008);
+    headCrown.add(innerHelm);
+
+    // Delicate sculpted gold nose bridge & sharp tapered Pharaoh chin finial
+    const noseBridge = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.048, 0.014), metalTrimMat);
+    noseBridge.position.set(0, -0.012, 0.128);
+    noseBridge.rotation.x = -0.1;
     headCrown.add(noseBridge);
 
-    // Sculpted gold chin guard & brow
-    const chin = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.088, 6), metalTrimMat);
-    chin.rotation.x = Math.PI;
-    chin.position.set(0, -0.132, 0.098);
+    const chin = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.056, 4), accentPlateMat);
+    chin.rotation.set(Math.PI, Math.PI / 4, 0);
+    chin.position.set(0, -0.124, 0.094);
     headCrown.add(chin);
+    const chinStripe = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.044, 0.011), metalTrimMat);
+    chinStripe.position.set(0, -0.12, 0.106);
+    chinStripe.rotation.x = 0.22;
+    headCrown.add(chinStripe);
 
-    const brow = new THREE.Mesh(new THREE.TorusGeometry(0.124, 0.022, 8, 22, Math.PI * 1.1), metalTrimMat);
-    brow.rotation.x = Math.PI * 0.45;
-    brow.rotation.z = -Math.PI * 0.05;
-    brow.position.set(0, 0.068, 0.014);
-    headCrown.add(brow);
-
-    // Angled dark lapis kohl eye-slits + glowing azure eyes
-    for (const side of [-1, 1]) {
-      const socket = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.022, 0.018), visorMat);
-      socket.position.set(side * 0.044, 0.022, 0.124);
-      socket.rotation.set(0, side * 0.22, side * 0.24);
-      headCrown.add(socket);
-
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.011, 0.012), glowAltMat);
-      eye.position.set(side * 0.044, 0.022, 0.134);
-      eye.rotation.set(0, side * 0.22, side * 0.24);
-      headCrown.add(eye);
-
-      // Swept gold & lapis Nemes lappets flaring beside cheeks
-      const flap = new THREE.Mesh(makeWingBladeGeometry(0.24, 0.12, -0.22), accentPlateMat);
-      flap.scale.x = side;
-      flap.position.set(side * 0.06, 0.09, -0.01);
-      flap.rotation.y = side * 0.22;
-      headCrown.add(flap);
-
-      const stripe = new THREE.Mesh(makeWingBladeGeometry(0.22, 0.038, -0.16), metalTrimMat);
-      stripe.scale.x = side;
-      stripe.position.set(side * 0.07, 0.095, 0.01);
-      headCrown.add(stripe);
-    }
-
-    // Domed crown & golden cobra uraeus crest
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.138, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    // Sleek snug curved golden diadem brow band tracing the hairline cleanly (no poking bricks!)
+    const diadem = new THREE.Mesh(
+      new THREE.TorusGeometry(0.118, 0.013, 8, 28),
       metalTrimMat,
     );
-    dome.position.set(0, 0.04, -0.008);
+    diadem.scale.set(0.95, 1.06, 0.92);
+    diadem.rotation.x = Math.PI * 0.48;
+    diadem.position.set(0, 0.06, -0.004);
+    headCrown.add(diadem);
+
+    // Recessed glowing cyan-azure eye accents aligned to painted kohl sockets
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.0065, 0.006), glowAltMat);
+      eye.position.set(side * 0.039, 0.002, 0.124);
+      eye.rotation.set(0, side * 0.28, side * 0.24);
+      headCrown.add(eye);
+
+      // Full sculpted royal striped Nemes lappet sweeping closely beside temple & cheek toward collarbone (no rabbit ears!)
+      const lappetShape = new THREE.Shape();
+      lappetShape.moveTo(0.0, 0.078);
+      lappetShape.quadraticCurveTo(0.082, 0.072, 0.094, 0.005);
+      lappetShape.quadraticCurveTo(0.088, -0.078, 0.062, -0.155);
+      lappetShape.quadraticCurveTo(0.038, -0.185, 0.018, -0.158);
+      lappetShape.quadraticCurveTo(0.012, -0.065, 0.004, 0.015);
+      lappetShape.closePath();
+      const lappetGeo = new THREE.ExtrudeGeometry(lappetShape, {
+        depth: 0.034,
+        bevelEnabled: true,
+        bevelThickness: 0.009,
+        bevelSize: 0.006,
+        bevelSegments: 2,
+      });
+      lappetGeo.translate(0, 0, -0.017);
+      const lappetUv = lappetGeo.attributes.uv;
+      if (lappetUv) {
+        for (let i = 0; i < lappetUv.count; i++) {
+          lappetUv.setXY(i, lappetUv.getX(i) * 4.2, lappetUv.getY(i) * 3.4);
+        }
+        lappetUv.needsUpdate = true;
+      }
+      const lappet = new THREE.Mesh(lappetGeo, nemesMat);
+      lappet.scale.x = side;
+      lappet.position.set(side * 0.068, 0.008, -0.008);
+      lappet.rotation.set(0.14, side * 0.44, side * 0.1);
+      lappet.castShadow = castShadow;
+      headCrown.add(lappet);
+
+      // Sleek gold inner edge pipe tracing the Nemes lappet along the jawline
+      const trimPipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0065, 0.0085, 0.195, 8),
+        metalTrimMat,
+      );
+      trimPipe.position.set(side * 0.092, -0.032, 0.018);
+      trimPipe.rotation.set(0.18, 0, side * 0.16);
+      headCrown.add(trimPipe);
+
+      // Compact flared royal gold temple winglet echoing BGMI Pharaoh Image 2
+      const templeWing = new THREE.Mesh(makeWingBladeGeometry(0.095, 0.036, 0.032), accentPlateMat);
+      templeWing.scale.x = side;
+      templeWing.position.set(side * 0.096, 0.048, -0.012);
+      templeWing.rotation.set(0.1, side * 0.92, side * 0.24);
+      headCrown.add(templeWing);
+    }
+
+    // Back striped Nemes cowl wrapping the rear of the cranium cleanly down to the nape
+    const backCowl = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.118, 0.132, 0.21, 16, 1, false, Math.PI * 0.58, Math.PI * 0.84),
+      nemesMat,
+    );
+    backCowl.scale.set(0.96, 1.0, 0.98);
+    backCowl.position.set(0, -0.028, -0.012);
+    headCrown.add(backCowl);
+
+    // Raised bold striped Nemes dome perched cleanly above the golden diadem hairline
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.13, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.49),
+      nemesMat,
+    );
+    dome.scale.set(0.95, 1.02, 1.06);
+    dome.position.set(0, 0.058, -0.006);
     headCrown.add(dome);
 
-    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.17, 6), metalTrimMat);
-    crest.position.set(0, 0.19, 0.065);
-    crest.rotation.x = 0.2;
-    headCrown.add(crest);
-    const crestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), glowAltMat);
-    crestGem.position.set(0, 0.16, 0.098);
-    headCrown.add(crestGem);
+    // Sleek sculpted golden hooded cobra uraeus crest with dark lapis chevron inlay
+    const hoodShape = new THREE.Shape();
+    hoodShape.moveTo(0, 0);
+    hoodShape.quadraticCurveTo(0.038, 0.042, 0.03, 0.102);
+    hoodShape.quadraticCurveTo(0.014, 0.136, 0, 0.152);
+    hoodShape.quadraticCurveTo(-0.014, 0.136, -0.03, 0.102);
+    hoodShape.quadraticCurveTo(-0.038, 0.042, 0, 0);
+    const hoodGeo = new THREE.ExtrudeGeometry(hoodShape, {
+      depth: 0.016,
+      bevelEnabled: true,
+      bevelThickness: 0.005,
+      bevelSize: 0.003,
+      bevelSegments: 2,
+    });
+    hoodGeo.translate(0, 0, -0.008);
+    const cobraHood = new THREE.Mesh(hoodGeo, metalTrimMat);
+    cobraHood.position.set(0, 0.068, 0.102);
+    cobraHood.rotation.x = 0.12;
+    headCrown.add(cobraHood);
+
+    const cobraInner = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.088, 0.008), accentPlateMat);
+    cobraInner.position.set(0, 0.068, 0.012);
+    cobraHood.add(cobraInner);
+
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.032 - r * 0.005, 0.0055, 0.011), metalTrimMat);
+      rib.position.set(0, 0.038 + r * 0.022, 0.014);
+      cobraHood.add(rib);
+    }
+
+    const crestGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.012, 0), glowAltMat);
+    crestGem.scale.set(0.9, 1.25, 0.55);
+    crestGem.position.set(0, 0.108, 0.015);
+    cobraHood.add(crestGem);
   } else if (pal.crown === 'antler') {
     // Verdant Sylvan luminous emerald antler diadem + pearl circlet (Image 3!)
-    const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.122, 0.012, 8, 24), metalTrimMat);
+    const circlet = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.0095, 8, 24), metalTrimMat);
     circlet.rotation.x = Math.PI * 0.48;
-    circlet.position.set(0, 0.065, 0.005);
+    circlet.position.set(0, 0.064, 0.004);
     headCrown.add(circlet);
 
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), glowMat);
-    gem.position.set(0, 0.065, 0.128);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.019, 0), glowAltMat);
+    gem.position.set(0, 0.064, 0.118);
     headCrown.add(gem);
 
     const antlerMat = new THREE.MeshStandardMaterial({
       color: 0xd8fff0,
-      emissive: 0x52ff9c,
-      emissiveIntensity: 1.45,
-      roughness: 0.2,
-      metalness: 0.25,
+      emissive: 0x36e68a,
+      emissiveIntensity: 0.82,
+      roughness: 0.24,
+      metalness: 0.22,
     });
     for (const side of [-1, 1]) {
       const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.065, 0.095, 0.02),
-        new THREE.Vector3(side * 0.125, 0.19, -0.01),
-        new THREE.Vector3(side * 0.175, 0.30, -0.02),
-        new THREE.Vector3(side * 0.145, 0.39, 0.01),
+        new THREE.Vector3(side * 0.062, 0.092, 0.018),
+        new THREE.Vector3(side * 0.118, 0.185, -0.01),
+        new THREE.Vector3(side * 0.165, 0.29, -0.02),
+        new THREE.Vector3(side * 0.138, 0.375, 0.01),
       ]);
-      headCrown.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.013, 6, false), antlerMat));
+      headCrown.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.0115, 6, false), antlerMat));
 
-      const tine1 = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.10, 5), antlerMat);
-      tine1.position.set(side * 0.10, 0.23, 0.04);
+      const tine1 = new THREE.Mesh(new THREE.ConeGeometry(0.0095, 0.092, 5), antlerMat);
+      tine1.position.set(side * 0.096, 0.225, 0.036);
       tine1.rotation.set(0.45, 0, -side * 0.35);
       headCrown.add(tine1);
 
-      const tine2 = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.085, 5), antlerMat);
-      tine2.position.set(side * 0.19, 0.33, -0.01);
+      const tine2 = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.078, 5), antlerMat);
+      tine2.position.set(side * 0.18, 0.32, -0.01);
       tine2.rotation.z = -side * 0.65;
       headCrown.add(tine2);
     }
 
-    // Flowing luminous emerald hair locks framing shoulders (matches Image 3!)
+    // Sleek silky deep emerald-jade hair tucked cleanly behind the crown & framing shoulders (never wrapping under the chin)
     const hairMat = new THREE.MeshStandardMaterial({
-      color: pal.hairColor ?? 0x73e848,
-      emissive: pal.hairEmissive ?? 0x2ea824,
-      emissiveIntensity: 0.52,
-      roughness: 0.36,
+      color: pal.hairColor ?? 0x0f5c44,
+      emissive: pal.hairEmissive ?? 0x042f22,
+      emissiveIntensity: 0.1,
+      roughness: 0.44,
       metalness: 0.08,
     });
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 12), hairMat);
-    hairBack.scale.set(1.08, 1.45, 0.92);
-    hairBack.position.set(0, -0.03, -0.065);
+    const hairBack = new THREE.Mesh(
+      new THREE.SphereGeometry(0.115, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      hairMat,
+    );
+    hairBack.scale.set(0.92, 1.05, 0.96);
+    hairBack.rotation.x = -0.84;
+    hairBack.position.set(0, 0.016, -0.014);
     headCrown.add(hairBack);
 
     for (const side of [-1, 1]) {
       const braidCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.10, 0.06, 0.02),
-        new THREE.Vector3(side * 0.13, -0.08, 0.05),
-        new THREE.Vector3(side * 0.11, -0.25, 0.07),
-        new THREE.Vector3(side * 0.09, -0.40, 0.06),
+        new THREE.Vector3(side * 0.094, 0.048, -0.008),
+        new THREE.Vector3(side * 0.116, -0.09, -0.004),
+        new THREE.Vector3(side * 0.122, -0.24, 0.022),
+        new THREE.Vector3(side * 0.105, -0.39, 0.042),
       ]);
-      headCrown.add(new THREE.Mesh(new THREE.TubeGeometry(braidCurve, 12, 0.028, 7, false), hairMat));
+      headCrown.add(new THREE.Mesh(new THREE.TubeGeometry(braidCurve, 12, 0.02, 7, false), hairMat));
     }
-    const waveBack = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.44, 10), hairMat);
-    waveBack.rotation.x = Math.PI;
-    waveBack.position.set(0, -0.26, -0.095);
+    const waveBack = new THREE.Mesh(new THREE.ConeGeometry(0.112, 0.36, 12), hairMat);
+    waveBack.scale.set(1.05, 1, 0.58);
+    waveBack.rotation.x = Math.PI + 0.06;
+    waveBack.position.set(0, -0.22, -0.102);
     headCrown.add(waveBack);
   } else {
     // Sovereign horned / raven / trident / dragon / jester ornate helmet + luminous visor
@@ -864,31 +1685,36 @@ export function buildXSuitBodyArmor(
     headCrown.add(spire);
   }
 
-  // --- 5. Articulated Multi-Blade 3D Wings (scales subtly Lv.1 -> majestic Lv.5) ---
+  // --- 5. Articulated Multi-Blade 3D Wings (sleek metallic blades; Pharaoh stays crisp without clunky flat wings until Lv.4) ---
   const wingLeftPivot = new THREE.Group();
   const wingRightPivot = new THREE.Group();
   wingLeftPivot.position.set(-0.09, 0.48, -0.155);
   wingRightPivot.position.set(0.09, 0.48, -0.155);
   group.add(wingLeftPivot, wingRightPivot);
 
-  const bladeCount = xsuitId === 'xsuit_verdant' ? (lv >= 4 ? 2 : 0) : lv >= 4 ? 6 : lv >= 2 ? 4 : 2;
-  const wingScale = xsuitId === 'xsuit_verdant' ? 0.48 + lv * 0.06 : 0.62 + lv * 0.14;
+  const bladeCount =
+    xsuitId === 'xsuit_verdant'
+      ? (lv >= 4 ? 2 : 0)
+      : xsuitId === 'xsuit_pharaoh'
+        ? (lv >= 4 ? 6 : 0)
+        : lv >= 4 ? 6 : lv >= 2 ? 4 : 0;
+  const wingScale = xsuitId === 'xsuit_verdant' ? 0.48 + lv * 0.06 : 0.68 + lv * 0.1;
   for (let b = 0; b < bladeCount; b++) {
     const t = bladeCount > 1 ? b / (bladeCount - 1) : 0;
-    const len = (0.58 - t * 0.20) * wingScale;
-    const wid = 0.10 - t * 0.022;
-    const mat = b % 2 === 0 ? metalTrimMat : glowMat;
+    const len = (0.56 - t * 0.18) * wingScale;
+    const wid = 0.088 - t * 0.018;
+    const mat = b % 3 === 0 ? metalTrimMat : b % 3 === 1 ? accentPlateMat : obsidianMat;
     const geo = makeWingBladeGeometry(len, wid, 0.18 - t * 0.22);
 
     const wR = new THREE.Mesh(geo, mat);
     wR.position.set(0, 0.06 - t * 0.14, 0);
-    wR.rotation.set(0.08, -0.35 - t * 0.08, 0.42 - t * 0.82);
+    wR.rotation.set(0.08, -0.38 - t * 0.08, 0.42 - t * 0.82);
     wingRightPivot.add(wR);
 
     const wL = new THREE.Mesh(geo, mat);
     wL.scale.x = -1;
     wL.position.set(0, 0.06 - t * 0.14, 0);
-    wL.rotation.set(0.08, 0.35 + t * 0.08, -(0.42 - t * 0.82));
+    wL.rotation.set(0.08, 0.38 + t * 0.08, -(0.42 - t * 0.82));
     wingLeftPivot.add(wL);
   }
 
@@ -900,7 +1726,7 @@ export function buildXSuitBodyArmor(
     color: pal.glow,
     map: haloTex,
     transparent: true,
-    opacity: xsuitId === 'xsuit_pharaoh' ? (lv >= 3 ? 0.30 : 0.16) : lv >= 3 ? 0.40 : 0.20,
+    opacity: xsuitId === 'xsuit_pharaoh' ? (lv >= 4 ? 0.24 : 0.0) : lv >= 3 ? 0.34 : 0.14,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,

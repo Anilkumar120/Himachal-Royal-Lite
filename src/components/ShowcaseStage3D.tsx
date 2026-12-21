@@ -9,6 +9,7 @@ import {
   type BuiltRewardModel,
   type RewardVisualSpec,
 } from '../game/rewardPreview3d.ts';
+import { onGlbTemplatesReady } from '../game/glbCharacter.ts';
 
 export interface ShowcaseStage3DProps {
   spec: RewardVisualSpec;
@@ -278,6 +279,9 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
     };
     swapModelRef.current = swapModel;
     swapModel();
+    const unsubGlb = onGlbTemplatesReady(() => {
+      if (!disposed) swapModel();
+    });
 
     // Pointer drag 360° orbit (respecting 90° CSS portrait rotation)
     const onPointerDown = (e: PointerEvent) => {
@@ -435,6 +439,7 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
 
     return () => {
       disposed = true;
+      unsubGlb();
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
       ro.disconnect();

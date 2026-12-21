@@ -36,6 +36,7 @@ import { BgmiXSuitShowcaseModal } from './components/BgmiXSuitShowcaseModal.tsx'
 import { gameAudio } from './game/audio.ts';
 import { GameEngine, type HudSnapshot, type LobbyCameraFocus } from './game/GameEngine.ts';
 import type { GlbAvatarState } from './game/glbCharacter.ts';
+import { VoiceChatManager, type VoiceMicStatus } from './game/voiceChat.ts';
 import {
   auth,
   signInWithGooglePopup,
@@ -84,6 +85,7 @@ import {
   type VehicleKind,
   type VehicleState,
   type VoiceChatMessage,
+  type VoiceSignalMessage,
   type WeaponId,
 } from './shared/types.ts';
 import {
@@ -239,6 +241,7 @@ interface QueuedMatchResult {
   isRanked?: boolean;
   earlyExit?: boolean;
   inPlaneOrLater?: boolean;
+  eliminated?: boolean;
 }
 
 export default function App() {
@@ -250,8 +253,9 @@ export default function App() {
   const matchingIntervalRef = useRef<number | null>(null);
   const wsJoinedActorIdRef = useRef<string>('');
   const oauthPopupPollRef = useRef<number | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChatRef = useRef<VoiceChatManager | null>(null);
+  const [voiceMicStatus, setVoiceMicStatus] = useState<VoiceMicStatus>('idle');
+  const [speakingPeerIds, setSpeakingPeerIds] = useState<string[]>([]);
 
   const [authToken, setAuthToken] = useState<string | null>(() => {
     try {
@@ -757,73 +761,76 @@ export default function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [isRotatedPortrait, viewportSize.w, viewportSize.h]);
 
-  // Live Microphone Audio Streaming over /ws (ALL vs TEAM channel)
+  // Real-time WebRTC Voice Chat (works in BOTH Lobby party and In-Match TEAM/ALL including dead spectating)
   const stopMicCapture = useCallback(() => {
-    try {
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-    } catch {
-      // ignore
-    }
-    recorderRef.current = null;
-    micStreamRef.current?.getTracks().forEach((t) => t.stop());
-    micStreamRef.current = null;
+    voiceChatRef.current?.setMicEnabled(false);
   }, []);
 
   useEffect(() => {
-    if (!settings.micEnabled || screenMode !== 'playing') {
-      stopMicCapture();
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
+    const mgr = new VoiceChatManager({
+      sendSignal: (payload) => {
+        const ws = payload.scope === 'lobby' ? lobbyWsRef.current : wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(payload));
         }
-        micStreamRef.current = stream;
-        if (typeof MediaRecorder === 'undefined') return;
-        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : 'audio/webm';
-        const recorder = new MediaRecorder(stream, { mimeType });
-        recorderRef.current = recorder;
+      },
+      onStatusChange: (status, message) => {
+        setVoiceMicStatus(status);
+        if (status === 'denied' || status === 'unavailable') {
+          setSettings((prev) => (prev.micEnabled ? { ...prev, micEnabled: false } : prev));
+          if (message) {
+            setRankNotice(message);
+            window.setTimeout(() => setRankNotice(null), 3500);
+          }
+        }
+      },
+      onSpeakingChange: (ids) => {
+        setSpeakingPeerIds(ids);
+      },
+    });
+    voiceChatRef.current = mgr;
 
-        recorder.ondataavailable = (evt) => {
-          if (!evt.data || evt.data.size < 200) return;
-          if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const res = String(reader.result ?? '');
-            const b64 = res.split(',')[1];
-            if (b64 && wsRef.current?.readyState === WebSocket.OPEN) {
-              wsRef.current.send(
-                JSON.stringify({
-                  type: 'voice:audio',
-                  channel: settingsRef.current.voiceChannel,
-                  mimeType,
-                  audioB64: b64,
-                })
-              );
-            }
-          };
-          reader.readAsDataURL(evt.data);
-        };
-        recorder.start(750);
-      } catch {
-        setSettings((prev) => ({ ...prev, micEnabled: false }));
-      }
-    })();
-
+    const unlock = () => mgr.unlockAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
     return () => {
-      cancelled = true;
-      stopMicCapture();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      mgr.dispose();
+      voiceChatRef.current = null;
     };
-  }, [settings.micEnabled, screenMode, stopMicCapture]);
+  }, []);
+
+  useEffect(() => {
+    const mgr = voiceChatRef.current;
+    if (!mgr) return;
+    const localId = screenMode === 'playing' && wsJoinedActorIdRef.current
+      ? wsJoinedActorIdRef.current
+      : user?.id ?? '';
+    mgr.setLocalId(localId);
+    const desiredScope =
+      screenMode === 'playing'
+        ? 'match'
+        : screenMode === 'title' && entryStage === 'lobby' && lobbyParty && lobbyParty.members.length > 1
+        ? 'lobby'
+        : 'none';
+    const desiredChannel = desiredScope === 'lobby' ? 'team' : settings.voiceChannel;
+    mgr.setScopeAndChannel(desiredScope, desiredChannel);
+    if (desiredScope === 'lobby' && lobbyParty) {
+      mgr.syncPeers(lobbyParty.members.map((m) => m.id));
+    }
+    mgr.setSpeaker(settings.voiceMuted, Math.round((settings.masterVolume ?? 0.85) * 100));
+    mgr.setMicEnabled(desiredScope !== 'none' && settings.micEnabled);
+  }, [
+    screenMode,
+    entryStage,
+    lobbyParty,
+    settings.voiceChannel,
+    settings.voiceMuted,
+    settings.masterVolume,
+    settings.micEnabled,
+    user?.id,
+  ]);
 
   const fetchLeaderboard = useCallback(async (district: string) => {
     if (!navigator.onLine) return;
@@ -1570,14 +1577,75 @@ export default function App() {
                   ? msg.jumpLeaderId
                   : opts?.leaderId,
               followingLeader: opts?.followingLeader,
+              planeProgress:
+                typeof msg.planeProgress === 'number' ? msg.planeProgress : undefined,
             });
+            if (voiceChatRef.current && typeof msg.actorId === 'string') {
+              voiceChatRef.current.setLocalId(msg.actorId);
+              voiceChatRef.current.setScopeAndChannel('match', settingsRef.current.voiceChannel);
+              const myTeamId = String(msg.teamId ?? 'team_player');
+              const peers = Array.isArray(msg.voicePeers)
+                ? (msg.voicePeers as Array<{ id: string; teamId: string }>)
+                : [];
+              const targetPeerIds = peers
+                .filter(
+                  (p) => settingsRef.current.voiceChannel === 'all' || p.teamId === myTeamId
+                )
+                .map((p) => p.id);
+              voiceChatRef.current.syncPeers(targetPeerIds);
+            }
             engine.resetMovementInputs(true);
             setScreenMode('playing');
             setMatchLoadingConfig(null);
           } else if (msg.type === 'team:leader_jumped') {
             engine.syncLeaderJump(Number(msg.x), Number(msg.y), Number(msg.z));
           } else if (msg.type === 'snapshot') {
-            engine.applyServerSnapshot(msg.snapshot as RoomSnapshot);
+            const snap = msg.snapshot as RoomSnapshot;
+            engine.applyServerSnapshot(snap);
+            if (voiceChatRef.current && wsJoinedActorIdRef.current) {
+              const myActor = snap.actors.find((a) => a.id === wsJoinedActorIdRef.current);
+              const myTeamId = myActor?.teamId ?? (opts?.partyId ? `team_p_${opts.partyId}` : 'team_player');
+              const targetPeers = snap.actors
+                .filter(
+                  (a) =>
+                    !a.isBot &&
+                    a.id !== wsJoinedActorIdRef.current &&
+                    (settingsRef.current.voiceChannel === 'all' || a.teamId === myTeamId)
+                )
+                .map((a) => a.id);
+              const deadMates = Array.isArray(snap.deadTeammates)
+                ? snap.deadTeammates
+                    .filter((d) => d.teamId === myTeamId && d.id !== wsJoinedActorIdRef.current)
+                    .map((d) => d.id)
+                : [];
+              voiceChatRef.current.syncPeers([...targetPeers, ...deadMates]);
+            }
+          } else if (msg.type === 'eliminated') {
+            engine.applyServerEliminated({
+              canBeRecalled: Boolean(msg.canBeRecalled),
+              aliveTeammates: Array.isArray(msg.aliveTeammates)
+                ? (msg.aliveTeammates as Array<{ id: string; name: string }>)
+                : [],
+            });
+            setRankNotice(
+              msg.canBeRecalled
+                ? 'Eliminated! Spectating squad — teammate can Recall you!'
+                : 'Eliminated! Spectating squad (Exit anytime · 0 RP Penalty).'
+            );
+            window.setTimeout(() => setRankNotice(null), 4500);
+          } else if (msg.type === 'recalled') {
+            engine.applyServerRecalled(
+              Number(msg.x ?? 0),
+              Number(msg.y ?? 70),
+              Number(msg.z ?? 0),
+              String(msg.byName ?? 'Squadmate'),
+              typeof msg.towerName === 'string' ? msg.towerName : undefined
+            );
+            setRankNotice(`Recalled by ${String(msg.byName ?? 'Squadmate')}! Parachuting in!`);
+            window.setTimeout(() => setRankNotice(null), 4000);
+          } else if (msg.type === 'recall:completed') {
+            setRankNotice(`${String(msg.byName ?? 'Teammate')} recalled squad at ${String(msg.towerName ?? 'Tower')}!`);
+            window.setTimeout(() => setRankNotice(null), 3500);
           } else if (msg.type === 'tracer') {
             const ox = Number(msg.ox);
             const oy = Number(msg.oy);
@@ -1639,12 +1707,15 @@ export default function App() {
                 gameAudio.playVoicePack(text);
               }
             }
+          } else if (msg.type === 'voice:signal') {
+            void voiceChatRef.current?.handleSignal(msg as unknown as VoiceSignalMessage);
           } else if (msg.type === 'voice:audio') {
             if (!settingsRef.current.voiceMuted && typeof msg.audioB64 === 'string') {
-              const mime = typeof msg.mimeType === 'string' ? msg.mimeType : 'audio/webm';
-              const audio = new Audio(`data:${mime};base64,${msg.audioB64}`);
-              audio.volume = Math.min(1, settingsRef.current.masterVolume);
-              audio.play().catch(() => {});
+              voiceChatRef.current?.playFallbackAudio(
+                String(msg.senderId ?? ''),
+                typeof msg.mimeType === 'string' ? msg.mimeType : 'audio/webm',
+                msg.audioB64
+              );
             }
           } else if (msg.type === 'knock') {
             engine.triggerOnlineKnockEffect(
@@ -1739,6 +1810,7 @@ export default function App() {
       partyId?: string;
       leaderId?: string;
       followingLeader?: boolean;
+      startedAtMs?: number;
     }) => {
       if (!engineRef.current) return;
 
@@ -1783,12 +1855,15 @@ export default function App() {
         roomCode: loadRoom,
       });
 
-      // Fast 1.5-second Logo + Anti-Cheat Ban Policy Loading Screen before entering 45s Blue-Zone Warmup
-      // Keep MatchLoadingScreen mounted until executeMatchConnection activates 'playing' so Lobby never flashes!
+      // Synchronize Duo/Squad loading finish so slower devices join immediately instead of drifting behind
+      const syncDelayMs =
+        typeof opts?.startedAtMs === 'number'
+          ? Math.max(0, Math.min(1200, opts.startedAtMs + 1200 - Date.now()))
+          : 1200;
       matchLoadTimerRef.current = window.setTimeout(() => {
         matchLoadTimerRef.current = null;
         void executeMatchConnection(opts);
-      }, 1500);
+      }, syncDelayMs);
     },
     [
       executeMatchConnection,
@@ -1993,6 +2068,16 @@ export default function App() {
           } else if (msg.type === 'lobby:kicked') {
             setRankNotice('You were removed from the squad lobby.');
             window.setTimeout(() => setRankNotice(null), 3200);
+          } else if (msg.type === 'voice:signal') {
+            void voiceChatRef.current?.handleSignal(msg as unknown as VoiceSignalMessage);
+          } else if (msg.type === 'voice:audio') {
+            if (!settingsRef.current.voiceMuted && typeof msg.audioB64 === 'string') {
+              voiceChatRef.current?.playFallbackAudio(
+                String(msg.senderId ?? ''),
+                typeof msg.mimeType === 'string' ? msg.mimeType : 'audio/webm',
+                msg.audioB64
+              );
+            }
           } else if (msg.type === 'lobby:match_starting') {
             const nextRoom = typeof msg.roomCode === 'string' ? msg.roomCode : roomCode;
             const nextMode = (msg.mode as MatchModeId) ?? selectedMode;
@@ -2017,6 +2102,7 @@ export default function App() {
               partyId: typeof msg.partyId === 'string' ? msg.partyId : partyObj?.partyId,
               leaderId: nextLeaderId,
               followingLeader: myMember?.followingLeader,
+              startedAtMs: typeof msg.startedAtMs === 'number' ? msg.startedAtMs : undefined,
             });
           }
         } catch {
@@ -2403,8 +2489,17 @@ export default function App() {
       isRankedMatch &&
       !hud.modeVariant.startsWith('tdm_') &&
       hud.modeVariant !== 'training';
+    const isEliminatedSpectating = Boolean(hud.eliminated || hud.spectating || engineRef.current?.isEliminated());
     const inPlaneOrLater = hud.matchPhase !== 'warmup';
-    const expectedPenalty = isClassicRanked && inPlaneOrLater ? -25 : 0;
+    const expectedPenalty = isClassicRanked && inPlaneOrLater && !isEliminatedSpectating ? -25 : 0;
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        wsRef.current.send(JSON.stringify({ type: 'player:leave' }));
+      } catch {
+        // ignore
+      }
+    }
 
     returnToTitle();
 
@@ -2422,10 +2517,11 @@ export default function App() {
       district: user.district,
       kills: hud.kills,
       won: false,
-      placement: hud.aliveCount,
+      placement: Math.max(2, hud.aliveCount + (isEliminatedSpectating ? 1 : 0)),
       isRanked: isClassicRanked,
-      earlyExit: true,
+      earlyExit: !isEliminatedSpectating,
       inPlaneOrLater,
+      eliminated: isEliminatedSpectating,
     };
 
     if (expectedPenalty < 0) {
@@ -2439,6 +2535,8 @@ export default function App() {
     setRankNotice(
       expectedPenalty < 0
         ? `${expectedPenalty} RP (Exited Ranked After Plane)`
+        : isEliminatedSpectating
+        ? 'Safe Exit · Placement Saved (0 RP Penalty)'
         : 'Safe Exit · 0 RP Minus'
     );
     window.setTimeout(() => setRankNotice(null), 4200);
@@ -2790,6 +2888,16 @@ export default function App() {
               JSON.stringify({ type: 'lobby:kick_member', targetUserId })
             );
           }}
+          onToggleLobbyMic={() => {
+            voiceChatRef.current?.unlockAudio();
+            setSettings((prev) => ({ ...prev, micEnabled: !prev.micEnabled }));
+          }}
+          onToggleLobbySpeaker={() => {
+            voiceChatRef.current?.unlockAudio();
+            setSettings((prev) => ({ ...prev, voiceMuted: !prev.voiceMuted }));
+          }}
+          voiceMicStatus={voiceMicStatus}
+          speakingPeerIds={speakingPeerIds}
         />
       )}
 
@@ -2870,6 +2978,13 @@ export default function App() {
             onTriggerSlide={() => engineRef.current?.triggerSlide()}
             onToggleAutoSprint={() => engineRef.current?.toggleAutoSprint()}
             onToggleFollowLeader={(following) => engineRef.current?.setFollowJumpLeader(following)}
+            onToggleVoiceSpeaker={() => {
+              voiceChatRef.current?.unlockAudio();
+              setSettings((prev) => ({ ...prev, voiceMuted: !prev.voiceMuted }));
+            }}
+            voiceMicStatus={voiceMicStatus}
+            onCycleSpectate={(dir) => engineRef.current?.cycleSpectateTarget(dir)}
+            onRecallSquad={() => engineRef.current?.triggerRecallTower()}
           />
           <InGame3DMapModal
             open={inGameMapOpen}
@@ -2925,7 +3040,8 @@ export default function App() {
           !hud.modeVariant.startsWith('tdm_') &&
           hud.modeVariant !== 'training';
         const inPlaneOrLater = hud.matchPhase !== 'warmup';
-        const willLoseRank = isClassicRanked && inPlaneOrLater;
+        const isEliminatedSpectating = Boolean(hud.eliminated || hud.spectating);
+        const willLoseRank = isClassicRanked && inPlaneOrLater && !isEliminatedSpectating;
         return (
           <div className="hr-modal-backdrop z-[60] bg-slate-950/90">
             <div className="hr-modal-panel hr-scroll-thin max-h-full max-w-sm overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 text-center shadow-2xl desktop:p-5">
@@ -2950,6 +3066,8 @@ export default function App() {
               >
                 {willLoseRank
                   ? 'Ranked Match Active (Plane / Combat): Exiting now deducts -25 RP!'
+                  : isEliminatedSpectating
+                  ? 'Eliminated (Spectating Squad): Safe Exit — Placement saved, 0 RP penalty.'
                   : isClassicRanked
                   ? 'Warmup Island (Before Boarding Plane): Safe Exit — 0 RP minus.'
                   : 'Unranked / Arena Mode: Safe Exit — 0 RP minus.'}

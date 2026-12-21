@@ -386,12 +386,13 @@ export function buildHimachalLandmarks(
     return m;
   };
 
+  const sceneStartChildIdx = scene.children.length;
   // Shared PBR Materials
   const churchYellowMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xc8a156, roughness: 0.85, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({ color: 0xd9b366, roughness: 0.82, metalness: 0.04 })
   );
   const creamTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xd7ccb8, roughness: 0.82, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({ color: 0xe6dcc9, roughness: 0.8, metalness: 0.04 })
   );
   const stoneMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1593,7 +1594,8 @@ export function buildHimachalLandmarks(
   const bough2Inst = new THREE.InstancedMesh(bough2Geo, foliageMat, treeCount);
   const bough3Inst = new THREE.InstancedMesh(bough3Geo, foliageMat, treeCount);
   trunkInst.castShadow = castShadow;
-  bough1Inst.castShadow = !isLite && castShadow;
+  // Skip alpha-tested DoubleSide foliage card shadow pass (major GPU FPS win in forests)
+  bough1Inst.castShadow = false;
   bough1Inst.onBeforeRender = () => {
     windUniforms.uWindTime.value = performance.now() * 0.001;
   };
@@ -1614,15 +1616,21 @@ export function buildHimachalLandmarks(
     bough3Inst.setMatrixAt(i, dummy.matrix);
 
     const isSnowTree = tr.z < -95 && tr.y > 14.8;
-    tint.setHSL(0.30 + (tr.seed % 4) * 0.01, 0.24, 0.72 + (tr.seed % 3) * 0.08);
+    const hueJitter = (tr.seed % 4) * 0.009;
+    // Vertical sunlit Deodar gradient: rich deep forest base -> sunlit mid-pine -> vibrant emerald crown
+    tint.setHSL(0.32 + hueJitter, 0.3, 0.62 + (tr.seed % 3) * 0.06);
     bough1Inst.setColorAt(i, tint);
 
     if (isSnowTree) {
-      tint.setRGB(0.86, 0.91, 0.97);
+      tint.setRGB(0.88, 0.93, 0.98);
+    } else {
+      tint.setHSL(0.3 + hueJitter, 0.34, 0.78 + (tr.seed % 3) * 0.06);
     }
     bough2Inst.setColorAt(i, tint);
     if (isSnowTree) {
-      tint.setRGB(0.96, 0.99, 1.0);
+      tint.setRGB(0.97, 0.99, 1.0);
+    } else {
+      tint.setHSL(0.275 + hueJitter, 0.38, 0.92 + (tr.seed % 2) * 0.05);
     }
     bough3Inst.setColorAt(i, tint);
   }
@@ -1811,7 +1819,7 @@ export function buildHimachalLandmarks(
     return geo;
   };
 
-  const grassCount = isLite ? 550 : 1800;
+  const grassCount = isLite ? 420 : 1200;
   const grassGeo = trackGeo(createCrossedGrassGeometry());
   const grassMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -1838,6 +1846,8 @@ export function buildHimachalLandmarks(
     );
   };
   const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+  grassInst.castShadow = false;
+  grassInst.receiveShadow = false;
   grassInst.onBeforeRender = () => {
     windUniforms.uWindTime.value = performance.now() * 0.001;
   };
@@ -1860,7 +1870,7 @@ export function buildHimachalLandmarks(
     dummy.scale.set(sc, sc * (0.9 + (gAttempt % 3) * 0.12), sc);
     dummy.updateMatrix();
     grassInst.setMatrixAt(placedGrass, dummy.matrix);
-    tint.setHSL(0.22 + (gAttempt % 6) * 0.015, 0.25, 0.65 + (gAttempt % 4) * 0.08);
+    tint.setHSL(0.24 + (gAttempt % 6) * 0.014, 0.36, 0.78 + (gAttempt % 4) * 0.07);
     grassInst.setColorAt(placedGrass, tint);
     placedGrass++;
   }
@@ -1894,7 +1904,7 @@ export function buildHimachalLandmarks(
 
   const outcropCount = rockCount * 2;
   const outcropInst = new THREE.InstancedMesh(outcropGeo, rockMat, outcropCount);
-  outcropInst.castShadow = castShadow;
+  outcropInst.castShadow = false;
   outcropInst.receiveShadow = true;
 
   for (let i = 0; i < rocks.length; i++) {
@@ -2095,42 +2105,104 @@ export function buildHimachalLandmarks(
     tarmac.receiveShadow = true;
     runwayGroup.add(shoulder, tarmac);
 
-    // Threshold piano-key bars at start & takeoff ends
+    // Instanced threshold piano-key bars, centerline dashes, posts & edge beacons (replaces ~60 draw calls)
+    const barPositions: Array<[number, number, number]> = [];
     for (const endSign of [-1, 1]) {
       const endZ = endSign * (runwayLen * 0.5 - 3.6);
       for (let k = -3; k <= 3; k++) {
         if (k === 0) continue;
-        const bar = new THREE.Mesh(
-          trackGeo(new THREE.BoxGeometry(0.95, 0.02, 4.4)),
-          stripeMat
-        );
-        bar.position.set(k * 2.1, 0.068, endZ);
-        runwayGroup.add(bar);
+        barPositions.push([k * 2.1, 0.068, endZ]);
       }
     }
+    const barInst = new THREE.InstancedMesh(
+      trackGeo(new THREE.BoxGeometry(0.95, 0.02, 4.4)),
+      stripeMat,
+      barPositions.length
+    );
+    barPositions.forEach(([x, y, z], idx) => {
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      barInst.setMatrixAt(idx, dummy.matrix);
+    });
+    barInst.instanceMatrix.needsUpdate = true;
+    barInst.computeBoundingSphere();
+    runwayGroup.add(barInst);
 
-    // Centerline dashed markings & boarding apron hold yellow box
-    const dashGeo = trackGeo(new THREE.BoxGeometry(0.48, 0.02, 4.6));
+    const dashZs: number[] = [];
     for (let dz = -runwayLen * 0.5 + 9; dz <= runwayLen * 0.5 - 9; dz += 9.5) {
-      const dash = new THREE.Mesh(dashGeo, yellowStripeMat);
-      dash.position.set(0, 0.068, dz);
-      runwayGroup.add(dash);
+      dashZs.push(dz);
+    }
+    if (dashZs.length > 0) {
+      const dashInst = new THREE.InstancedMesh(
+        trackGeo(new THREE.BoxGeometry(0.48, 0.02, 4.6)),
+        yellowStripeMat,
+        dashZs.length
+      );
+      dashZs.forEach((dz, idx) => {
+        dummy.position.set(0, 0.068, dz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        dashInst.setMatrixAt(idx, dummy.matrix);
+      });
+      dashInst.instanceMatrix.needsUpdate = true;
+      dashInst.computeBoundingSphere();
+      runwayGroup.add(dashInst);
     }
 
-    // Runway edge lights every 12m (clear open corridor)
-    const bulbGeo = trackGeo(new THREE.SphereGeometry(0.18, 6, 5));
-    const postGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.36, 6));
+    const postPts: Array<[number, number]> = [];
+    const cyanPts: Array<[number, number]> = [];
+    const amberPts: Array<[number, number]> = [];
     for (let dz = -runwayLen * 0.5 + 4; dz <= runwayLen * 0.5 - 4; dz += 12) {
       for (const sx of [-9.4, 9.4]) {
-        const post = new THREE.Mesh(postGeo, shoulderMat);
-        post.position.set(sx, 0.18, dz);
-        const bulb = new THREE.Mesh(bulbGeo, dz < -runwayLen * 0.25 ? cyanBeaconMat : amberBeaconMat);
-        bulb.position.set(sx, 0.38, dz);
-        runwayGroup.add(post, bulb);
+        postPts.push([sx, dz]);
+        if (dz < -runwayLen * 0.25) cyanPts.push([sx, dz]);
+        else amberPts.push([sx, dz]);
       }
     }
+    const postGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 0.36, 6));
+    const bulbGeo = trackGeo(new THREE.SphereGeometry(0.18, 6, 5));
+    const addPtsInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      pts: Array<[number, number]>,
+      py: number
+    ) => {
+      if (pts.length === 0) return;
+      const inst = new THREE.InstancedMesh(geo, mat, pts.length);
+      pts.forEach(([sx, dz], idx) => {
+        dummy.position.set(sx, py, dz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      runwayGroup.add(inst);
+    };
+    addPtsInst(postGeo, shoulderMat, postPts, 0.18);
+    addPtsInst(bulbGeo, cyanBeaconMat, cyanPts, 0.38);
+    addPtsInst(bulbGeo, amberBeaconMat, amberPts, 0.38);
 
     scene.add(runwayGroup);
+  }
+
+  // Freeze static landmark world matrices to eliminate thousands of per-frame matrix updates
+  const dynamicObjs = new Set<THREE.Object3D>();
+  for (const d of doors) {
+    d.pivot.traverse((o) => dynamicObjs.add(o));
+  }
+  for (let i = sceneStartChildIdx; i < scene.children.length; i++) {
+    const child = scene.children[i];
+    child.updateMatrixWorld(true);
+    child.traverse((obj) => {
+      if (!dynamicObjs.has(obj)) {
+        obj.matrixAutoUpdate = false;
+      }
+    });
   }
 
   return {

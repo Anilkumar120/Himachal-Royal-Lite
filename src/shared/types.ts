@@ -1474,22 +1474,22 @@ export const CREATURE_CATALOG: CreatureSpec[] = [
     id: 'commando',
     name: 'Himachal Commando',
     gender: 'man',
-    styleTag: 'Ranger Boonie',
-    tagline: 'Olive wide-brim boonie hat, keffiyeh neck scarf, rolled olive shirt & tactical chest harness.',
-    primaryHex: 0x4d7c0f,
-    secondaryHex: 0x365314,
-    accentHex: 0x78350f,
+    styleTag: 'Tactical Vanguard',
+    tagline: 'Close-cropped buzz cut, matte charcoal molded combat armor, rolled sleeves & dark tactical cargo pants.',
+    primaryHex: 0x2b3238,
+    secondaryHex: 0x1b2025,
+    accentHex: 0x4b5563,
     skinToneHex: 0xd69b74,
     hairHex: 0x1c1917,
-    pantsAccentHex: 0x3f6212,
-    outfitStyle: 'ranger_harness',
+    pantsAccentHex: 0x374151,
+    gloveHex: 0x18181b,
+    outfitStyle: 'tactical_jacket',
     hairStyle: 'short_quiff',
-    hatStyle: 'boonie',
-    hasCap: true,
+    hasCap: false,
     hasBeard: true,
-    hasScarf: true,
+    hasScarf: false,
     shortSleeves: true,
-    cssAccent: '#65a30d',
+    cssAccent: '#64748b',
   },
   {
     id: 'woman_ranger',
@@ -2374,6 +2374,31 @@ export const HIMACHAL_DROP_ZONES: DropZoneInfo[] = [
   },
 ];
 
+export interface RecallTowerConfig {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+}
+
+export interface RecallTowerState extends RecallTowerConfig {
+  ready: boolean;
+  cooldownSec: number;
+}
+
+export const RECALL_COOLDOWN_SEC = 45;
+export const RECALL_CLOSE_ZONE_STAGE = 3;
+export const RECALL_CLOSE_SEC = 480;
+export const MAX_RECALLS_PER_PLAYER = 2;
+
+export const RECALL_TOWERS: RecallTowerConfig[] = [
+  { id: 'recall_shimla', name: 'Shimla Tower', x: 152, z: -140 },
+  { id: 'recall_manali', name: 'Manali Tower', x: -156, z: -154 },
+  { id: 'recall_kangra', name: 'Kangra Tower', x: -146, z: 14 },
+  { id: 'recall_central', name: 'Mandi Tower', x: 14, z: -26 },
+  { id: 'recall_south', name: 'Solan Tower', x: 24, z: 118 },
+];
+
 export interface CosmeticItem {
   id: string;
   name: string;
@@ -2588,6 +2613,7 @@ export const XSUIT_CATALOG: XSuitSpec[] = [
     cssColor: '#f97316',
     unlockSource: 'pass',
     unlockLevel: 50,
+    linkedCreatureId: 'woman_solar_valkyrie',
   },
   {
     id: 'xsuit_arcane_jester',
@@ -3576,6 +3602,8 @@ export interface RemoteActorState {
   activeEmote?: EmoteId | null;
   kills: number;
   damageDealt?: number;
+  recallable?: boolean;
+  timesRecalled?: number;
 }
 
 export interface IndoorSpot {
@@ -3612,6 +3640,7 @@ export interface MatchEndResult {
   isTdm?: boolean;
   isRanked?: boolean;
   earlyExit?: boolean;
+  eliminated?: boolean;
   rankDelta?: number;
 }
 
@@ -3774,6 +3803,11 @@ export interface RoomSnapshot {
   mvpDamage?: number;
   winningTeam?: MatchWinnerMember[];
   medals?: string[];
+  phaseEndsAtMs?: number;
+  syncWaitingForParty?: boolean;
+  recallWindowOpen?: boolean;
+  recallTowers?: RecallTowerState[];
+  deadTeammates?: Array<{ id: string; name: string; teamId: string; recallable: boolean }>;
 }
 
 export interface KillFeedItem {
@@ -3792,4 +3826,19 @@ export interface VoiceChatMessage {
   channel: 'all' | 'team';
   text: string;
   timestamp: number;
+}
+
+export type VoiceSignalKind = 'offer' | 'answer' | 'ice' | 'join' | 'leave';
+
+export interface VoiceSignalMessage {
+  type: 'voice:signal';
+  scope: 'lobby' | 'match';
+  channel: 'all' | 'team';
+  fromId: string;
+  fromName?: string;
+  toId?: string;
+  teamId?: string;
+  signalKind: VoiceSignalKind;
+  sdp?: { type: 'offer' | 'answer'; sdp?: string };
+  candidate?: { candidate?: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 }

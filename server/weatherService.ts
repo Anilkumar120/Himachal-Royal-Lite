@@ -86,8 +86,8 @@ export async function fetchLiveHimachalWeather(
       const state: LiveWeatherState = {
         district: safeDistrict,
         condition,
-        label: formatWeatherLabel(condition, clock.isNight),
-        isNight: clock.isNight,
+        label: formatWeatherLabel(condition, false),
+        isNight: false,
         istHour: clock.hour,
         istMinute: clock.minute,
         istTimeLabel: clock.timeLabel,

@@ -296,6 +296,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const glbInputRef = useRef<HTMLInputElement | null>(null);
   const faceInputRef = useRef<HTMLInputElement | null>(null);
+  const syncedOpenKeyRef = useRef<string>('');
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -306,8 +307,12 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
 
   // Sync initial tab on open
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      syncedOpenKeyRef.current = '';
+      return;
+    }
     const mapped = mapInitialTab(initialTab);
+    syncedOpenKeyRef.current = `${initialTab ?? 'skins'}`;
     setMainCat(mapped.main);
     setOutfitSub(mapped.outfitSub);
     setGearSub(mapped.gearSub);
@@ -468,6 +473,12 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const cb = cbRef.current;
+    const initialMapped = mapInitialTab(initialTab);
+    const openKey = `${initialTab ?? 'skins'}`;
+    if (syncedOpenKeyRef.current === openKey && initialMapped.main === 'vehicles' && mainCat !== 'vehicles') {
+      syncedOpenKeyRef.current = '';
+      return;
+    }
     if (mainCat === 'vehicles') {
       cb.onSetLobbyStageMode?.('garage');
       cb.onSetLobbyPreviewOverrides?.(null);

@@ -1357,11 +1357,13 @@ export function recordMatchResult(params: {
   isRanked?: boolean;
   earlyExit?: boolean;
   inPlaneOrLater?: boolean;
+  eliminated?: boolean;
 }): { entry: LeaderboardEntry; user: PlayerProfile | null; progress: MatchProgressDelta } {
   const data = ensureStore();
   const kills = Math.max(0, Math.min(99, Math.floor(params.kills)));
   const placement = Math.max(1, Math.min(100, Math.floor(params.placement)));
-  const isEarlyExit = Boolean(params.earlyExit);
+  const isEliminated = Boolean(params.eliminated);
+  const isEarlyExit = Boolean(params.earlyExit) && !isEliminated;
   const isRanked = Boolean(params.isRanked);
   const inPlaneOrLater = Boolean(params.inPlaneOrLater);
 
@@ -1369,12 +1371,15 @@ export function recordMatchResult(params: {
     ? 0
     : kills * 120 + (params.won ? 600 : Math.max(20, 260 - placement * 2));
 
-  // Exact BGMI Ranked leave rule:
+  // Ranked leave rule:
   // - Early exit BEFORE plane (warmup) or in Unranked/TDM -> 0 RP minus
-  // - Early exit ON plane or after landing in Ranked -> -25 RP minus
+  // - Already eliminated (spectating dead teammate) -> normal placement/kill calculation, 0 quit penalty
+  // - Living early exit ON plane or after landing in Ranked -> -25 RP minus
   let rankDelta = 0;
   if (isEarlyExit) {
     rankDelta = isRanked && inPlaneOrLater ? -25 : 0;
+  } else if (isEliminated && isRanked) {
+    rankDelta = Math.max(0, Math.round((28 - placement) * 0.45) + kills * 3);
   } else if (isRanked) {
     rankDelta = params.won
       ? 35 + Math.min(25, kills * 3)

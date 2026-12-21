@@ -21,6 +21,7 @@ import {
   type BuiltRewardModel,
   type RewardVisualSpec,
 } from '../game/rewardPreview3d.ts';
+import { onGlbTemplatesReady } from '../game/glbCharacter.ts';
 import { gameAudio } from '../game/audio.ts';
 import { RewardThumb } from './RewardThumb.tsx';
 
@@ -320,6 +321,11 @@ export const CinematicRewardModal: React.FC<CinematicRewardModalProps> = ({
       revealPivot.scale.setScalar(0.01);
     };
     swapRevealRef.current = loadRevealModel;
+    const unsubGlb = onGlbTemplatesReady(() => {
+      if (!disposed && (phaseRef.current === 'burst' || phaseRef.current === 'reveal')) {
+        loadRevealModel();
+      }
+    });
 
     let burstAge = 10;
     const launchBurst = () => {
@@ -513,6 +519,7 @@ export const CinematicRewardModal: React.FC<CinematicRewardModalProps> = ({
 
     return () => {
       disposed = true;
+      unsubGlb();
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
       ro.disconnect();
