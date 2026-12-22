@@ -13,6 +13,81 @@ export type LobbyStageThemeId =
 
 export type LobbyStageMode = 'lobby' | 'garage' | 'hangar' | 'xsuit_forge';
 
+/**
+ * Physically calibrated studio/sky PMREM environment scene replacing Three.js RoomEnvironment.
+ * Avoids RoomEnvironment's extreme 100-intensity overhead panel that blows out car hoods,
+ * dark vents, and metallic X-Suit halos to solid white at grazing angles while preserving
+ * crisp dark-vs-bright specular contrast on clearcoat paint, chrome, and antique gold.
+ */
+export function createBalancedStudioEnvScene(): THREE.Scene {
+  const env = new THREE.Scene();
+  env.background = new THREE.Color(0x1e2836);
+
+  // Outer enclosure with gradient contrast (no giant 900-intensity point light)
+  const room = new THREE.Mesh(
+    new THREE.BoxGeometry(28, 18, 28),
+    new THREE.MeshBasicMaterial({ color: 0x222c3a, side: THREE.BackSide })
+  );
+  room.position.y = 6.5;
+  env.add(room);
+
+  // Dark matte ground bounce so car sills, tires & boots hold rich grounded contrast
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(28, 28),
+    new THREE.MeshBasicMaterial({ color: 0x161412 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -2.4;
+  env.add(floor);
+
+  // Horizon atmospheric bounce band
+  const horizonBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(13.5, 13.5, 3.2, 24, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x566b85, side: THREE.BackSide })
+  );
+  horizonBand.position.y = 1.6;
+  env.add(horizonBand);
+
+  const addSoftbox = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    colorHex: number,
+    intensity: number,
+    lookAtY = 1.0
+  ) => {
+    const c = new THREE.Color(colorHex).multiplyScalar(intensity);
+    const panel = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })
+    );
+    panel.position.set(x, y, z);
+    panel.lookAt(0, lookAtY, 0);
+    env.add(panel);
+  };
+
+  // Controlled overhead automotive lightbar (sleek clearcoat reflections without white blowout)
+  addSoftbox(0, 12.2, 0.8, 10.0, 2.2, 0xfff6e8, 2.6, 0);
+  // Warm key softbox (3/4 front-right)
+  addSoftbox(9.5, 6.2, 7.5, 6.2, 4.4, 0xffe6c2, 2.4, 1.0);
+  // Cool sky fill softbox (front-left)
+  addSoftbox(-9.8, 5.4, 5.8, 6.8, 4.6, 0xb6d8ff, 2.0, 1.0);
+  // Rear rim reflection strip for crisp car & armor edge separation
+  addSoftbox(-2.0, 6.0, -10.5, 8.5, 2.4, 0xffd7a3, 2.2, 1.2);
+  // Subtle opposite dark side panel band keeps reflections sculpted and metallic
+  const darkBaffle = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 5),
+    new THREE.MeshBasicMaterial({ color: 0x0a0d12, side: THREE.DoubleSide })
+  );
+  darkBaffle.position.set(11.5, 3.2, -3.5);
+  darkBaffle.lookAt(0, 1.0, 0);
+  env.add(darkBaffle);
+
+  return env;
+}
+
 export interface LobbyEnvironmentRig {
   group: THREE.Group;
   setTheme: (theme: LobbyStageThemeId) => void;
@@ -531,13 +606,14 @@ function buildSpotLightTripod(): THREE.Group {
 function buildBronzeGuardianPlinth(kind: 'stag' | 'wolf'): THREE.Group {
   const g = new THREE.Group();
   const bronzeMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4e31,
-    metalness: 0.82,
-    roughness: 0.30,
+    color: 0x3f2e1f,
+    metalness: 0.78,
+    roughness: 0.38,
+    envMapIntensity: 0.65,
   });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.12, 12), bronzeMat);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.12, 20), bronzeMat);
   base.position.y = 0.06;
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 0.10, 10), bronzeMat);
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.23, 0.10, 18), bronzeMat);
   plinth.position.y = 0.16;
   g.add(base, plinth);
 
@@ -1058,24 +1134,24 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
     shrineGroup.add(flameOuter, flameCore);
   }
 
-  // Giant ringed planet in the twilight sky (framed inside top-left behind Spirit Stag!)
+  // Distant moody atmospheric moon behind mist (subtle, never cartoonish bright cyan ring!)
   const planetGroup = new THREE.Group();
   planetGroup.position.set(7.2, 6.2, 28);
   planetGroup.rotation.set(0.38, -0.25, -0.42);
   shrineGroup.add(planetGroup);
 
   const planet = new THREE.Mesh(
-    new THREE.SphereGeometry(4.0, 24, 20),
-    new THREE.MeshBasicMaterial({ color: 0x5c9ab0, fog: false }),
+    new THREE.SphereGeometry(3.2, 28, 22),
+    new THREE.MeshBasicMaterial({ color: 0x3b5f6e, transparent: true, opacity: 0.55, fog: false }),
   );
   planetGroup.add(planet);
 
   const planetRing = new THREE.Mesh(
-    new THREE.RingGeometry(5.0, 8.2, 48),
+    new THREE.RingGeometry(4.2, 5.8, 48),
     new THREE.MeshBasicMaterial({
-      color: 0xbce6f2,
+      color: 0x7aa6b5,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       fog: false,
     }),
@@ -1083,22 +1159,23 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   planetRing.rotation.x = Math.PI * 0.48;
   planetGroup.add(planetRing);
 
-  // Layered misty jade karst mountain ridge flanking horizon (uses striated rock texture tinted jade)
+  // Layered misty dark slate mountain silhouettes flanking horizon
   const jadeMat = new THREE.MeshStandardMaterial({
     map: cliffTex,
-    color: 0x6ca8a2,
-    roughness: 0.90,
+    color: 0x2c3e40,
+    roughness: 0.94,
+    metalness: 0.04,
     fog: false,
   });
   const jadeSpecs: Array<[number, number, number, number]> = [
-    [-9.2, 26.5, 4.2, 8.6],
-    [-14.5, 25.0, 5.2, 6.8],
-    [-4.8, 28.0, 3.6, 5.8],
-    [13.5, 27.5, 5.0, 7.2],
+    [-9.2, 26.5, 5.6, 7.6],
+    [-14.5, 25.0, 6.8, 6.2],
+    [-4.8, 28.0, 4.8, 5.2],
+    [13.5, 27.5, 6.4, 6.8],
   ];
   for (const [jx, jz, jr, jh] of jadeSpecs) {
-    const crag = new THREE.Mesh(new THREE.CylinderGeometry(jr * 0.28, jr, jh, 7), jadeMat);
-    crag.position.set(jx, jh * 0.42, jz);
+    const crag = new THREE.Mesh(new THREE.CylinderGeometry(jr * 0.34, jr, jh, 9), jadeMat);
+    crag.position.set(jx, jh * 0.38, jz);
     crag.rotation.y = jx * 0.3;
     shrineGroup.add(crag);
   }
@@ -1343,57 +1420,57 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
 
     if (isGarage) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 1.18;
+      keyLight.intensity = 1.05;
       fillLight.color.setHex(0x9ed8ff);
-      fillLight.intensity = 0.62;
+      fillLight.intensity = 0.54;
       rimLight.color.setHex(0xffe0a3);
-      rimLight.intensity = 0.92;
+      rimLight.intensity = 0.82;
       bounceLight.color.setHex(0xd6f0ff);
-      bounceLight.intensity = 0.28;
+      bounceLight.intensity = 0.20;
     } else if (isHangar) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 1.38;
+      keyLight.intensity = 1.18;
       fillLight.color.setHex(0x90b8e8);
-      fillLight.intensity = 0.56;
+      fillLight.intensity = 0.48;
       rimLight.color.setHex(0xffe49e);
-      rimLight.intensity = 1.12;
-      bounceLight.intensity = 0.34;
+      rimLight.intensity = 0.92;
+      bounceLight.intensity = 0.24;
     } else if (effectiveTheme === 'golden_waterfall') {
-      keyLight.color.setHex(0xffe8c2);
-      keyLight.intensity = 1.48;
-      fillLight.color.setHex(0xa2c8f2);
-      fillLight.intensity = 0.52;
-      rimLight.color.setHex(0xffb85c);
-      rimLight.intensity = 1.08;
-      bounceLight.color.setHex(0xffcf8f);
-      bounceLight.intensity = 0.34;
+      keyLight.color.setHex(0xffe4b5);
+      keyLight.intensity = 1.24;
+      fillLight.color.setHex(0x93bce8);
+      fillLight.intensity = 0.44;
+      rimLight.color.setHex(0xffb454);
+      rimLight.intensity = 0.88;
+      bounceLight.color.setHex(0xffc982);
+      bounceLight.intensity = 0.22;
     } else if (effectiveTheme === 'twilight_citadel') {
-      keyLight.color.setHex(0xdce8ff);
-      keyLight.intensity = 1.38;
-      fillLight.color.setHex(0x7ca6f0);
-      fillLight.intensity = 0.58;
+      keyLight.color.setHex(0xd8e4ff);
+      keyLight.intensity = 1.16;
+      fillLight.color.setHex(0x6f99e0);
+      fillLight.intensity = 0.48;
       rimLight.color.setHex(0xff5270);
-      rimLight.intensity = 1.28;
+      rimLight.intensity = 1.02;
       bounceLight.color.setHex(0xff9e8f);
-      bounceLight.intensity = 0.36;
+      bounceLight.intensity = 0.24;
     } else if (effectiveTheme === 'verdant_shrine') {
-      keyLight.color.setHex(0xeefcf5);
-      keyLight.intensity = 1.46;
-      fillLight.color.setHex(0x9ad8ee);
-      fillLight.intensity = 0.60;
-      rimLight.color.setHex(0xa2ff70);
-      rimLight.intensity = 1.18;
-      bounceLight.color.setHex(0xb8f7a0);
-      bounceLight.intensity = 0.38;
+      keyLight.color.setHex(0xe8f5ee);
+      keyLight.intensity = 1.18;
+      fillLight.color.setHex(0x8bc4db);
+      fillLight.intensity = 0.48;
+      rimLight.color.setHex(0x90e864);
+      rimLight.intensity = 0.86;
+      bounceLight.color.setHex(0x9ee088);
+      bounceLight.intensity = 0.22;
     } else {
-      keyLight.color.setHex(0xfff4e0);
-      keyLight.intensity = 1.38;
-      fillLight.color.setHex(0xb2d4f5);
-      fillLight.intensity = 0.56;
-      rimLight.color.setHex(0xffe0a8);
-      rimLight.intensity = 0.85;
-      bounceLight.color.setHex(0xffe8c2);
-      bounceLight.intensity = 0.32;
+      keyLight.color.setHex(0xfff0d6);
+      keyLight.intensity = 1.18;
+      fillLight.color.setHex(0xa8c8eb);
+      fillLight.intensity = 0.48;
+      rimLight.color.setHex(0xffd896);
+      rimLight.intensity = 0.72;
+      bounceLight.color.setHex(0xffe4b8);
+      bounceLight.intensity = 0.22;
     }
   };
 

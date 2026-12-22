@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createBalancedStudioEnvScene } from './lobbyThemes.ts';
 import {
   ALL_SKIN_CATALOG,
   RP_RARITY_META,
@@ -1397,9 +1397,18 @@ function ensureBaker(): ThumbBaker | null {
 
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const studioEnv = createBalancedStudioEnvScene();
+    const envRT = pmrem.fromScene(studioEnv, 0.04);
+    studioEnv.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.58;
+    scene.environmentIntensity = 0.88;
 
     const hemi = new THREE.HemisphereLight(0xeef2f7, 0x334155, 0.58);
     const key = new THREE.DirectionalLight(0xfff0d4, 1.75);

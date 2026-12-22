@@ -1,7 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
   Box,
-  Camera,
   ChevronRight,
   Cloud,
   CloudFog,
@@ -712,49 +711,6 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             </div>
             <ChevronRight className="h-3.5 w-3.5 text-amber-400" />
           </button>
-        </div>
-      </div>
-
-      {/* Interactive GSAP 3D Camera Focus Presets + Hint */}
-      <div className="relative z-10 flex shrink-0 justify-center">
-        <div className="hr-no-scrollbar pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md border border-slate-700/85 bg-slate-950/90 px-1.5 py-0.5 shadow-lg wide:gap-1 desktop:py-1">
-          <Camera className="mr-0.5 h-3 w-3 shrink-0 text-amber-400" />
-          {(
-            [
-              { id: 'hero', label: 'Hero' },
-              { id: 'face', label: 'Close' },
-              { id: 'weapon', label: 'Weapon' },
-              { id: 'car', label: 'Car' },
-              { id: 'pet', label: 'Pet', disabled: selectedPet === 'none' },
-              { id: 'wide', label: 'Wide' },
-            ] as Array<{ id: LobbyCameraFocus; label: string; disabled?: boolean }>
-          ).map((cam) => {
-            const active = activeLobbyFocus === cam.id;
-            return (
-              <button
-                key={cam.id}
-                type="button"
-                disabled={cam.disabled}
-                onClick={() => onSelectLobbyFocus(cam.id)}
-                className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider transition wide:px-2 wide:text-[10px] ${
-                  active
-                    ? 'bg-amber-400 text-slate-950 shadow'
-                    : cam.disabled
-                    ? 'cursor-not-allowed text-slate-600'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-amber-300'
-                }`}
-              >
-                {cam.label}
-              </button>
-            );
-          })}
-          <span className="hidden whitespace-nowrap border-l border-slate-700 pl-2 text-[9px] font-semibold text-slate-400 desktop:inline">
-            {hoverTarget === 'pet'
-              ? 'Tap Pet to Jump'
-              : hoverTarget === 'hero'
-              ? 'Tap Hero to Inspect'
-              : 'Tap 3D Hero / Pet · Drag 360°'}
-          </span>
         </div>
       </div>
 

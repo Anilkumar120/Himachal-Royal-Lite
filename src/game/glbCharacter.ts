@@ -188,23 +188,16 @@ export function hasCachedPetGlbTemplate(petId: PetId): boolean {
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
-export function shouldUseBuiltinRealisticRig(creatureId: CreatureId, xsuitId?: string): boolean {
-  if (xsuitId === 'xsuit_verdant' || xsuitId === 'xsuit_shimla_ignis') return true;
-  if (creatureId === 'woman_solar_valkyrie') return true;
-  const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
-  if (spec && (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl')) {
-    return true;
-  }
+export function shouldUseBuiltinRealisticRig(_creatureId: CreatureId, _xsuitId?: string): boolean {
+  // Always prefer real high-poly rigged GLB models (Soldier.glb / Xbot.glb) over the legacy capsule rig
   return false;
 }
 
 export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArchetype {
   const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
   if (!spec) return 'soldier';
-  if (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl') {
-    return 'michelle';
-  }
-  if (creatureId === 'yeti') {
+  // Replace stylized cartoon Michelle.glb with sleek carbon-armored Xbot.glb for female/valkyrie/sci-fi rigs
+  if (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl' || creatureId === 'yeti') {
     return 'xbot';
   }
   return 'soldier';
@@ -1066,56 +1059,53 @@ function cloneAndStyleMaterials(
         meshName.includes('pant');
 
       if (archetype === 'xbot') {
-        // Real machined carbon-weave & brushed metallic armor PBR maps (never flat plastic!)
+        // Real machined carbon-weave & brushed dark metallic armor PBR maps (never flat plastic or white!)
         std.bumpMap = pbrMaps.carbonBump;
-        std.bumpScale = 0.018;
+        std.bumpScale = 0.022;
         std.roughnessMap = pbrMaps.carbonRoughness;
-        std.envMapIntensity = xSuitSpec ? 1.15 : 0.88;
+        std.envMapIntensity = xSuitSpec ? 0.78 : 0.64;
         if (meshName.includes('joint') && !isLowerLimbOrBoot) {
-          std.color.setHex(accentHex).lerp(_WHITE_COLOR, 0.14);
+          std.color.setHex(accentHex).lerp(new THREE.Color(0x1f2937), 0.28);
           std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.04;
-          std.roughness = 0.34;
-          std.metalness = 0.72;
+          std.emissiveIntensity = xSuitSpec ? 0.14 : 0.02;
+          std.roughness = 0.36;
+          std.metalness = 0.74;
         } else {
-          std.color.setHex(primaryHex).lerp(_WHITE_COLOR, 0.12);
+          std.color.setHex(primaryHex).lerp(new THREE.Color(0x111827), xSuitSpec ? 0.34 : 0.28);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.04 : 0.0;
-          std.roughness = xSuitSpec ? 0.38 : 0.48;
-          std.metalness = xSuitSpec ? 0.68 : 0.46;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.02 : 0.0;
+          std.roughness = xSuitSpec ? 0.42 : 0.50;
+          std.metalness = xSuitSpec ? 0.62 : 0.48;
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
-          std.color.setHex(0x0b1220);
-          std.emissive.setHex(xSuitSpec ? accentHex : 0x1e293b);
-          std.emissiveIntensity = xSuitSpec ? 0.22 : 0.04;
-          std.roughness = 0.10;
-          std.metalness = 0.92;
-          std.envMapIntensity = 1.45;
+          // Hide opaque dark visor void so the sculpted realistic tactical face shows cleanly inside the hood
+          mesh.visible = false;
+          std.transparent = true;
+          std.opacity = 0.0;
+          std.depthWrite = false;
         } else {
           // Preserve authentic high-res Soldier.glb camo/tactical textures with restrained PBR tinting
           _cTmp.setHex(primaryHex);
           const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
-          if (luma < 0.35) {
-            _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.35 - luma) * 1.85, 0, 0.68));
+          if (luma < 0.30) {
+            _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.30 - luma) * 1.45, 0, 0.52));
           }
-          _cTmp.lerp(_WHITE_COLOR, xSuitSpec ? 0.48 : hasCustomOutfit ? 0.72 : 0.88);
+          _cTmp.lerp(_WHITE_COLOR, xSuitSpec ? 0.36 : hasCustomOutfit ? 0.58 : 0.76);
           std.color.copy(_cTmp);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.03 : 0;
-          std.roughness = xSuitSpec ? 0.48 : 0.76;
-          std.metalness = xSuitSpec ? 0.46 : 0.14;
-          std.envMapIntensity = xSuitSpec ? 0.92 : 0.65;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.02 : 0;
+          std.roughness = xSuitSpec ? 0.52 : 0.78;
+          std.metalness = xSuitSpec ? 0.42 : 0.14;
+          std.envMapIntensity = xSuitSpec ? 0.72 : 0.56;
         }
       } else if (archetype === 'michelle') {
-        // Michelle.glb uses a single Ch03_Body atlas containing face, skin, hair, and outfit.
-        // Keep albedo pure white so skin tone & facial features ALWAYS stay 100% photorealistic!
         std.color.setHex(0xffffff);
         std.emissive.setHex(0x000000);
         std.emissiveIntensity = 0;
-        std.roughness = xSuitSpec ? 0.76 : 0.84;
-        std.metalness = xSuitSpec ? 0.10 : 0.04;
-        std.envMapIntensity = xSuitSpec ? 0.68 : 0.54;
+        std.roughness = xSuitSpec ? 0.80 : 0.86;
+        std.metalness = xSuitSpec ? 0.08 : 0.04;
+        std.envMapIntensity = xSuitSpec ? 0.54 : 0.46;
       }
       std.needsUpdate = true;
     }
@@ -1200,88 +1190,298 @@ function buildChestCrestGeometry(): THREE.ExtrudeGeometry {
   return geo;
 }
 
+const cachedRealisticFaceTex: { male: THREE.CanvasTexture | null; female: THREE.CanvasTexture | null } = {
+  male: null,
+  female: null,
+};
+
+function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
+  const key = isFemale ? 'female' : 'male';
+  if (cachedRealisticFaceTex[key]) return cachedRealisticFaceTex[key]!;
+
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 256);
+
+    // Clip to natural oval face silhouette so edges nest cleanly inside hood/helmet rim
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(128, 128, 92, 114, 0, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Base warm lifelike Himalayan/South Asian operator skin gradient
+    const skin = ctx.createRadialGradient(128, 112, 14, 128, 134, 126);
+    if (isFemale) {
+      skin.addColorStop(0, '#edc3a2');
+      skin.addColorStop(0.55, '#d8a07a');
+      skin.addColorStop(1, '#8c5a3e');
+    } else {
+      skin.addColorStop(0, '#dfaa83');
+      skin.addColorStop(0.52, '#c68961');
+      skin.addColorStop(1, '#784a31');
+    }
+    ctx.fillStyle = skin;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Soft forehead shadow under helmet/hood rim
+    const browShadow = ctx.createLinearGradient(0, 12, 0, 76);
+    browShadow.addColorStop(0, 'rgba(18, 12, 10, 0.72)');
+    browShadow.addColorStop(1, 'rgba(18, 12, 10, 0.0)');
+    ctx.fillStyle = browShadow;
+    ctx.fillRect(0, 0, 256, 86);
+
+    // Cheekbone warmth & temple/jaw depth shading
+    for (const s of [-1, 1]) {
+      const cheek = ctx.createRadialGradient(128 + s * 44, 142, 4, 128 + s * 44, 142, 34);
+      cheek.addColorStop(0, isFemale ? 'rgba(205, 112, 102, 0.28)' : 'rgba(185, 102, 82, 0.18)');
+      cheek.addColorStop(1, 'rgba(185, 102, 82, 0)');
+      ctx.fillStyle = cheek;
+      ctx.fillRect(0, 0, 256, 256);
+
+      const temple = ctx.createRadialGradient(128 + s * 86, 128, 10, 128 + s * 86, 128, 62);
+      temple.addColorStop(0, 'rgba(26, 15, 10, 0.56)');
+      temple.addColorStop(1, 'rgba(26, 15, 10, 0)');
+      ctx.fillStyle = temple;
+      ctx.fillRect(0, 0, 256, 256);
+    }
+
+    // Defined sculpted beard stubble / jaw shadow for male commando realism
+    if (!isFemale) {
+      const jaw = ctx.createRadialGradient(128, 198, 22, 128, 198, 76);
+      jaw.addColorStop(0, 'rgba(34, 24, 18, 0.42)');
+      jaw.addColorStop(0.65, 'rgba(34, 24, 18, 0.26)');
+      jaw.addColorStop(1, 'rgba(34, 24, 18, 0)');
+      ctx.fillStyle = jaw;
+      ctx.fillRect(36, 148, 184, 104);
+      // Subtle micro-stubble texture dots
+      let seed = 4219;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      ctx.fillStyle = 'rgba(28, 20, 15, 0.36)';
+      for (let i = 0; i < 420; i++) {
+        const px = 70 + rand() * 116;
+        const py = 170 + rand() * 68;
+        const dx = (px - 128) / 60;
+        const dy = (py - 196) / 42;
+        if (dx * dx + dy * dy < 1.0 && !(py > 176 && py < 194 && Math.abs(px - 128) < 22)) {
+          ctx.fillRect(px, py, 1.5, 1.5);
+        }
+      }
+    }
+
+    // Subtle upper eye-socket AO
+    for (const s of [-1, 1]) {
+      const ex = 128 + s * 36;
+      const ey = 108;
+      const socket = ctx.createRadialGradient(ex, ey - 3, 4, ex, ey, 28);
+      socket.addColorStop(0, 'rgba(42, 22, 14, 0.38)');
+      socket.addColorStop(1, 'rgba(42, 22, 14, 0)');
+      ctx.fillStyle = socket;
+      ctx.fillRect(ex - 30, ey - 30, 60, 60);
+    }
+
+    // Furrowed realistic eyebrows
+    for (const s of [-1, 1]) {
+      ctx.save();
+      ctx.strokeStyle = '#1f1510';
+      ctx.lineWidth = isFemale ? 6.5 : 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(128 + s * 16, 94 + (isFemale ? -1 : 2));
+      ctx.quadraticCurveTo(128 + s * 38, 86, 128 + s * 58, 93);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp expressive realistic eyes (sclera, dark brown iris, pupil, specular catchlight, lash line)
+    for (const s of [-1, 1]) {
+      const ex = 128 + s * 36;
+      const ey = 110;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 16, isFemale ? 9.5 : 8.5, s * -0.06, 0, Math.PI * 2);
+      ctx.fillStyle = '#edeae4';
+      ctx.fill();
+      ctx.clip();
+
+      // Iris
+      const iris = ctx.createRadialGradient(ex, ey, 1, ex, ey, 8.2);
+      iris.addColorStop(0, '#120b07');
+      iris.addColorStop(0.5, '#3b2314');
+      iris.addColorStop(1, '#1c1009');
+      ctx.fillStyle = iris;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 7.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pupil + catchlight
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.arc(ex - 2.6, ey - 2.5, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Upper eyelid crease & dark lashes
+      ctx.strokeStyle = '#18100c';
+      ctx.lineWidth = isFemale ? 3.8 : 3.2;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 16.5, isFemale ? 9.6 : 8.5, s * -0.06, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.stroke();
+    }
+
+    // Sculpted nose bridge highlight, side shadows, tip & nostrils
+    const noseGrad = ctx.createLinearGradient(112, 108, 144, 108);
+    noseGrad.addColorStop(0, 'rgba(65,36,20,0.34)');
+    noseGrad.addColorStop(0.45, 'rgba(255,232,210,0.22)');
+    noseGrad.addColorStop(0.55, 'rgba(255,232,210,0.16)');
+    noseGrad.addColorStop(1, 'rgba(65,36,20,0.34)');
+    ctx.fillStyle = noseGrad;
+    ctx.beginPath();
+    ctx.moveTo(114, 106);
+    ctx.lineTo(142, 106);
+    ctx.lineTo(147, 152);
+    ctx.lineTo(109, 152);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,228,205,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(128, 146, 8, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const s of [-1, 1]) {
+      ctx.fillStyle = 'rgba(32, 16, 10, 0.72)';
+      ctx.beginPath();
+      ctx.ellipse(128 + s * 10, 153, 5.2, 3.0, s * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Realistic determined lips & chin highlight
+    ctx.fillStyle = isFemale ? '#b35c56' : '#8f5547';
+    ctx.beginPath();
+    ctx.moveTo(104, 180);
+    ctx.quadraticCurveTo(120, 173, 128, 176);
+    ctx.quadraticCurveTo(136, 173, 152, 180);
+    ctx.quadraticCurveTo(128, 193, 104, 180);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(32,14,10,0.68)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(104, 180);
+    ctx.quadraticCurveTo(128, 183, 152, 180);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,224,200,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(128, 206, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedRealisticFaceTex[key] = tex;
+  return tex;
+}
+
 function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const headMount = new THREE.Group();
   const spineMount = new THREE.Group();
   const pbrMaps = getSharedArmorPbrMaps();
 
   const crownGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xc29132,
-    emissive: 0x78350f,
-    emissiveIntensity: 0.10,
-    roughness: 0.24,
-    metalness: 0.94,
+    color: 0xa67c2a,
+    emissive: 0x5c2b0a,
+    emissiveIntensity: 0.06,
+    roughness: 0.32,
+    metalness: 0.88,
     bumpMap: pbrMaps.brushedBump,
-    bumpScale: 0.009,
-    envMapIntensity: 1.25,
+    bumpScale: 0.011,
+    envMapIntensity: 0.72,
   });
   const topiBandMat = new THREE.MeshStandardMaterial({
     map: pbrMaps.pahadiBandMap,
     color: 0xffffff,
-    roughness: 0.82,
-    metalness: 0.05,
+    roughness: 0.84,
+    metalness: 0.04,
   });
   const topiCrownMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.88,
+    color: 0x2a3340,
+    roughness: 0.90,
     metalness: 0.04,
     bumpMap: pbrMaps.carbonBump,
     bumpScale: 0.006,
   });
   const armorMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    emissive: 0x0f172a,
-    emissiveIntensity: 0.05,
-    roughness: 0.42,
-    metalness: 0.56,
+    color: 0x161f2e,
+    emissive: 0x0a0f1c,
+    emissiveIntensity: 0.03,
+    roughness: 0.46,
+    metalness: 0.58,
     bumpMap: pbrMaps.carbonBump,
-    bumpScale: 0.016,
+    bumpScale: 0.018,
     roughnessMap: pbrMaps.carbonRoughness,
-    envMapIntensity: 0.65,
+    envMapIntensity: 0.52,
   });
   const armorTrimMat = new THREE.MeshStandardMaterial({
-    color: 0xc28f34,
-    emissive: 0x7c4a08,
-    emissiveIntensity: 0.14,
-    roughness: 0.34,
-    metalness: 0.68,
+    color: 0x9e7122,
+    emissive: 0x5e3406,
+    emissiveIntensity: 0.08,
+    roughness: 0.36,
+    metalness: 0.72,
     bumpMap: pbrMaps.brushedBump,
-    bumpScale: 0.008,
-    envMapIntensity: 0.68,
+    bumpScale: 0.010,
+    envMapIntensity: 0.56,
     side: THREE.DoubleSide,
   });
   const wingEdgeMat = new THREE.MeshStandardMaterial({
-    color: 0xd4a44a,
-    emissive: 0x92400e,
-    emissiveIntensity: 0.18,
-    roughness: 0.34,
-    metalness: 0.52,
-    envMapIntensity: 0.62,
+    color: 0xb08230,
+    emissive: 0x6e320a,
+    emissiveIntensity: 0.10,
+    roughness: 0.38,
+    metalness: 0.56,
+    envMapIntensity: 0.48,
     side: THREE.DoubleSide,
   });
   const flameMat = new THREE.MeshStandardMaterial({
     map: pbrMaps.flameMantleMap,
     color: 0xffffff,
-    emissive: 0xd9480f,
+    emissive: 0xb8380b,
     emissiveMap: pbrMaps.flameMantleMap,
-    emissiveIntensity: 0.36,
-    roughness: 0.44,
-    metalness: 0.10,
-    envMapIntensity: 0.45,
+    emissiveIntensity: 0.28,
+    roughness: 0.48,
+    metalness: 0.08,
+    envMapIntensity: 0.38,
     side: THREE.DoubleSide,
   });
   const flameBronzeMat = new THREE.MeshStandardMaterial({
-    color: 0x9a6b28,
-    emissive: 0x5c2808,
-    emissiveIntensity: 0.14,
-    roughness: 0.36,
-    metalness: 0.66,
+    color: 0x7c531e,
+    emissive: 0x421c06,
+    emissiveIntensity: 0.08,
+    roughness: 0.38,
+    metalness: 0.68,
     bumpMap: pbrMaps.brushedBump,
-    bumpScale: 0.012,
-    envMapIntensity: 0.62,
+    bumpScale: 0.014,
+    envMapIntensity: 0.52,
     side: THREE.DoubleSide,
   });
-  const facePhotoMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
+  const facePhotoMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.62,
+    metalness: 0.04,
+    envMapIntensity: 0.34,
+    transparent: true,
+    alphaTest: 0.15,
+  });
 
   // 1. Refined Metallic Filigree Halo Crown (sleek, razor-tapered rays — not toy cones!)
   const haloCrownGrp = new THREE.Group();
@@ -1334,10 +1534,13 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   topiLip.position.set(0, 0.146, -0.004);
   pahadiCrownGrp.add(topiCrown, topiBand, topiRim, topiLip);
 
-  // 3. Optional Uploaded Player Face Photo Projection
+  // 3. Sculpted Lifelike Human Tactical Face (or Uploaded Player Face Photo) inside helmet/hood opening
   const faceGroup = new THREE.Group();
-  const facePhotoDisc = new THREE.Mesh(new THREE.CircleGeometry(0.068, 24), facePhotoMat);
-  facePhotoDisc.position.set(0, 0.022, 0.112);
+  const faceGeo = new THREE.SphereGeometry(0.068, 24, 20, -Math.PI * 0.42, Math.PI * 0.84, Math.PI * 0.18, Math.PI * 0.68);
+  faceGeo.rotateY(Math.PI / 2); // +PI/2 points SphereGeometry phi=0 dome straight forward along +Z!
+  const facePhotoDisc = new THREE.Mesh(faceGeo, facePhotoMat);
+  facePhotoDisc.scale.set(0.76, 0.94, 0.42);
+  facePhotoDisc.position.set(0, 0.104, 0.118);
   facePhotoDisc.visible = false;
   faceGroup.add(facePhotoDisc);
   headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, faceGroup);
@@ -1534,12 +1737,12 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
           ? XSUIT_CATALOG.find((x) => x.id === eq.xsuit)
           : undefined;
 
-      crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex).lerp(new THREE.Color(0x6b4710), 0.34);
-      crownGoldMat.emissive.setHex(xSpec ? xSpec.auraHex : spec.accentHex);
-      crownGoldMat.emissiveIntensity = 0.14;
-      crownGoldMat.roughness = 0.36;
-      crownGoldMat.metalness = 0.68;
-      crownGoldMat.envMapIntensity = 0.64;
+      crownGoldMat.color.setHex(xSpec ? xSpec.accentHex : spec.accentHex).lerp(new THREE.Color(0x523107), 0.42);
+      crownGoldMat.emissive.setHex(0x000000);
+      crownGoldMat.emissiveIntensity = 0.0;
+      crownGoldMat.roughness = 0.30;
+      crownGoldMat.metalness = 0.84;
+      crownGoldMat.envMapIntensity = 0.88;
 
       // Fit armor plates/pauldrons/brooch cleanly onto each rig's torso below the chin
       if (archetype === 'michelle') {
@@ -1553,21 +1756,30 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         xSuitGroup.scale.set(1, 1, 1);
       }
 
-      // Keep sculpted GLB faces & bodies clean; only overlay photo disc when player uploaded one
-      const hasPhoto = Boolean(faceDataUrl);
-      faceGroup.visible = hasPhoto;
-      facePhotoDisc.position.set(0, archetype === 'soldier' ? 0.105 : 0.085, archetype === 'soldier' ? 0.132 : 0.112);
+      // Render crisp lifelike tactical human face inside helmet hood (or player's uploaded face photo)
+      const isHumanGlb = archetype === 'soldier' || archetype === 'xbot' || !archetype;
+      faceGroup.visible = Boolean(faceDataUrl) || isHumanGlb;
+      if (archetype === 'soldier') {
+        facePhotoDisc.position.set(0, 0.104, 0.118);
+        facePhotoDisc.scale.set(0.76, 0.94, 0.42);
+      } else if (archetype === 'xbot') {
+        facePhotoDisc.position.set(0, 0.080, 0.084);
+        facePhotoDisc.scale.set(0.78, 0.96, 0.48);
+      } else {
+        facePhotoDisc.position.set(0, 0.080, 0.082);
+        facePhotoDisc.scale.set(0.78, 0.94, 0.48);
+      }
 
-      if (faceDataUrl !== lastFaceDataUrl) {
+      if (faceDataUrl !== lastFaceDataUrl || !facePhotoMat.map) {
         lastFaceDataUrl = faceDataUrl;
         if (!faceDataUrl) {
-          facePhotoDisc.visible = false;
-          facePhotoMat.map = null;
-          facePhotoMat.needsUpdate = true;
           if (activeFaceTex) {
             activeFaceTex.dispose();
             activeFaceTex = null;
           }
+          facePhotoMat.map = getDefaultRealisticFaceTexture(archetype === 'xbot');
+          facePhotoMat.needsUpdate = true;
+          facePhotoDisc.visible = isHumanGlb;
         } else {
           loadFaceCanvasTexture(faceDataUrl)
             .then((tex) => {
@@ -1598,15 +1810,24 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         flameMantleGrp.visible = isIgnis;
         wingLeftPivot.visible = !isIgnis;
         wingRightPivot.visible = !isIgnis;
-        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b1120), isIgnis ? 0.58 : 0.48);
-        armorMat.emissive.setHex(xSpec.secondaryHex);
-        armorMat.emissiveIntensity = 0.04;
-        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x6e470c), 0.36);
-        armorTrimMat.emissive.setHex(xSpec.auraHex);
-        armorTrimMat.emissiveIntensity = 0.10 + Math.max(0, xSuitLevel - 1) * 0.025;
-        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x1e293b), 0.28);
-        wingEdgeMat.emissive.setHex(xSpec.auraHex);
-        wingEdgeMat.emissiveIntensity = 0.10 + Math.max(0, xSuitLevel - 1) * 0.025;
+        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b121c), isIgnis ? 0.56 : 0.48);
+        armorMat.emissive.setHex(0x000000);
+        armorMat.emissiveIntensity = 0.0;
+        armorMat.roughness = 0.38;
+        armorMat.metalness = 0.66;
+        armorMat.envMapIntensity = 0.78;
+        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x4f2f06), 0.38);
+        armorTrimMat.emissive.setHex(0x000000);
+        armorTrimMat.emissiveIntensity = 0.0;
+        armorTrimMat.roughness = 0.28;
+        armorTrimMat.metalness = 0.84;
+        armorTrimMat.envMapIntensity = 0.86;
+        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x3f2608), 0.44);
+        wingEdgeMat.emissive.setHex(0x000000);
+        wingEdgeMat.emissiveIntensity = 0.0;
+        wingEdgeMat.roughness = 0.32;
+        wingEdgeMat.metalness = 0.78;
+        wingEdgeMat.envMapIntensity = 0.80;
         const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.09;
         wingLeftPivot.scale.setScalar(wingScale);
         wingRightPivot.scale.setScalar(wingScale);
@@ -2246,23 +2467,31 @@ function applyBoneEmoteAndWeaponPose(
     return;
   }
 
-  // Two-handed Weapon Grip Pose in root (+Z front) space — works identically for all GLBs
+  // Two-handed Weapon Grip Pose in root (+Z front) space — exact spacing matched to AR pistol grip & handguard
   if (opts.lobbyStance) {
-    // BGMI Tactical Diagonal Chest-Ready Hold: right hand tight on pistol grip, left hand forward cradling handguard
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.18, -0.58, 0.72, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.44, 0.14, 0.78, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.14, -0.46, 0.84, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.52, -0.02, 0.80, 0.94);
+    // BGMI Tactical Ready Hold: right hand firmly seated on pistol grip, left elbow forward cradling handguard cleanly
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.24, -0.66, 0.44, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.16, 0.14, 0.92, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.18, -0.58, 0.72, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.54, 0.10, 0.78, 0.96);
   } else {
-    // Combat Forward Aim Hold: Right shoulder & hand high aiming +Z forward, Left hand forward on handguard
+    // Combat Forward Aim Hold: Right shoulder & hand aiming +Z forward, Left hand tucked forward under handguard
     const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
     tiltSpineInRootSpace(root, bones.spine, -recoilLift * 0.25, 0, 0);
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.14, -0.24 + recoilLift * 0.35, 0.96, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.10, 0.20 + recoilLift * 0.25, 0.97, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.18, -0.34 + recoilLift * 0.2, 0.92, 0.94);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.32, 0.26 + recoilLift * 0.2, 0.91, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.14, -0.32 + recoilLift * 0.35, 0.92, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.08, 0.22 + recoilLift * 0.25, 0.96, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.38 + recoilLift * 0.2, 0.88, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.36, 0.24 + recoilLift * 0.2, 0.89, 0.96);
   }
 }
+
+// Local grip anchor matching createWeaponVisualBundle pistolGrip (0, -0.042, -0.096)
+const _WEAPON_GRIP_LOCAL = new THREE.Vector3(0, -0.042, -0.096);
+const _gripOffsetWorld = new THREE.Vector3();
+const _basisRight = new THREE.Vector3();
+const _basisUp = new THREE.Vector3();
+const _basisMat = new THREE.Matrix4();
+const _worldUpVec = new THREE.Vector3(0, 1, 0);
 
 function updateWeaponGripTransform(
   root: THREE.Object3D,
@@ -2279,53 +2508,122 @@ function updateWeaponGripTransform(
     peekLean?: number;
   }
 ): void {
-  if (bones.rightHand) {
+  const hasRight = Boolean(bones.rightHand);
+  if (hasRight && bones.rightHand) {
     bones.rightHand.updateWorldMatrix(true, false);
     bones.rightHand.getWorldPosition(_handRightRoot);
     root.worldToLocal(_handRightRoot);
-    weaponGroup.position.copy(_handRightRoot);
-    weaponGroup.position.y += (opts.lobbyStance ? 0.05 : 0.03) + (opts.drawDrop ?? 0);
-    weaponGroup.position.z += (opts.lobbyStance ? 0.02 : 0) + (opts.recoilZ ?? 0);
   } else {
-    const yOff = opts.posture === 'prone' ? 0.36 : opts.posture === 'crouch' ? 0.92 : 1.28;
-    weaponGroup.position.set(-0.14 - (opts.peekLean ?? 0) * 0.12, yOff + (opts.drawDrop ?? 0), 0.36 + (opts.recoilZ ?? 0));
+    const yOff = opts.posture === 'prone' ? 0.36 : opts.posture === 'crouch' ? 0.92 : 1.24;
+    _handRightRoot.set(-0.18 - (opts.peekLean ?? 0) * 0.12, yOff, 0.28);
   }
 
   if (opts.lobbyStance) {
-    // Diagonal BGMI hero rifle hold: grip locked at rightHand, barrel angled across chest & down-forward to leftHand
-    if (bones.rightHand && bones.leftHand) {
+    // Lock barrel direction along rightHand -> leftHand with clean natural cross-body tilt
+    if (hasRight && bones.leftHand) {
       bones.leftHand.updateWorldMatrix(true, false);
       bones.leftHand.getWorldPosition(_handLeftRoot);
       root.worldToLocal(_handLeftRoot);
       _aimDirRoot.subVectors(_handLeftRoot, _handRightRoot);
-      // Preserve real cross-chest diagonal from right hand toward left hand while angling gently downward/forward
-      _aimDirRoot.x = Math.max(0.24, Math.abs(_aimDirRoot.x) * 0.92 + 0.14);
-      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y - 0.12, -0.34, -0.06);
-      _aimDirRoot.z = THREE.MathUtils.clamp(_aimDirRoot.z + 0.08, 0.18, 0.42);
-      if (_aimDirRoot.lengthSq() > 1e-4) {
-        _aimDirRoot.normalize();
-        _tmpQuat.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
-        weaponGroup.quaternion.copy(_tmpQuat);
-        // Shift weapon slightly forward along barrel axis so pistol grip sits snugly inside right palm
-        weaponGroup.position.addScaledVector(_aimDirRoot, 0.11);
-        if (opts.drawTilt) {
-          weaponGroup.rotateZ(opts.drawTilt);
-        }
-        return;
-      }
+      // Natural hero diagonal: forward & slightly across chest toward screen-right so barrel never covers face
+      _aimDirRoot.x = THREE.MathUtils.clamp(_aimDirRoot.x, 0.22, 0.42);
+      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y - 0.06, -0.26, -0.08);
+      _aimDirRoot.z = THREE.MathUtils.clamp(_aimDirRoot.z, 0.16, 0.36);
+      if (_aimDirRoot.lengthSq() < 1e-4) _aimDirRoot.set(0.76, -0.22, 0.61);
+      _aimDirRoot.normalize();
+    } else {
+      _aimDirRoot.set(0.76, -0.22, 0.61).normalize();
     }
-    _aimDirRoot.set(0.84, -0.26, 0.48).normalize();
-    weaponGroup.quaternion.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
-    weaponGroup.position.addScaledVector(_aimDirRoot, 0.11);
-    if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
   } else {
-    // Combat stance: barrel ALWAYS aims straight ahead along +Z toward target crosshair
     const pitchLift = (opts.recoilPitch ?? 0) - opts.shootBlend * 0.055;
     _aimDirRoot.set(0, Math.sin(pitchLift), Math.cos(pitchLift)).normalize();
-    _weaponTargetPos.copy(weaponGroup.position).add(_aimDirRoot);
-    weaponGroup.quaternion.setFromUnitVectors(_tmpAxisZ, _aimDirRoot);
-    if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
   }
+
+  // Orthonormal upright basis keeps gun magazine ALWAYS pointing cleanly down & sight UP
+  _basisRight.crossVectors(_worldUpVec, _aimDirRoot).normalize();
+  if (_basisRight.lengthSq() < 1e-4) _basisRight.set(1, 0, 0);
+  _basisUp.crossVectors(_aimDirRoot, _basisRight).normalize();
+  _basisMat.makeBasis(_basisRight, _basisUp, _aimDirRoot);
+  weaponGroup.quaternion.setFromRotationMatrix(_basisMat);
+  if (opts.drawTilt) weaponGroup.rotateZ(opts.drawTilt);
+
+  // Anchor weapon origin so pistolGrip local point lands EXACTLY inside the right palm!
+  _gripOffsetWorld.copy(_WEAPON_GRIP_LOCAL).applyQuaternion(weaponGroup.quaternion);
+  weaponGroup.position.copy(_handRightRoot).sub(_gripOffsetWorld);
+  weaponGroup.position.y += opts.drawDrop ?? 0;
+  weaponGroup.position.z += opts.recoilZ ?? 0;
+}
+
+let cachedPetFurBump: THREE.CanvasTexture | null = null;
+function getPetFurBumpTexture(): THREE.CanvasTexture {
+  if (cachedPetFurBump) return cachedPetFurBump;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 128, 128);
+    let seed = 918273;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 640; i++) {
+      const x = rand() * 128;
+      const y = rand() * 128;
+      const len = 5 + rand() * 8;
+      const light = rand() > 0.48;
+      ctx.strokeStyle = light ? 'rgba(215,215,215,0.28)' : 'rgba(35,35,35,0.32)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 2.2, y + len);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.userData.shared = true;
+  cachedPetFurBump = tex;
+  return tex;
+}
+
+/**
+ * Averages vertex normals across vertices sharing the same quantized 3D position
+ * while preserving vertex order, indices, and SkinnedMesh skinIndex/skinWeight data.
+ */
+function smoothSharedPositionNormals(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position');
+  if (!pos) return;
+  geo.computeVertexNormals();
+  const norm = geo.getAttribute('normal');
+  if (!norm) return;
+
+  const sums = new Map<string, [number, number, number]>();
+  const quant = 1000;
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * quant)},${Math.round(pos.getY(i) * quant)},${Math.round(pos.getZ(i) * quant)}`;
+    const acc = sums.get(k);
+    if (acc) {
+      acc[0] += norm.getX(i);
+      acc[1] += norm.getY(i);
+      acc[2] += norm.getZ(i);
+    } else {
+      sums.set(k, [norm.getX(i), norm.getY(i), norm.getZ(i)]);
+    }
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * quant)},${Math.round(pos.getY(i) * quant)},${Math.round(pos.getZ(i) * quant)}`;
+    const acc = sums.get(k);
+    if (!acc) continue;
+    const len = Math.hypot(acc[0], acc[1], acc[2]) || 1;
+    norm.setXYZ(i, acc[0] / len, acc[1] / len, acc[2] / len);
+  }
+  norm.needsUpdate = true;
 }
 
 export class GlbPetAnimator {
@@ -2411,13 +2709,20 @@ export class GlbPetAnimator {
     this.model.position.z -= center.z;
     this.model.position.y -= scaledBox.min.y;
 
+    const furBump = getPetFurBumpTexture();
     this.model.traverse((obj) => {
       obj.frustumCulled = false;
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
-        if (!mesh.geometry.attributes.normal) {
+        if (this.archetype === 'fox' && mesh.geometry && !mesh.geometry.userData?.smoothedNormals) {
+          // Clone geometry once before smoothing normals so shared GLB buffer stays clean
+          const clonedGeo = mesh.geometry.clone();
+          smoothSharedPositionNormals(clonedGeo);
+          clonedGeo.userData = { ...clonedGeo.userData, smoothedNormals: true };
+          mesh.geometry = clonedGeo;
+        } else if (!mesh.geometry.attributes.normal) {
           mesh.geometry.computeVertexNormals();
         }
         const orig = mesh.material;
@@ -2426,20 +2731,27 @@ export class GlbPetAnimator {
           for (const m of cloned) {
             if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const std = m as THREE.MeshStandardMaterial;
-              std.envMapIntensity = Math.max(std.envMapIntensity ?? 1, 1.15);
               const lum = 0.299 * std.color.r + 0.587 * std.color.g + 0.114 * std.color.b;
               const isFeatureMat = /eye|pupil|iris|beak|bill|mouth|nose|visor|hoof|black|dark|claw|mane|tail/i.test(std.name);
               if (this.archetype === 'robot') {
-                std.roughness = isFeatureMat ? 0.14 : 0.34;
-                std.metalness = isFeatureMat ? 0.45 : 0.72;
+                std.roughness = isFeatureMat ? 0.14 : 0.36;
+                std.metalness = isFeatureMat ? 0.48 : 0.74;
+                std.envMapIntensity = 0.92;
               } else if (this.archetype === 'horse') {
-                std.roughness = isFeatureMat ? 0.42 : 0.68;
-                std.metalness = 0.06;
+                std.roughness = isFeatureMat ? 0.48 : 0.84;
+                std.metalness = 0.03;
+                std.bumpMap = furBump;
+                std.bumpScale = 0.012;
+                std.envMapIntensity = 0.42;
               } else {
-                std.roughness = isFeatureMat ? 0.28 : 0.62;
-                std.metalness = 0.08;
+                // Smooth warm fur coat with subtle sheen so dark/russet pelts stay readable, never pure black!
+                std.roughness = isFeatureMat ? 0.36 : 0.72;
+                std.metalness = isFeatureMat ? 0.08 : 0.06;
+                std.bumpMap = isFeatureMat ? null : furBump;
+                std.bumpScale = isFeatureMat ? 0 : 0.016;
+                std.envMapIntensity = isFeatureMat ? 0.72 : 0.78;
               }
-              if (!isFeatureMat && lum >= 0.12) {
+              if (!isFeatureMat && lum >= 0.08) {
                 this.bodyMaterials.push(std);
               }
             }
@@ -2471,9 +2783,25 @@ export class GlbPetAnimator {
   public setVariant(variantId: PetVariantId): void {
     const spec = PET_CATALOG.find((p) => p.id === this.petId) ?? PET_CATALOG[0];
     const v = spec.variants.find((item) => item.id === variantId) ?? spec.variants[0];
-    const blend =
-      this.archetype === 'robot' ? 0.12 : this.archetype === 'parrot' || this.archetype === 'flamingo' ? 0.16 : 0.18;
-    _cTmp.setHex(v.bodyHex).lerp(_WHITE_COLOR, blend);
+    const hasEmbeddedTex = this.bodyMaterials.some((m) => Boolean(m.map));
+    if (this.archetype === 'robot') {
+      _cTmp.setHex(v.bodyHex);
+    } else if (hasEmbeddedTex) {
+      // Preserve Fox.glb / Bird GLB original painted face, dark eyes, nose, white cheeks & tail tip!
+      _cTmp.setHex(v.bodyHex);
+      const lum = 0.299 * _cTmp.r + 0.587 * _cTmp.g + 0.114 * _cTmp.b;
+      if (this.archetype === 'fox' || lum < 0.26) {
+        _cTmp.setHex(0xffffff);
+      } else {
+        _cTmp.lerp(_WHITE_COLOR, 0.62);
+      }
+    } else {
+      _cTmp.setHex(v.bodyHex);
+      const lum = 0.299 * _cTmp.r + 0.587 * _cTmp.g + 0.114 * _cTmp.b;
+      if (lum < 0.22) {
+        _cTmp.lerp(new THREE.Color(0xc27b48), 0.58);
+      }
+    }
     for (const mat of this.bodyMaterials) {
       mat.color.copy(_cTmp);
       mat.needsUpdate = true;

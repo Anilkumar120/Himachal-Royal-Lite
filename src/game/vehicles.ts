@@ -37,6 +37,181 @@ export interface VehicleRig {
   }) => void;
 }
 
+interface VehiclePbrMaps {
+  carbonMap: THREE.CanvasTexture;
+  carbonBump: THREE.CanvasTexture;
+  tireTreadBump: THREE.CanvasTexture;
+  leatherBump: THREE.CanvasTexture;
+  brushedAlloyBump: THREE.CanvasTexture;
+  paintFlakeBump: THREE.CanvasTexture;
+}
+
+let cachedVehiclePbrMaps: VehiclePbrMaps | null = null;
+function getSharedVehiclePbrMaps(): VehiclePbrMaps {
+  if (cachedVehiclePbrMaps) return cachedVehiclePbrMaps;
+
+  // 1. Diagonal 2x2 twill carbon-fiber weave (map + bump)
+  const cfSize = 128;
+  const cfCanvas = document.createElement('canvas');
+  cfCanvas.width = cfSize;
+  cfCanvas.height = cfSize;
+  const cfCtx = cfCanvas.getContext('2d');
+  const cfBumpCanvas = document.createElement('canvas');
+  cfBumpCanvas.width = cfSize;
+  cfBumpCanvas.height = cfSize;
+  const cfbCtx = cfBumpCanvas.getContext('2d');
+  if (cfCtx && cfbCtx) {
+    cfCtx.fillStyle = '#0f131a';
+    cfCtx.fillRect(0, 0, cfSize, cfSize);
+    cfbCtx.fillStyle = '#606060';
+    cfbCtx.fillRect(0, 0, cfSize, cfSize);
+    const cell = 8;
+    for (let y = 0; y < cfSize; y += cell) {
+      for (let x = 0; x < cfSize; x += cell) {
+        const phase = ((x / cell) + (y / cell)) % 4;
+        const bright = phase < 2;
+        cfCtx.fillStyle = bright ? '#232936' : '#12161f';
+        cfCtx.fillRect(x, y, cell, cell);
+        cfCtx.fillStyle = bright ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.22)';
+        cfCtx.fillRect(x + (bright ? 1 : 0), y + (bright ? 0 : 1), cell - 2, cell - 2);
+        cfbCtx.fillStyle = bright ? '#c8c8c8' : '#3a3a3a';
+        cfbCtx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+      }
+    }
+  }
+  const carbonMap = new THREE.CanvasTexture(cfCanvas);
+  carbonMap.wrapS = THREE.RepeatWrapping;
+  carbonMap.wrapT = THREE.RepeatWrapping;
+  carbonMap.repeat.set(4, 4);
+  carbonMap.colorSpace = THREE.SRGBColorSpace;
+  carbonMap.userData.shared = true;
+
+  const carbonBump = new THREE.CanvasTexture(cfBumpCanvas);
+  carbonBump.wrapS = THREE.RepeatWrapping;
+  carbonBump.wrapT = THREE.RepeatWrapping;
+  carbonBump.repeat.set(4, 4);
+  carbonBump.colorSpace = THREE.NoColorSpace;
+  carbonBump.userData.shared = true;
+
+  // 2. Radial rubber tire tread bump (circumferential channels + diagonal sipes)
+  const trCanvas = document.createElement('canvas');
+  trCanvas.width = 256;
+  trCanvas.height = 128;
+  const trCtx = trCanvas.getContext('2d');
+  if (trCtx) {
+    trCtx.fillStyle = '#9a9a9a';
+    trCtx.fillRect(0, 0, 256, 128);
+    // 3 deep circumferential water grooves
+    trCtx.fillStyle = '#181818';
+    for (const gy of [30, 62, 94]) {
+      trCtx.fillRect(0, gy, 256, 6);
+    }
+    // Angled tread sipes
+    trCtx.strokeStyle = '#262626';
+    trCtx.lineWidth = 4;
+    for (let x = 0; x < 256; x += 16) {
+      trCtx.beginPath();
+      trCtx.moveTo(x, 0);
+      trCtx.lineTo(x + 10, 28);
+      trCtx.moveTo(x + 6, 36);
+      trCtx.lineTo(x - 4, 60);
+      trCtx.moveTo(x + 2, 68);
+      trCtx.lineTo(x + 12, 92);
+      trCtx.moveTo(x + 8, 100);
+      trCtx.lineTo(x - 2, 128);
+      trCtx.stroke();
+    }
+  }
+  const tireTreadBump = new THREE.CanvasTexture(trCanvas);
+  tireTreadBump.wrapS = THREE.RepeatWrapping;
+  tireTreadBump.wrapT = THREE.RepeatWrapping;
+  tireTreadBump.repeat.set(3, 1);
+  tireTreadBump.colorSpace = THREE.NoColorSpace;
+  tireTreadBump.userData.shared = true;
+
+  // 3. Perforated leather / Alcantara micro-grain bump
+  const lCanvas = document.createElement('canvas');
+  lCanvas.width = 128;
+  lCanvas.height = 128;
+  const lCtx = lCanvas.getContext('2d');
+  if (lCtx) {
+    lCtx.fillStyle = '#909090';
+    lCtx.fillRect(0, 0, 128, 128);
+    for (let y = 4; y < 128; y += 8) {
+      for (let x = 4; x < 128; x += 8) {
+        lCtx.fillStyle = '#404040';
+        lCtx.fillRect(x + ((y / 8) % 2) * 4 - 1, y - 1, 2, 2);
+      }
+    }
+  }
+  const leatherBump = new THREE.CanvasTexture(lCanvas);
+  leatherBump.wrapS = THREE.RepeatWrapping;
+  leatherBump.wrapT = THREE.RepeatWrapping;
+  leatherBump.repeat.set(3, 3);
+  leatherBump.colorSpace = THREE.NoColorSpace;
+  leatherBump.userData.shared = true;
+
+  // 4. Brushed CNC alloy micro-grain bump
+  const baCanvas = document.createElement('canvas');
+  baCanvas.width = 128;
+  baCanvas.height = 128;
+  const baCtx = baCanvas.getContext('2d');
+  if (baCtx) {
+    baCtx.fillStyle = '#808080';
+    baCtx.fillRect(0, 0, 128, 128);
+    for (let y = 0; y < 128; y++) {
+      const v = 108 + ((y * 37) % 44);
+      baCtx.fillStyle = `rgb(${v},${v},${v})`;
+      baCtx.fillRect(0, y, 128, 1);
+    }
+  }
+  const brushedAlloyBump = new THREE.CanvasTexture(baCanvas);
+  brushedAlloyBump.wrapS = THREE.RepeatWrapping;
+  brushedAlloyBump.wrapT = THREE.RepeatWrapping;
+  brushedAlloyBump.repeat.set(2, 2);
+  brushedAlloyBump.colorSpace = THREE.NoColorSpace;
+  brushedAlloyBump.userData.shared = true;
+
+  // 5. Ultra-fine metallic flake micro-bump for clearcoat car paint
+  const pfCanvas = document.createElement('canvas');
+  pfCanvas.width = 128;
+  pfCanvas.height = 128;
+  const pfCtx = pfCanvas.getContext('2d');
+  if (pfCtx) {
+    const img = pfCtx.createImageData(128, 128);
+    let seed = 88421;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 128 * 128; i++) {
+      const g = Math.round(118 + rand() * 20);
+      const o = i * 4;
+      img.data[o] = g;
+      img.data[o + 1] = g;
+      img.data[o + 2] = g;
+      img.data[o + 3] = 255;
+    }
+    pfCtx.putImageData(img, 0, 0);
+  }
+  const paintFlakeBump = new THREE.CanvasTexture(pfCanvas);
+  paintFlakeBump.wrapS = THREE.RepeatWrapping;
+  paintFlakeBump.wrapT = THREE.RepeatWrapping;
+  paintFlakeBump.repeat.set(6, 6);
+  paintFlakeBump.colorSpace = THREE.NoColorSpace;
+  paintFlakeBump.userData.shared = true;
+
+  cachedVehiclePbrMaps = {
+    carbonMap,
+    carbonBump,
+    tireTreadBump,
+    leatherBump,
+    brushedAlloyBump,
+    paintFlakeBump,
+  };
+  return cachedVehiclePbrMaps;
+}
+
 function addWheelWithRim(
   parent: THREE.Group,
   x: number,
@@ -114,19 +289,19 @@ function addWheelWithRim(
   // Ventilated inner brake rotor + fixed brake caliper
   if (rotorMat) {
     const rotor = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.45, radius * 0.45, width * 0.22, 20),
+      new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, width * 0.16, 20),
       rotorMat
     );
     rotor.rotation.z = Math.PI / 2;
-    rotor.position.x = sideSign * (width * 0.12);
+    rotor.position.x = sideSign * (width * 0.10);
     spinGroup.add(rotor);
   }
   if (caliperMat && radius >= 0.3) {
     const caliper = new THREE.Mesh(
-      new THREE.BoxGeometry(width * 0.36, radius * 0.30, radius * 0.18),
+      new THREE.BoxGeometry(width * 0.24, radius * 0.26, radius * 0.16),
       caliperMat
     );
-    caliper.position.set(sideSign * (width * 0.18), radius * 0.20, -radius * 0.26);
+    caliper.position.set(sideSign * (width * 0.16), radius * 0.18, -radius * 0.26);
     caliper.rotation.x = -0.35;
     pivot.add(caliper);
   }
@@ -264,45 +439,86 @@ export function createDetailedVehicleRig(
   const spec = VEHICLE_SPEC_MAP[kind];
   const root = new THREE.Group();
 
+  const pbr = getSharedVehiclePbrMaps();
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryHex,
-    roughness: 0.26,
-    metalness: 0.56,
-    clearcoat: 0.86,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 1.5,
+    roughness: 0.24,
+    metalness: 0.62,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.10,
+    bumpMap: pbr.paintFlakeBump,
+    bumpScale: 0.003,
+    envMapIntensity: 0.92,
   });
   const accentBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentHex,
-    roughness: 0.24,
-    metalness: 0.62,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.09,
-    envMapIntensity: 1.5,
+    roughness: 0.28,
+    metalness: 0.54,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.12,
+    bumpMap: pbr.paintFlakeBump,
+    bumpScale: 0.003,
+    envMapIntensity: 0.86,
   });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.78, metalness: 0.24 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.9, metalness: 0.06 });
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.18, metalness: 0.9 });
-  const rotorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.34, metalness: 0.84 });
-  const caliperMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32, metalness: 0.42 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.14, metalness: 0.94 });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x12151c,
+    roughness: 0.64,
+    metalness: 0.32,
+    bumpMap: pbr.carbonBump,
+    bumpScale: 0.006,
+  });
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x101216,
+    roughness: 0.92,
+    metalness: 0.04,
+    bumpMap: pbr.tireTreadBump,
+    bumpScale: 0.018,
+    envMapIntensity: 0.38,
+  });
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.22,
+    metalness: 0.92,
+    bumpMap: pbr.brushedAlloyBump,
+    bumpScale: 0.005,
+    envMapIntensity: 1.25,
+  });
+  const rotorMat = new THREE.MeshStandardMaterial({
+    color: 0x525b68,
+    roughness: 0.38,
+    metalness: 0.88,
+    bumpMap: pbr.brushedAlloyBump,
+    bumpScale: 0.009,
+  });
+  const caliperMat = new THREE.MeshStandardMaterial({
+    color: 0x991b1b,
+    roughness: 0.28,
+    metalness: 0.45,
+    envMapIntensity: 0.85,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe2ea,
+    roughness: 0.14,
+    metalness: 0.96,
+    envMapIntensity: 1.35,
+  });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x93c5fd,
-    roughness: 0.05,
-    metalness: 0.22,
+    color: 0x0f1c2e,
+    roughness: 0.04,
+    metalness: 0.28,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
+    clearcoatRoughness: 0.02,
     transparent: true,
-    opacity: 0.46,
-    envMapIntensity: 1.7,
+    opacity: 0.62,
+    envMapIntensity: 1.75,
   });
   const lampLensMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf8fafc,
+    color: 0xe2e8f0,
     roughness: 0.04,
-    metalness: 0.15,
+    metalness: 0.18,
     clearcoat: 1.0,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.48,
   });
 
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
@@ -693,11 +909,45 @@ export function createDetailedVehicleRig(
   // 5B. SLEEK LOW-SLUNG OPEN-TOP SPORTS ROADSTER (coupe_rb)
   // =========================================================================
   else if (kind === 'coupe_rb') {
-    const splitterMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.34, metalness: 0.55 });
-    const trimSilverMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.85 });
-    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72, metalness: 0.08 });
-    const leatherAccentMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.68, metalness: 0.1 });
-    const wellMat = new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 0.96, metalness: 0.0 });
+    const splitterMat = new THREE.MeshPhysicalMaterial({
+      color: 0x262d38,
+      map: pbr.carbonMap,
+      bumpMap: pbr.carbonBump,
+      bumpScale: 0.015,
+      roughness: 0.52,
+      metalness: 0.26,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.44,
+      envMapIntensity: 0.42,
+    });
+    const trimSilverMat = new THREE.MeshStandardMaterial({
+      color: 0xb5c0cc,
+      roughness: 0.28,
+      metalness: 0.86,
+      bumpMap: pbr.brushedAlloyBump,
+      bumpScale: 0.005,
+      envMapIntensity: 0.85,
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x16181e,
+      roughness: 0.82,
+      metalness: 0.04,
+      bumpMap: pbr.leatherBump,
+      bumpScale: 0.008,
+    });
+    const leatherAccentMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      roughness: 0.78,
+      metalness: 0.05,
+      bumpMap: pbr.leatherBump,
+      bumpScale: 0.008,
+    });
+    const wellMat = new THREE.MeshStandardMaterial({
+      color: 0x06080b,
+      roughness: 0.98,
+      metalness: 0.0,
+      envMapIntensity: 0.12,
+    });
     const wRadius = 0.42;
     const bodyWidth = 2.04;
     const bodyLen = 4.46;
@@ -712,12 +962,12 @@ export function createDetailedVehicleRig(
     const prof = new THREE.Shape();
     prof.moveTo(-2.14, 0.24);
     prof.lineTo(2.08, 0.24);
-    prof.quadraticCurveTo(2.28, 0.29, 2.24, 0.50); // sleek front bumper nose
-    prof.quadraticCurveTo(2.12, 0.68, 1.56, 0.76); // sculpted front fender crest
-    prof.quadraticCurveTo(1.06, 0.82, 0.56, 0.80); // low raked hood line
-    prof.lineTo(-0.56, 0.76); // recessed cockpit door sill
-    prof.quadraticCurveTo(-1.05, 0.88, -1.52, 0.90); // muscular rear haunch
-    prof.quadraticCurveTo(-2.08, 0.89, -2.20, 0.76); // tapered fastback tail
+    prof.quadraticCurveTo(2.28, 0.30, 2.24, 0.56); // sleek front bumper nose
+    prof.quadraticCurveTo(2.12, 0.74, 1.54, 0.82); // sculpted front fender crest clearing wheel arch
+    prof.quadraticCurveTo(1.06, 0.86, 0.56, 0.82); // low raked hood line
+    prof.lineTo(-0.56, 0.78); // recessed cockpit door sill
+    prof.quadraticCurveTo(-1.05, 0.88, -1.52, 0.91); // muscular rear haunch
+    prof.quadraticCurveTo(-2.08, 0.90, -2.20, 0.76); // tapered fastback tail
     prof.lineTo(-2.22, 0.42);
     prof.closePath();
 
@@ -726,35 +976,34 @@ export function createDetailedVehicleRig(
       bevelEnabled: true,
       bevelThickness: 0.12,
       bevelSize: 0.06,
-      bevelSegments: 3,
-      curveSegments: 16,
+      bevelSegments: 5,
+      curveSegments: 24,
     });
     bodyGeo.center();
     bodyGeo.rotateY(-Math.PI / 2); // +X of shape (nose) -> +Z forward
     const mainBody = new THREE.Mesh(bodyGeo, bodyMat);
-    mainBody.position.set(0, 0.56, 0.0);
+    mainBody.position.set(0, 0.57, 0.0);
     mainBody.castShadow = castShadow;
     mainBody.receiveShadow = true;
     root.add(mainBody);
 
-    // Dark recessed wheel well housings so tires NEVER show blue paint clipping behind them
+    // Dark recessed inner wheel-well liners tucked cleanly UNDER the fenders (never clipping hood!)
     for (const sx of [-1, 1]) {
       for (const fz of [1.44, -1.40]) {
         const well = new THREE.Mesh(
-          new THREE.CylinderGeometry(wRadius + 0.055, wRadius + 0.055, 0.34, 18, 1, false, 0, Math.PI),
+          new THREE.CylinderGeometry(wRadius * 0.92, wRadius * 0.92, 0.26, 20),
           wellMat
         );
         well.rotation.z = Math.PI / 2;
-        well.rotation.x = Math.PI / 2;
-        well.position.set(sx * (bodyWidth * 0.44), wRadius + 0.02, fz);
+        well.position.set(sx * (bodyWidth * 0.405), wRadius - 0.02, fz);
         root.add(well);
 
         const arch = new THREE.Mesh(
-          new THREE.TorusGeometry(wRadius + 0.072, 0.048, 8, 22, Math.PI),
+          new THREE.TorusGeometry(wRadius + 0.028, 0.036, 10, 24, Math.PI),
           bodyMat
         );
         arch.rotation.y = Math.PI / 2;
-        arch.position.set(sx * (bodyWidth * 0.505), wRadius + 0.015, fz);
+        arch.position.set(sx * (bodyWidth * 0.495), wRadius + 0.004, fz);
         arch.castShadow = castShadow;
         root.add(arch);
       }
@@ -773,46 +1022,68 @@ export function createDetailedVehicleRig(
       const mirrorCap = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), bodyMat);
       mirrorCap.scale.set(1.25, 0.68, 0.95);
       mirrorCap.position.set(sx * (bodyWidth * 0.545), 0.89, 0.50);
-      // Quad chrome exhaust tips inside rear diffuser
+      // Subtle vertical door shutline seam for realistic stamped body panels
+      const doorSeamF = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.42, 0.016), wellMat);
+      doorSeamF.position.set(sx * (bodyWidth * 0.502), 0.52, 0.46);
+      const doorSeamR = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.44, 0.016), wellMat);
+      doorSeamR.position.set(sx * (bodyWidth * 0.502), 0.54, -0.52);
+      // Quad brushed titanium exhaust tips with dark hollow bores inside rear diffuser
       for (const exOff of [0.46, 0.60]) {
-        const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.052, 0.18, 12), chromeMat);
+        const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.050, 0.18, 12), chromeMat);
         ex.rotation.x = Math.PI / 2;
         ex.position.set(sx * exOff, 0.29, -bodyLen * 0.5 - 0.04);
-        root.add(ex);
+        const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.19, 10), wellMat);
+        bore.rotation.x = Math.PI / 2;
+        bore.position.set(sx * exOff, 0.29, -bodyLen * 0.5 - 0.042);
+        root.add(ex, bore);
       }
-      root.add(sideBlade, sideIntake, handle, stalk, mirrorCap);
+      root.add(sideBlade, sideIntake, handle, stalk, mirrorCap, doorSeamF, doorSeamR);
     }
 
-    // Recessed honeycomb front grille, sculpted chin splitter & slim DRL LED blades
-    const chinSplitter = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.06, 0.055, 0.34), splitterMat);
-    chinSplitter.position.set(0, 0.23, bodyLen * 0.49);
+    // Recessed honeycomb front grille, sculpted chin splitter & slim DRL LED blades (flush with beveled nose!)
+    const noseZ = 2.29;
+    const chinSplitter = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.08, 0.055, 0.30), splitterMat);
+    chinSplitter.position.set(0, 0.23, noseZ - 0.04);
     const grilleRecess = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.58, 0.20, 0.10), wellMat);
-    grilleRecess.position.set(0, 0.39, bodyLen * 0.492);
-    const grilleSlats = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.56, 0.028, 0.11), trimSilverMat);
-    grilleSlats.position.set(0, 0.42, bodyLen * 0.495);
-    const drlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.026, 0.08), headlightMat);
-    drlL.position.set(-0.72, 0.56, bodyLen * 0.485);
-    drlL.rotation.z = -0.18;
-    const drlR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.026, 0.08), headlightMat);
-    drlR.position.set(0.72, 0.56, bodyLen * 0.485);
-    drlR.rotation.z = 0.18;
-    // Hood crease accents for sporty sculpted look
-    for (const sx of [-0.42, 0.42]) {
-      const crease = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.028, 1.38), bodyMat);
-      crease.position.set(sx, 0.80, 1.24);
-      crease.rotation.x = 0.07;
+    grilleRecess.position.set(0, 0.39, noseZ);
+    const grilleSlats = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.56, 0.024, 0.11), trimSilverMat);
+    grilleSlats.position.set(0, 0.41, noseZ + 0.006);
+    const drlL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.020, 0.075), headlightMat);
+    drlL.position.set(-0.69, 0.655, noseZ - 0.038);
+    drlL.rotation.z = -0.14;
+    const drlR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.020, 0.075), headlightMat);
+    drlR.position.set(0.69, 0.655, noseZ - 0.038);
+    drlR.rotation.z = 0.14;
+    // Satin carbon center hood aero vent / racing stripe sitting flush along sculpted hood curve
+    const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.012, 1.32), splitterMat);
+    hoodStripe.position.set(0, 0.862, 1.30);
+    hoodStripe.rotation.x = 0.032;
+    const hoodVent = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.014, 0.20), wellMat);
+    hoodVent.position.set(0, 0.865, 1.18);
+    hoodVent.rotation.x = 0.032;
+    root.add(hoodStripe, hoodVent);
+    // Subtle flush hood crease lines
+    for (const sx of [-0.46, 0.46]) {
+      const crease = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.012, 1.30), bodyMat);
+      crease.position.set(sx, 0.858, 1.28);
+      crease.rotation.x = 0.032;
       root.add(crease);
     }
 
-    // Sculpted rear diffuser + sleek integrated ducktail spoiler
+    // Sculpted carbon rear diffuser + vertical aero fins + integrated ducktail spoiler
     const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.18, 0.20, 0.14), splitterMat);
     rearDiffuser.position.set(0, 0.32, -bodyLen * 0.495);
-    const ducktail = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.22, 0.048, 0.24), splitterMat);
-    ducktail.position.set(0, 0.94, -bodyLen * 0.465);
+    for (const fx of [-0.26, 0, 0.26]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.18, 0.18), splitterMat);
+      fin.position.set(fx, 0.29, -bodyLen * 0.5 - 0.01);
+      root.add(fin);
+    }
+    const ducktail = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.22, 0.044, 0.24), splitterMat);
+    ducktail.position.set(0, 0.96, -bodyLen * 0.465);
     ducktail.rotation.x = 0.24;
     for (const sx of [-0.66, 0.66]) {
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.10, 0.14), splitterMat);
-      strut.position.set(sx, 0.89, -bodyLen * 0.46);
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.10, 0.14), splitterMat);
+      strut.position.set(sx, 0.91, -bodyLen * 0.46);
       root.add(strut);
     }
     root.add(chinSplitter, grilleRecess, grilleSlats, drlL, drlR, rearDiffuser, ducktail);
@@ -863,12 +1134,12 @@ export function createDetailedVehicleRig(
     }
 
     // Slim projector LED headlights & full-width crimson LED taillight bar
-    addHeadlight(-0.72, 0.54, bodyLen * 0.488, 0.085);
-    addHeadlight(0.72, 0.54, bodyLen * 0.488, 0.085);
-    const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.84, 0.09, 0.06), wellMat);
-    tailHousing.position.set(0, 0.68, -bodyLen * 0.49);
-    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.78, 0.038, 0.07), taillightMat);
-    tailBar.position.set(0, 0.68, -bodyLen * 0.495);
+    addHeadlight(-0.70, 0.555, noseZ - 0.022, 0.072);
+    addHeadlight(0.70, 0.555, noseZ - 0.022, 0.072);
+    const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.84, 0.09, 0.07), wellMat);
+    tailHousing.position.set(0, 0.70, -bodyLen * 0.50);
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.78, 0.038, 0.08), taillightMat);
+    tailBar.position.set(0, 0.70, -bodyLen * 0.505);
     root.add(tailHousing, tailBar);
 
     // Wide low-profile sports wheels with sculpted radial tires & machined metallic rims
@@ -1018,19 +1289,46 @@ export function createDetailedVehicleRig(
       const cabMat = kind === 'uaz_soft' ? accentBodyMat : bodyMat;
 
       if (!isOpenTop) {
-        const cab = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.18, cabH, cabLen), cabMat);
-        cab.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.48, cabZ);
+        const cabShape = new THREE.Shape();
+        const halfL = cabLen * 0.5;
+        const slopeF = isSports ? 0.52 : isDacia ? 0.42 : 0.24;
+        const slopeR = isSports ? 0.62 : isDacia ? 0.36 : 0.10;
+        cabShape.moveTo(-halfL, -cabH * 0.5);
+        cabShape.lineTo(halfL, -cabH * 0.5);
+        cabShape.lineTo(halfL - slopeF, cabH * 0.5);
+        cabShape.lineTo(-halfL + slopeR, cabH * 0.5);
+        cabShape.closePath();
+        const cabGeo = new THREE.ExtrudeGeometry(cabShape, {
+          depth: Math.max(0.6, bodyWidth - 0.32),
+          bevelEnabled: true,
+          bevelThickness: 0.07,
+          bevelSize: 0.04,
+          bevelSegments: 2,
+        });
+        cabGeo.center();
+        cabGeo.rotateY(-Math.PI / 2);
+        const cab = new THREE.Mesh(cabGeo, cabMat);
+        cab.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.46, cabZ);
         cab.castShadow = castShadow;
+        cab.receiveShadow = true;
         root.add(cab);
+
+        // Dark tinted side & rear window glazing bands so cabin reads like a real car
+        const sideGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(bodyWidth - 0.15, cabH * 0.56, cabLen * 0.72),
+          glassMat
+        );
+        sideGlass.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.52, cabZ - 0.04);
+        root.add(sideGlass);
       } else {
         const rollTop = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.3, 0.08, cabLen * 0.82), darkMat);
         rollTop.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.86, cabZ);
         root.add(rollTop);
       }
 
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.34, cabH * 0.72, 0.1), glassMat);
-      windshield.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.42, cabZ + cabLen * 0.5 + 0.04);
-      windshield.rotation.x = isSports || isDacia ? -0.42 : -0.22;
+      const windshield = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth - 0.34, cabH * 0.76, 0.08), glassMat);
+      windshield.position.set(0, chassisY + bodyHeight * 0.5 + cabH * 0.44, cabZ + cabLen * 0.42);
+      windshield.rotation.x = isSports ? -0.78 : isDacia ? -0.62 : -0.34;
       root.add(windshield);
 
       // UAZ Closed Top signature roof rack + fog lamps + spare tire (Matches Image 5)
@@ -1114,60 +1412,65 @@ export function createDetailedVehicleRig(
     if (!chosen || chosen.id === 'veh_factory') {
       for (const m of paintMats) {
         m.color.setHex(spec.primaryHex);
-        m.metalness = 0.42;
-        m.roughness = 0.38;
-        m.clearcoat = 0.38;
-        m.clearcoatRoughness = 0.16;
+        m.metalness = 0.52;
+        m.roughness = 0.28;
+        m.clearcoat = 0.72;
+        m.clearcoatRoughness = 0.12;
         m.emissive.setHex(0x000000);
         m.emissiveIntensity = 0;
-        m.envMapIntensity = 1.3;
+        m.envMapIntensity = 1.24;
         m.needsUpdate = true;
       }
       for (const m of accentPaintMats) {
         m.color.setHex(spec.accentHex);
-        m.clearcoat = 0.42;
+        m.clearcoat = 0.65;
+        m.clearcoatRoughness = 0.14;
         m.emissive.setHex(0x000000);
         m.emissiveIntensity = 0;
         m.needsUpdate = true;
       }
-      rimMat.color.setHex(0xe4e4e7);
-      rimMat.metalness = 0.9;
-      rimMat.roughness = 0.18;
+      rimMat.color.setHex(0xcbd5e1);
+      rimMat.metalness = 0.92;
+      rimMat.roughness = 0.22;
       rimMat.needsUpdate = true;
       return;
     }
-    const cc = chosen.clearcoat ?? 0.72;
+    const cc = Math.min(0.88, chosen.clearcoat ?? 0.78);
     for (const m of paintMats) {
       m.color.setHex(chosen.primaryHex);
-      m.metalness = chosen.metalness;
-      m.roughness = chosen.roughness;
-      m.clearcoat = Math.min(0.68, cc);
-      m.clearcoatRoughness = 0.24;
-      m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
-      m.emissiveIntensity = chosen.emissiveHex ? 0.14 : 0;
-      m.envMapIntensity = 0.78;
+      m.metalness = Math.min(0.74, Math.max(0.42, chosen.metalness * 0.82));
+      m.roughness = Math.max(0.18, Math.min(0.32, chosen.roughness + 0.08));
+      m.clearcoat = cc;
+      m.clearcoatRoughness = 0.10;
+      m.emissive.setHex(0x000000);
+      m.emissiveIntensity = 0;
+      m.envMapIntensity = 0.92;
       m.needsUpdate = true;
     }
     for (const m of accentPaintMats) {
       m.color.setHex(chosen.accentHex);
-      m.clearcoat = cc;
-      m.emissive.setHex(chosen.emissiveHex ?? 0x000000);
-      m.emissiveIntensity = chosen.emissiveHex ? 0.12 : 0;
+      m.metalness = 0.52;
+      m.roughness = 0.28;
+      m.clearcoat = cc * 0.82;
+      m.clearcoatRoughness = 0.14;
+      m.emissive.setHex(0x000000);
+      m.emissiveIntensity = 0;
+      m.envMapIntensity = 0.86;
       m.needsUpdate = true;
     }
     const tintedRim =
       chosen.id === 'veh_azure_roadster'
-        ? 0xd4d4d8
-        : chosen.id === 'veh_inferno_flame'
-          ? 0xf59e0b
+        ? 0xb8c2d0
+        : chosen.id === 'veh_inferno_flame' || chosen.id === 'veh_pharaoh_gold'
+          ? 0xb5893f
           : chosen.id === 'veh_venom_buggy'
-            ? 0x84cc16
+            ? 0x475569
             : chosen.id === 'veh_capsule_moto'
-              ? 0xf1f5f9
-              : 0xe4e4e7;
+              ? 0xdce2ea
+              : 0xcbd5e1;
     rimMat.color.setHex(tintedRim);
-    rimMat.metalness = 0.92;
-    rimMat.roughness = 0.16;
+    rimMat.metalness = 0.94;
+    rimMat.roughness = 0.20;
     rimMat.needsUpdate = true;
   };
 

@@ -6,7 +6,6 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AIRSTRIP_CENTER_X,
   AIRSTRIP_ELEVATION,
@@ -148,6 +147,7 @@ import {
 import { resolveCombatDamage } from '../shared/combat.ts';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures.ts';
 import {
+  createBalancedStudioEnvScene,
   createLobbyEnvironment,
   type LobbyEnvironmentRig,
   type LobbyStageMode,
@@ -1358,13 +1358,20 @@ export class GameEngine {
     this.skyDomeMesh.scale.setScalar((camFar * 0.94) / 520);
     this.scene.add(this.skyDomeMesh);
 
-    // Always bake Studio-Grade PBR RoomEnvironment PMREM IBL so metallic X-Suits & cars stay vivid even on software WebGL
+    // Bake physically balanced studio/sky PMREM IBL for crisp clearcoat & gold reflections without white blowout
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const roomEnv = new RoomEnvironment();
-      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+      const studioEnv = createBalancedStudioEnvScene();
+      this.envRenderTarget = pmrem.fromScene(studioEnv, 0.04);
       this.scene.environment = this.envRenderTarget.texture;
-      roomEnv.dispose();
+      studioEnv.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+          else m.material.dispose();
+        }
+      });
       pmrem.dispose();
     } catch {
       // ignore if WebGL context cannot allocate PMREM
@@ -2071,8 +2078,8 @@ export class GameEngine {
       this.sunLight.intensity = 0.24;
       this.hemiLight.color.setHex(0xdbeafe);
       this.hemiLight.groundColor.setHex(0x4a3828);
-      this.hemiLight.intensity = 0.42;
-      this.scene.environmentIntensity = 0.68;
+      this.hemiLight.intensity = 0.48;
+      this.scene.environmentIntensity = 0.92;
       const plateTex = this.lobbyEnv?.getBackdropTexture() ?? null;
       if (plateTex) {
         if (this.scene.background !== plateTex) {
@@ -2611,18 +2618,18 @@ export class GameEngine {
     const colorfulDirectBoost = !needsComposer && inMatch && style === 'colorful' ? 1.07 : 1.0;
     this.renderer.toneMappingExposure = needsComposer
       ? tier === 'uhd' || tier === 'hdr'
-        ? 1.04
-        : 0.98
-      : (0.78 + bright * 0.22) * colorfulDirectBoost;
+        ? 0.98
+        : 0.94
+      : (0.74 + bright * 0.22) * colorfulDirectBoost;
 
     if (this.bloomPass) {
       this.bloomPass.enabled =
         !isLite &&
         !this.adaptiveDisableBloom &&
         (tier === 'hd' || tier === 'hdr' || tier === 'uhd');
-      this.bloomPass.strength = tier === 'uhd' ? 0.2 : tier === 'hdr' ? 0.16 : 0.12;
-      this.bloomPass.radius = tier === 'uhd' ? 0.36 : 0.3;
-      this.bloomPass.threshold = 1.12;
+      this.bloomPass.strength = tier === 'uhd' ? 0.16 : tier === 'hdr' ? 0.13 : 0.09;
+      this.bloomPass.radius = tier === 'uhd' ? 0.32 : 0.26;
+      this.bloomPass.threshold = 1.24;
     }
 
     if (this.gradePass) {
@@ -2806,16 +2813,41 @@ export class GameEngine {
     }
     const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
     const rig = createVehicleGroup(this.lobbyParkedVehicleKind, !isLite, this.lobbyParkedVehicleSkin);
-    const carScale = 0.68;
+    const isRidge = this.lobbyTheme === 'himachal_ridge';
+    const carScale = isRidge ? 0.38 : 0.40;
     rig.root.scale.setScalar(carScale);
-    rig.root.rotation.y = Math.PI - 0.82;
+    rig.root.rotation.y = Math.PI - (isRidge ? 0.72 : 0.62);
     rig.root.updateMatrixWorld(true);
-    const carBox = new THREE.Box3().setFromObject(rig.root);
+    // Measure wheel/chassis minY excluding hidden headlight beam cones (which extend far below y=0!)
+    const excludeSet = new Set<THREE.Object3D>([...rig.headlightBeams, rig.smokeGroup]);
+    const carBox = new THREE.Box3();
+    const tmpBox = new THREE.Box3();
+    rig.root.traverse((obj) => {
+      if (excludeSet.has(obj)) return;
+      let ancestorExcluded = false;
+      let p = obj.parent;
+      while (p) {
+        if (excludeSet.has(p)) {
+          ancestorExcluded = true;
+          break;
+        }
+        p = p.parent;
+      }
+      if (ancestorExcluded) return;
+      if ((obj as THREE.Mesh).isMesh) {
+        tmpBox.setFromObject(obj);
+        carBox.union(tmpBox);
+      }
+    });
     const minY = Number.isFinite(carBox.min.y) ? carBox.min.y : 0;
-    // Turntable deck top sits at y ~ 0.095 inside lobbyShowcaseGroup; align tire bottoms flush!
-    const groundY = 0.085 - minY;
-    rig.root.position.set(2.38, groundY, 2.05);
-    this.attachSoftContactShadow(rig.root, 2.75, 5.2, Math.max(-0.02, -minY / carScale + 0.008), 0.72);
+    // On himachal_ridge roadInner platform top sits at y = 0.0945 (gold rim 0.096) with radius 3.45m
+    const groundY = (isRidge ? 0.102 : 0.015) - minY;
+    if (isRidge) {
+      rig.root.position.set(1.68, groundY, 1.56);
+    } else {
+      rig.root.position.set(1.56, groundY, 0.72);
+    }
+    this.attachSoftContactShadow(rig.root, 2.55, 4.9, Math.max(-0.02, -minY / carScale + 0.008), 0.86);
     this.lobbyShowcaseGroup.add(rig.root);
     this.lobbyParkedVehicleRig = rig;
   }
@@ -3009,6 +3041,7 @@ export class GameEngine {
   public setLobbyTheme(theme: LobbyThemeId): void {
     this.lobbyTheme = theme;
     this.lobbyEnv?.setTheme(theme);
+    this.rebuildLobbyParkedVehicle();
     this.syncLobbySceneState();
     this.updateWeatherAtmosphere(10);
   }

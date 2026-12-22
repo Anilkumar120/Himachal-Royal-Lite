@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createBalancedStudioEnvScene } from '../game/lobbyThemes.ts';
 import { Check, ChevronRight, Grid2x2, RotateCcw, Sparkles, X } from 'lucide-react';
 import {
   ALL_SKIN_CATALOG,
@@ -201,9 +201,18 @@ export const CinematicRewardModal: React.FC<CinematicRewardModalProps> = ({
     scene.fog = new THREE.FogExp2(0x050811, 0.045);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const studioEnv = createBalancedStudioEnvScene();
+    const envRT = pmrem.fromScene(studioEnv, 0.04);
+    studioEnv.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = 0.96;
 
     const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 80);
     camera.position.set(0, 1.35, 3.6);

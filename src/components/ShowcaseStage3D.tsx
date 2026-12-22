@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createBalancedStudioEnvScene } from '../game/lobbyThemes.ts';
 import { RP_RARITY_META, type SkinRarity } from '../shared/types.ts';
 import {
   buildRewardModel3D,
@@ -77,7 +77,7 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, software ? 1 : 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = 1.04;
     renderer.setClearColor(0x070b14, 1);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -98,15 +98,24 @@ export const ShowcaseStage3D: React.FC<ShowcaseStage3DProps> = ({
     scene.fog = new THREE.FogExp2(0x070b14, 0.055);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    const studioEnv = createBalancedStudioEnvScene();
+    const envRT = pmrem.fromScene(studioEnv, 0.04);
+    studioEnv.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.72;
+    scene.environmentIntensity = 0.96;
 
     const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.1, 80);
 
     // Three-point dramatic studio lighting + cool gothic Himalayan rim
-    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x0f172a, 0.78);
-    const keyLight = new THREE.DirectionalLight(0xffe9c8, 2.35);
+    const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x0f172a, 0.68);
+    const keyLight = new THREE.DirectionalLight(0xffe9c8, 1.85);
     keyLight.position.set(2.8, 4.6, 3.8);
     const rimLight = new THREE.DirectionalLight(rarityHexRef.current, 1.9);
     rimLight.position.set(-3.2, 2.6, -2.8);
