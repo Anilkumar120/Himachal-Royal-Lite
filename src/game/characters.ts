@@ -7049,7 +7049,7 @@ export function createWeaponVisualBundle(
   rearSight.position.set(0, 0.07, -0.088);
   upperRailGroup.add(frontSight, rearSight);
 
-  // Translucent crystalline internal core rods (shown on Glacier M416!)
+  // Translucent crystalline internal core rods + faceted Glacier crystal shards (shown on Glacier M416!)
   const iceCoreGroup = new THREE.Group();
   const coreBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.42, 8), iceCoreMat);
   coreBarrel.rotation.x = Math.PI / 2;
@@ -7060,8 +7060,34 @@ export function createWeaponVisualBundle(
   const coreStockRod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.24, 8), iceCoreMat);
   coreStockRod.rotation.x = Math.PI / 2;
   coreStockRod.position.set(0, 0.018, -0.34);
+  const shardGeo = new THREE.OctahedronGeometry(0.022, 0);
+  const shardSpecs: Array<[number, number, number, number, number, number, number]> = [
+    [0.029, 0.042, 0.24, 0.4, 0.2, 0.6, 1.3],
+    [-0.029, 0.036, 0.31, -0.3, 0.5, 0.4, 1.1],
+    [0.026, -0.008, 0.35, 0.5, -0.3, 0.2, 0.95],
+    [-0.024, 0.044, 0.08, -0.4, 0.1, 0.5, 0.88],
+    [0.022, 0.032, -0.34, 0.3, -0.4, 0.3, 0.85],
+    [0, 0.056, 0.20, 0.2, 0.0, 0.0, 0.78],
+  ];
+  for (const [sx, sy, sz, rx, ry, rz, sc] of shardSpecs) {
+    const sh = new THREE.Mesh(shardGeo, iceCoreMat);
+    sh.position.set(sx, sy, sz);
+    sh.rotation.set(rx, ry, rz);
+    sh.scale.set(0.62 * sc, 1.45 * sc, 0.85 * sc);
+    iceCoreGroup.add(sh);
+  }
   iceCoreGroup.add(coreBarrel, coreMagSpine, coreStockRod);
   iceCoreGroup.visible = false;
+
+  // Receiver side controls (selector switch lever, bolt catch, sling swivel) for authentic M416 silhouette
+  const selectorLever = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.034), chromeMat);
+  selectorLever.position.set(0.031, 0.004, -0.068);
+  selectorLever.rotation.x = 0.28;
+  const boltCatch = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.016), chromeMat);
+  boltCatch.position.set(0.031, 0.012, 0.032);
+  const slingLoop = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.0032, 6, 12), gunMetalMat);
+  slingLoop.position.set(0.028, 0.008, -0.205);
+  slingLoop.rotation.y = Math.PI / 2;
 
   // Sculpted angled AR pistol grip
   const pistolGrip = new THREE.Mesh(buildBeveledPistolGripGeo(), magMat);
@@ -7142,22 +7168,44 @@ export function createWeaponVisualBundle(
   const sLensB = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.008, 12), lensGlassMat);
   sLensB.rotation.x = Math.PI / 2;
   sLensB.position.z = -0.15;
-  sniperScope.add(sMount, sTube, sFront, sLensF, sLensB);
+  const sTurretTop = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.022, 12), gunMetalMat);
+  sTurretTop.position.set(0, 0.032, 0.01);
+  const sTurretSide = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.020, 12), gunMetalMat);
+  sTurretSide.rotation.z = Math.PI / 2;
+  sTurretSide.position.set(-0.028, 0.0, 0.01);
+  const sZoomRing = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.005, 8, 16), chromeMat);
+  sZoomRing.position.set(0, 0, -0.075);
+  sniperScope.add(sMount, sTube, sFront, sLensF, sLensB, sTurretTop, sTurretSide, sZoomRing);
   sniperScope.position.set(0, 0.106, 0.02);
 
   const opticHolo = new THREE.Group();
-  const holoFrame = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.042, 0.075), gunMetalMat);
-  const holoGlass = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.026, 0.008), lensGlassMat);
-  holoGlass.position.set(0, 0.004, 0.028);
-  opticHolo.add(holoFrame, holoGlass);
+  const holoBase = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.016, 0.078), gunMetalMat);
+  holoBase.position.set(0, -0.014, 0);
+  const holoHoodL = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.034, 0.068), gunMetalMat);
+  holoHoodL.position.set(-0.02, 0.008, 0);
+  const holoHoodR = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.034, 0.068), gunMetalMat);
+  holoHoodR.position.set(0.02, 0.008, 0);
+  const holoHoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.006, 0.068), gunMetalMat);
+  holoHoodTop.position.set(0, 0.024, 0);
+  const holoGlass = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.028, 0.006), lensGlassMat);
+  holoGlass.position.set(0, 0.006, 0.024);
+  const holoDotMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+  const holoDot = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 8, 8), holoDotMat);
+  holoDot.position.set(0, 0.006, 0.018);
+  opticHolo.add(holoBase, holoHoodL, holoHoodR, holoHoodTop, holoGlass, holoDot);
   opticHolo.position.set(0, 0.094, 0.01);
 
   const attSuppressor = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.023, 0.22, 14), magMat);
   attSuppressor.rotation.x = Math.PI / 2;
   attSuppressor.position.set(0, 0.02, 0.80);
 
-  const attForegrip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.019, 0.11, 12), magMat);
-  attForegrip.position.set(0, -0.068, 0.295);
+  const attForegripGrp = new THREE.Group();
+  const gripCollar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.020, 0.044), gunMetalMat);
+  gripCollar.position.set(0, 0.044, 0);
+  const gripShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.019, 0.098, 12), magMat);
+  attForegripGrp.add(gripCollar, gripShaft);
+  attForegripGrp.position.set(0, -0.068, 0.295);
+  const attForegrip = attForegripGrp;
 
   const pistolGroup = new THREE.Group();
   const pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.044, 0.22), gunAccentMat);
@@ -7199,6 +7247,9 @@ export function createWeaponVisualBundle(
     chargingHandle,
     triggerGuard,
     triggerBlade,
+    selectorLever,
+    boltCatch,
+    slingLoop,
     handguardGroup,
     upperRailGroup,
     iceCoreGroup,
@@ -7251,7 +7302,7 @@ export function createWeaponVisualBundle(
   ) => {
     mat.map = getCustomGunSkinTexture('glacier');
     mat.bumpMap = gearPbr.glacierBump;
-    mat.bumpScale = 0.028;
+    mat.bumpScale = 0.036;
     mat.roughnessMap = gearPbr.glacierRough;
     mat.normalMap = null;
     mat.color.setHex(tintHex).lerp(new THREE.Color(0xdcf3ff), 0.24);
@@ -7473,6 +7524,7 @@ export function createWeaponVisualBundle(
       brassMat.dispose();
       chromeMat.dispose();
       lensGlassMat.dispose();
+      holoDotMat.dispose();
       bladeMat.dispose();
       group.traverse((o) => {
         const m = (o as THREE.Mesh).geometry;
@@ -7502,21 +7554,48 @@ export interface TacticalGearBundle {
 
 function buildSculptedPackHullGeo(): THREE.ExtrudeGeometry {
   const s = new THREE.Shape();
-  s.moveTo(-0.115, -0.175);
-  s.quadraticCurveTo(-0.138, -0.02, -0.118, 0.14);
-  s.quadraticCurveTo(-0.075, 0.195, 0, 0.198);
-  s.quadraticCurveTo(0.075, 0.195, 0.118, 0.14);
-  s.quadraticCurveTo(0.138, -0.02, 0.115, -0.175);
-  s.quadraticCurveTo(0, -0.195, -0.115, -0.175);
+  s.moveTo(-0.118, -0.18);
+  s.quadraticCurveTo(-0.146, -0.04, -0.132, 0.125);
+  s.quadraticCurveTo(-0.095, 0.198, 0, 0.205);
+  s.quadraticCurveTo(0.095, 0.198, 0.132, 0.125);
+  s.quadraticCurveTo(0.146, -0.04, 0.118, -0.18);
+  s.quadraticCurveTo(0, -0.202, -0.118, -0.18);
   const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.115,
+    depth: 0.122,
     bevelEnabled: true,
-    bevelThickness: 0.022,
-    bevelSize: 0.016,
-    bevelSegments: 3,
-    curveSegments: 10,
+    bevelThickness: 0.026,
+    bevelSize: 0.018,
+    bevelSegments: 4,
+    curveSegments: 14,
   });
-  geo.translate(0, 0, -0.0575);
+  geo.translate(0, 0, -0.061);
+  normalizeExtrudeUvs(geo, 1.0, 1.0);
+  return geo;
+}
+
+function buildRoundedRectGeo(w: number, h: number, d: number, r = 0.02): THREE.ExtrudeGeometry {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cr = Math.min(r, hw * 0.45, hh * 0.45);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + cr, -hh);
+  s.lineTo(hw - cr, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + cr);
+  s.lineTo(hw, hh - cr);
+  s.quadraticCurveTo(hw, hh, hw - cr, hh);
+  s.lineTo(-hw + cr, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - cr);
+  s.lineTo(-hw, -hh + cr);
+  s.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: d,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -d * 0.5);
   normalizeExtrudeUvs(geo, 1.0, 1.0);
   return geo;
 }
@@ -7675,36 +7754,115 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
 
   headAnchor.add(helmetGroup, capGroup);
 
-  // 3. Sculpted Beveled MOLLE Tactical Backpack (main hull, flap, side pouches, lower bedroll, gold buckles)
+  // 3. BGMI-Grade Sculpted Beveled MOLLE Tactical Backpack (Lv.1/2/3 contour, zippered pouches, crest patch, comms antenna, canteen, bedroll straps)
   const bagGroup = new THREE.Group();
   const packBody = new THREE.Mesh(buildSculptedPackHullGeo(), bagMat);
-  const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.095, 0.135), bagMat);
-  packFlap.position.set(0, 0.155, -0.008);
+  const packFlap = new THREE.Mesh(buildRoundedRectGeo(0.248, 0.105, 0.125, 0.028), bagMat);
+  packFlap.position.set(0, 0.148, -0.016);
   packFlap.rotation.x = 0.08;
-  const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.205, 0.145, 0.068), bagMat);
-  packPocket.position.set(0, -0.048, -0.082);
-  const sidePouchL = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.19, 10), bagMat);
-  sidePouchL.position.set(-0.148, -0.035, -0.008);
-  const sidePouchR = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.044, 0.19, 10), bagMat);
-  sidePouchR.position.set(0.148, -0.035, -0.008);
-  const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.25, 12), hardwareMat);
+  // Metallic crest shield patch centered on top flap
+  const patchBack = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.030, 0.010, 6), hardwareMat);
+  patchBack.rotation.x = Math.PI / 2 + 0.08;
+  patchBack.position.set(0, 0.152, -0.086);
+  const patchTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.020, 0.012, 6), trimMat);
+  patchTrim.rotation.x = Math.PI / 2 + 0.08;
+  patchTrim.position.set(0, 0.152, -0.089);
+
+  // Beveled front admin pouch + waterproof dark zipper track + twin metallic pulls
+  const packPocket = new THREE.Mesh(buildRoundedRectGeo(0.206, 0.154, 0.062, 0.022), bagMat);
+  packPocket.position.set(0, -0.048, -0.086);
+  const zipperTrack = new THREE.Mesh(new THREE.BoxGeometry(0.188, 0.008, 0.012), hardwareMat);
+  zipperTrack.position.set(0, 0.004, -0.126);
+  const zipPullL = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.022, 0.012), trimMat);
+  zipPullL.position.set(-0.026, -0.002, -0.130);
+  const zipPullR = zipPullL.clone();
+  zipPullR.position.x = 0.026;
+
+  // Horizontal PALS / MOLLE webbing rows across front pocket
+  for (let row = 0; row < 3; row++) {
+    const webbing = new THREE.Mesh(new THREE.BoxGeometry(0.182, 0.013, 0.010), hardwareMat);
+    webbing.position.set(0, -0.036 - row * 0.032, -0.126);
+    bagGroup.add(webbing);
+  }
+
+  // Sculpted side cargo pouches + compression cinch straps + tactical canteen bottle on right pocket
+  const sidePouchL = new THREE.Mesh(buildRoundedRectGeo(0.062, 0.185, 0.105, 0.020), bagMat);
+  sidePouchL.position.set(-0.156, -0.032, -0.014);
+  const sidePouchR = new THREE.Mesh(buildRoundedRectGeo(0.062, 0.185, 0.105, 0.020), bagMat);
+  sidePouchR.position.set(0.156, -0.032, -0.014);
+  for (const sx of [-1, 1]) {
+    for (const sy of [-0.075, 0.02]) {
+      const cinch = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.016, 0.122), hardwareMat);
+      cinch.position.set(sx * 0.158, sy, -0.014);
+      const cBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.024, 0.014), trimMat);
+      cBuckle.position.set(sx * 0.158, sy, -0.076);
+      bagGroup.add(cinch, cBuckle);
+    }
+  }
+  const canteenBody = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.115, 14), trimMat);
+  canteenBody.position.set(0.162, 0.095, -0.012);
+  const canteenCap = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.022, 12), hardwareMat);
+  canteenCap.position.set(0.162, 0.162, -0.012);
+
+  // Lower rolled sleeping mat / tactical bedroll with twin vertical tie-down buckle loops
+  const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.275, 16), hardwareMat);
   bedroll.rotation.z = Math.PI / 2;
-  bedroll.position.set(0, -0.205, -0.035);
-  const grabHandle = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.009, 6, 12, Math.PI), hardwareMat);
-  grabHandle.position.set(0, 0.215, 0.005);
+  bedroll.position.set(0, -0.212, -0.036);
+  for (const sx of [-0.078, 0.078]) {
+    const wrapRing = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.008, 8, 18), trimMat);
+    wrapRing.rotation.y = Math.PI / 2;
+    wrapRing.position.set(sx, -0.212, -0.036);
+    bagGroup.add(wrapRing);
+  }
+
+  // Coiled top paracord grab handle + tactical whip radio antenna
+  const grabHandle = new THREE.Mesh(new THREE.TorusGeometry(0.046, 0.010, 8, 16, Math.PI), hardwareMat);
+  grabHandle.position.set(0, 0.218, 0.006);
+  const radioWhip = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.0055, 0.26, 8), hardwareMat);
+  radioWhip.position.set(-0.105, 0.295, -0.025);
+  radioWhip.rotation.z = 0.08;
+  const radioTip = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 8), trimMat);
+  radioTip.position.set(-0.116, 0.425, -0.025);
+
   for (const sx of [-0.068, 0.068]) {
-    const vStrap = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.26, 0.014), hardwareMat);
-    vStrap.position.set(sx, 0.065, -0.088);
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.036, 0.022), trimMat);
-    buckle.position.set(sx, 0.09, -0.096);
+    const vStrap = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.28, 0.014), hardwareMat);
+    vStrap.position.set(sx, 0.065, -0.094);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.040, 0.024), trimMat);
+    buckle.position.set(sx, 0.095, -0.102);
     bagGroup.add(vStrap, buckle);
   }
-  bagGroup.add(packBody, packFlap, packPocket, sidePouchL, sidePouchR, bedroll, grabHandle);
+  bagGroup.add(
+    packBody,
+    packFlap,
+    patchBack,
+    patchTrim,
+    packPocket,
+    zipperTrack,
+    zipPullL,
+    zipPullR,
+    sidePouchL,
+    sidePouchR,
+    canteenBody,
+    canteenCap,
+    bedroll,
+    grabHandle,
+    radioWhip,
+    radioTip
+  );
   bagGroup.position.set(0, 0.14, -0.155);
 
-  // 4. Signature Curved Armored Front Shoulder Straps (teal-blue with gold buckles matching reference!)
+  // 4. Signature Curved Armored Front Shoulder Straps + Horizontal Quick-Release Sternum Chest Strap
   const strapGroup = new THREE.Group();
-  strapGroup.add(buildFrontStrapMesh(-1, strapMat, trimMat), buildFrontStrapMesh(1, strapMat, trimMat));
+  const sternumStrap = new THREE.Mesh(new THREE.BoxGeometry(0.275, 0.024, 0.014), hardwareMat);
+  sternumStrap.position.set(0, 0.165, 0.146);
+  const sternumBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.034, 0.022), trimMat);
+  sternumBuckle.position.set(0, 0.165, 0.152);
+  strapGroup.add(
+    buildFrontStrapMesh(-1, strapMat, trimMat),
+    buildFrontStrapMesh(1, strapMat, trimMat),
+    sternumStrap,
+    sternumBuckle
+  );
 
   backAnchor.add(bagGroup, strapGroup);
 

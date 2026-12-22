@@ -1199,188 +1199,237 @@ function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
   const key = isFemale ? 'female' : 'male';
   if (cachedRealisticFaceTex[key]) return cachedRealisticFaceTex[key]!;
 
+  const S = 512;
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = S;
+  c.height = S;
   const ctx = c.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 256, 256);
-
-    // Clip to natural oval face silhouette so edges nest cleanly inside hood/helmet rim
+    ctx.clearRect(0, 0, S, S);
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(128, 128, 92, 114, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 256, 184, 228, 0, 0, Math.PI * 2);
     ctx.clip();
 
-    // Base warm lifelike Himalayan/South Asian operator skin gradient
-    const skin = ctx.createRadialGradient(128, 112, 14, 128, 134, 126);
+    // Multi-stop warm realistic skin tone with subtle subsurface cheek/nose warmth
+    const skin = ctx.createRadialGradient(256, 222, 24, 256, 266, 252);
     if (isFemale) {
-      skin.addColorStop(0, '#edc3a2');
-      skin.addColorStop(0.55, '#d8a07a');
-      skin.addColorStop(1, '#8c5a3e');
+      skin.addColorStop(0, '#f3cbb0');
+      skin.addColorStop(0.45, '#dfa883');
+      skin.addColorStop(0.82, '#b67855');
+      skin.addColorStop(1, '#7a4b32');
     } else {
-      skin.addColorStop(0, '#dfaa83');
-      skin.addColorStop(0.52, '#c68961');
-      skin.addColorStop(1, '#784a31');
+      skin.addColorStop(0, '#e6b48e');
+      skin.addColorStop(0.45, '#cc8e65');
+      skin.addColorStop(0.82, '#9e6644');
+      skin.addColorStop(1, '#683f28');
     }
     ctx.fillStyle = skin;
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, S, S);
 
-    // Soft forehead shadow under helmet/hood rim
-    const browShadow = ctx.createLinearGradient(0, 12, 0, 76);
-    browShadow.addColorStop(0, 'rgba(18, 12, 10, 0.72)');
-    browShadow.addColorStop(1, 'rgba(18, 12, 10, 0.0)');
-    ctx.fillStyle = browShadow;
-    ctx.fillRect(0, 0, 256, 86);
-
-    // Cheekbone warmth & temple/jaw depth shading
-    for (const s of [-1, 1]) {
-      const cheek = ctx.createRadialGradient(128 + s * 44, 142, 4, 128 + s * 44, 142, 34);
-      cheek.addColorStop(0, isFemale ? 'rgba(205, 112, 102, 0.28)' : 'rgba(185, 102, 82, 0.18)');
-      cheek.addColorStop(1, 'rgba(185, 102, 82, 0)');
-      ctx.fillStyle = cheek;
-      ctx.fillRect(0, 0, 256, 256);
-
-      const temple = ctx.createRadialGradient(128 + s * 86, 128, 10, 128 + s * 86, 128, 62);
-      temple.addColorStop(0, 'rgba(26, 15, 10, 0.56)');
-      temple.addColorStop(1, 'rgba(26, 15, 10, 0)');
-      ctx.fillStyle = temple;
-      ctx.fillRect(0, 0, 256, 256);
+    // Subtle organic skin micro-pore grain for photographic closeness (non-plastic)
+    let seed = isFemale ? 9041 : 4219;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 2400; i++) {
+      const px = 72 + rand() * 368;
+      const py = 54 + rand() * 408;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(90, 48, 28, 0.045)' : 'rgba(255, 232, 210, 0.038)';
+      ctx.fillRect(px, py, 2, 2);
     }
 
-    // Defined sculpted beard stubble / jaw shadow for male commando realism
+    // Soft forehead shadow under helmet/hood rim
+    const browShadow = ctx.createLinearGradient(0, 20, 0, 152);
+    browShadow.addColorStop(0, 'rgba(18, 12, 10, 0.68)');
+    browShadow.addColorStop(1, 'rgba(18, 12, 10, 0)');
+    ctx.fillStyle = browShadow;
+    ctx.fillRect(0, 0, S, 172);
+
+    // Zygomatic cheekbone highlights & temple/jaw depth shading
+    for (const s of [-1, 1]) {
+      const cheek = ctx.createRadialGradient(256 + s * 86, 282, 10, 256 + s * 86, 282, 68);
+      cheek.addColorStop(0, isFemale ? 'rgba(218, 124, 114, 0.28)' : 'rgba(198, 116, 92, 0.16)');
+      cheek.addColorStop(1, 'rgba(198, 116, 92, 0)');
+      ctx.fillStyle = cheek;
+      ctx.fillRect(0, 0, S, S);
+
+      const cheekSpec = ctx.createRadialGradient(256 + s * 78, 260, 4, 256 + s * 78, 260, 38);
+      cheekSpec.addColorStop(0, 'rgba(255, 238, 222, 0.20)');
+      cheekSpec.addColorStop(1, 'rgba(255, 238, 222, 0)');
+      ctx.fillStyle = cheekSpec;
+      ctx.fillRect(0, 0, S, S);
+
+      const temple = ctx.createRadialGradient(256 + s * 172, 256, 20, 256 + s * 172, 256, 124);
+      temple.addColorStop(0, 'rgba(24, 13, 9, 0.56)');
+      temple.addColorStop(1, 'rgba(24, 13, 9, 0)');
+      ctx.fillStyle = temple;
+      ctx.fillRect(0, 0, S, S);
+    }
+
+    // Defined realistic jaw shadow & fine commando beard stubble for male operator
     if (!isFemale) {
-      const jaw = ctx.createRadialGradient(128, 198, 22, 128, 198, 76);
-      jaw.addColorStop(0, 'rgba(34, 24, 18, 0.42)');
-      jaw.addColorStop(0.65, 'rgba(34, 24, 18, 0.26)');
-      jaw.addColorStop(1, 'rgba(34, 24, 18, 0)');
+      const jaw = ctx.createRadialGradient(256, 398, 42, 256, 398, 152);
+      jaw.addColorStop(0, 'rgba(30, 20, 14, 0.44)');
+      jaw.addColorStop(0.65, 'rgba(30, 20, 14, 0.26)');
+      jaw.addColorStop(1, 'rgba(30, 20, 14, 0)');
       ctx.fillStyle = jaw;
-      ctx.fillRect(36, 148, 184, 104);
-      // Subtle micro-stubble texture dots
-      let seed = 4219;
-      const rand = () => {
-        seed = (seed * 1664525 + 1013904223) >>> 0;
-        return seed / 4294967296;
-      };
-      ctx.fillStyle = 'rgba(28, 20, 15, 0.36)';
-      for (let i = 0; i < 420; i++) {
-        const px = 70 + rand() * 116;
-        const py = 170 + rand() * 68;
-        const dx = (px - 128) / 60;
-        const dy = (py - 196) / 42;
-        if (dx * dx + dy * dy < 1.0 && !(py > 176 && py < 194 && Math.abs(px - 128) < 22)) {
-          ctx.fillRect(px, py, 1.5, 1.5);
+      ctx.fillRect(72, 296, 368, 208);
+
+      ctx.fillStyle = 'rgba(26, 18, 13, 0.42)';
+      for (let i = 0; i < 1100; i++) {
+        const px = 136 + rand() * 240;
+        const py = 336 + rand() * 140;
+        const dx = (px - 256) / 122;
+        const dy = (py - 396) / 86;
+        if (dx * dx + dy * dy < 1.0 && !(py > 350 && py < 388 && Math.abs(px - 256) < 46)) {
+          ctx.fillRect(px, py, 1.6, 2.2);
         }
       }
     }
 
-    // Subtle upper eye-socket AO
+    // Soft eye-socket AO & feathered hair-stroke eyebrows
     for (const s of [-1, 1]) {
-      const ex = 128 + s * 36;
-      const ey = 108;
-      const socket = ctx.createRadialGradient(ex, ey - 3, 4, ex, ey, 28);
-      socket.addColorStop(0, 'rgba(42, 22, 14, 0.38)');
+      const ex = 256 + s * 72;
+      const ey = 218;
+      const socket = ctx.createRadialGradient(ex, ey - 8, 8, ex, ey, 56);
+      socket.addColorStop(0, 'rgba(42, 22, 14, 0.40)');
       socket.addColorStop(1, 'rgba(42, 22, 14, 0)');
       ctx.fillStyle = socket;
-      ctx.fillRect(ex - 30, ey - 30, 60, 60);
-    }
+      ctx.fillRect(ex - 62, ey - 62, 124, 124);
 
-    // Furrowed realistic eyebrows
-    for (const s of [-1, 1]) {
-      ctx.save();
-      ctx.strokeStyle = '#1f1510';
-      ctx.lineWidth = isFemale ? 6.5 : 9;
+      // Feathered natural eyebrow hairs
+      ctx.strokeStyle = '#1b120e';
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(128 + s * 16, 94 + (isFemale ? -1 : 2));
-      ctx.quadraticCurveTo(128 + s * 38, 86, 128 + s * 58, 93);
-      ctx.stroke();
-      ctx.restore();
+      for (let h = 0; h < 22; h++) {
+        const u = h / 21;
+        const bx = 256 + s * (30 + u * 86);
+        const by = 186 - Math.sin(u * Math.PI) * 14 + (isFemale ? -3 : 4);
+        ctx.lineWidth = isFemale ? 2.4 + (1 - u) * 1.6 : 3.4 + (1 - u) * 2.4;
+        ctx.beginPath();
+        ctx.moveTo(bx, by + 6);
+        ctx.lineTo(bx + s * 7, by - 7);
+        ctx.stroke();
+      }
     }
 
-    // Crisp expressive realistic eyes (sclera, dark brown iris, pupil, specular catchlight, lash line)
+    // Ultra-crisp realistic eyes (sclera shading, radial-striated amber-brown iris, pupil, double catchlights, tearline)
     for (const s of [-1, 1]) {
-      const ex = 128 + s * 36;
-      const ey = 110;
+      const ex = 256 + s * 72;
+      const ey = 220;
       ctx.save();
       ctx.beginPath();
-      ctx.ellipse(ex, ey, 16, isFemale ? 9.5 : 8.5, s * -0.06, 0, Math.PI * 2);
-      ctx.fillStyle = '#edeae4';
+      ctx.ellipse(ex, ey, 32, isFemale ? 19 : 17, s * -0.055, 0, Math.PI * 2);
+      ctx.fillStyle = '#efeae2';
       ctx.fill();
       ctx.clip();
 
-      // Iris
-      const iris = ctx.createRadialGradient(ex, ey, 1, ex, ey, 8.2);
-      iris.addColorStop(0, '#120b07');
-      iris.addColorStop(0.5, '#3b2314');
-      iris.addColorStop(1, '#1c1009');
+      // Upper lid ambient shadow over top of sclera
+      const lidAO = ctx.createLinearGradient(ex, ey - 20, ex, ey + 6);
+      lidAO.addColorStop(0, 'rgba(28, 16, 10, 0.48)');
+      lidAO.addColorStop(1, 'rgba(28, 16, 10, 0)');
+      ctx.fillStyle = lidAO;
+      ctx.fillRect(ex - 36, ey - 22, 72, 28);
+
+      // Radial striated dark amber-brown iris
+      const iris = ctx.createRadialGradient(ex, ey, 2, ex, ey, 16.5);
+      iris.addColorStop(0, '#0c0705');
+      iris.addColorStop(0.45, '#59331c');
+      iris.addColorStop(0.8, '#381e10');
+      iris.addColorStop(1, '#120a06');
       ctx.fillStyle = iris;
       ctx.beginPath();
-      ctx.arc(ex, ey, 7.6, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 15.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Pupil + catchlight
-      ctx.fillStyle = '#09090b';
+      ctx.strokeStyle = 'rgba(168, 108, 62, 0.28)';
+      ctx.lineWidth = 1.2;
+      for (let a = 0; a < 20; a++) {
+        const ang = (a / 20) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(ex + Math.cos(ang) * 6, ey + Math.sin(ang) * 6);
+        ctx.lineTo(ex + Math.cos(ang) * 14, ey + Math.sin(ang) * 14);
+        ctx.stroke();
+      }
+
+      // Pupil + dual specular catchlights
+      ctx.fillStyle = '#070709';
       ctx.beginPath();
-      ctx.arc(ex, ey, 3.6, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 7.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.beginPath();
-      ctx.arc(ex - 2.6, ey - 2.5, 2.0, 0, Math.PI * 2);
+      ctx.arc(ex - 5.2, ey - 5.0, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(210,235,255,0.68)';
+      ctx.beginPath();
+      ctx.arc(ex + 4.8, ey + 4.0, 1.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // Upper eyelid crease & dark lashes
-      ctx.strokeStyle = '#18100c';
-      ctx.lineWidth = isFemale ? 3.8 : 3.2;
+      // Upper lash line + subtle lower tearline highlight
+      ctx.strokeStyle = '#140c09';
+      ctx.lineWidth = isFemale ? 6.8 : 5.6;
       ctx.beginPath();
-      ctx.ellipse(ex, ey, 16.5, isFemale ? 9.6 : 8.5, s * -0.06, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.ellipse(ex, ey, 33, isFemale ? 19.5 : 17.5, s * -0.055, Math.PI * 1.04, Math.PI * 1.96);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 224, 200, 0.34)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + 2, 31, 16, s * -0.055, Math.PI * 0.14, Math.PI * 0.86);
       ctx.stroke();
     }
 
-    // Sculpted nose bridge highlight, side shadows, tip & nostrils
-    const noseGrad = ctx.createLinearGradient(112, 108, 144, 108);
-    noseGrad.addColorStop(0, 'rgba(65,36,20,0.34)');
-    noseGrad.addColorStop(0.45, 'rgba(255,232,210,0.22)');
-    noseGrad.addColorStop(0.55, 'rgba(255,232,210,0.16)');
-    noseGrad.addColorStop(1, 'rgba(65,36,20,0.34)');
+    // Sculpted nose bridge highlight, side contours, rounded tip & soft nostrils
+    const noseGrad = ctx.createLinearGradient(224, 216, 288, 216);
+    noseGrad.addColorStop(0, 'rgba(62,34,18,0.38)');
+    noseGrad.addColorStop(0.45, 'rgba(255,232,210,0.28)');
+    noseGrad.addColorStop(0.55, 'rgba(255,232,210,0.20)');
+    noseGrad.addColorStop(1, 'rgba(62,34,18,0.38)');
     ctx.fillStyle = noseGrad;
     ctx.beginPath();
-    ctx.moveTo(114, 106);
-    ctx.lineTo(142, 106);
-    ctx.lineTo(147, 152);
-    ctx.lineTo(109, 152);
+    ctx.moveTo(228, 212);
+    ctx.lineTo(284, 212);
+    ctx.lineTo(294, 304);
+    ctx.lineTo(218, 304);
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = 'rgba(255,228,205,0.28)';
+    ctx.fillStyle = 'rgba(255,232,214,0.34)';
     ctx.beginPath();
-    ctx.ellipse(128, 146, 8, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 290, 15, 11, 0, 0, Math.PI * 2);
     ctx.fill();
     for (const s of [-1, 1]) {
-      ctx.fillStyle = 'rgba(32, 16, 10, 0.72)';
+      ctx.fillStyle = 'rgba(28, 14, 9, 0.72)';
       ctx.beginPath();
-      ctx.ellipse(128 + s * 10, 153, 5.2, 3.0, s * 0.25, 0, Math.PI * 2);
+      ctx.ellipse(256 + s * 20, 306, 10.5, 5.8, s * 0.25, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Realistic determined lips & chin highlight
-    ctx.fillStyle = isFemale ? '#b35c56' : '#8f5547';
+    // Sculpted philtrum + realistic matte lips + subtle chin highlight
+    ctx.fillStyle = 'rgba(62, 32, 18, 0.18)';
+    ctx.fillRect(247, 314, 18, 34);
+    ctx.fillStyle = isFemale ? '#b55650' : '#945646';
     ctx.beginPath();
-    ctx.moveTo(104, 180);
-    ctx.quadraticCurveTo(120, 173, 128, 176);
-    ctx.quadraticCurveTo(136, 173, 152, 180);
-    ctx.quadraticCurveTo(128, 193, 104, 180);
+    ctx.moveTo(208, 360);
+    ctx.quadraticCurveTo(238, 345, 256, 352);
+    ctx.quadraticCurveTo(274, 345, 304, 360);
+    ctx.quadraticCurveTo(256, 386, 208, 360);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(32,14,10,0.68)';
-    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = 'rgba(28, 12, 9, 0.72)';
+    ctx.lineWidth = 3.6;
     ctx.beginPath();
-    ctx.moveTo(104, 180);
-    ctx.quadraticCurveTo(128, 183, 152, 180);
+    ctx.moveTo(208, 360);
+    ctx.quadraticCurveTo(256, 367, 304, 360);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,224,200,0.18)';
+    ctx.fillStyle = 'rgba(255, 224, 212, 0.22)';
     ctx.beginPath();
-    ctx.ellipse(128, 206, 14, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(256, 369, 20, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 228, 204, 0.20)';
+    ctx.beginPath();
+    ctx.ellipse(256, 412, 28, 13, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -1388,6 +1437,7 @@ function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   tex.userData.shared = true;
   cachedRealisticFaceTex[key] = tex;
   return tex;

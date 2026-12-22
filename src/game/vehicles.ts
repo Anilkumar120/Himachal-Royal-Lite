@@ -286,24 +286,37 @@ function addWheelWithRim(
   lipOuter.position.x = sideSign * (width * 0.45);
   spinGroup.add(lipOuter);
 
-  // Ventilated inner brake rotor + fixed brake caliper
+  // Larger ventilated drilled inner brake rotor + sculpted Brembo-style brake caliper
   if (rotorMat) {
     const rotor = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, width * 0.16, 20),
+      new THREE.CylinderGeometry(radius * 0.50, radius * 0.50, width * 0.14, 24),
       rotorMat
     );
     rotor.rotation.z = Math.PI / 2;
-    rotor.position.x = sideSign * (width * 0.10);
+    rotor.position.x = sideSign * (width * 0.12);
     spinGroup.add(rotor);
+    const slotRing = new THREE.Mesh(
+      new THREE.TorusGeometry(radius * 0.38, radius * 0.016, 6, 20),
+      drumMat
+    );
+    slotRing.rotation.y = Math.PI / 2;
+    slotRing.position.x = sideSign * (width * 0.19);
+    spinGroup.add(slotRing);
   }
   if (caliperMat && radius >= 0.3) {
     const caliper = new THREE.Mesh(
-      new THREE.BoxGeometry(width * 0.24, radius * 0.26, radius * 0.16),
+      new THREE.BoxGeometry(width * 0.24, radius * 0.30, radius * 0.18),
       caliperMat
     );
-    caliper.position.set(sideSign * (width * 0.16), radius * 0.18, -radius * 0.26);
+    caliper.position.set(sideSign * (width * 0.18), radius * 0.18, -radius * 0.28);
     caliper.rotation.x = -0.35;
-    pivot.add(caliper);
+    const calCap = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.25, radius * 0.08, radius * 0.09),
+      rimMat
+    );
+    calCap.position.set(sideSign * (width * 0.19), radius * 0.18, -radius * 0.28);
+    calCap.rotation.x = -0.35;
+    pivot.add(caliper, calCap);
   }
 
   // Concave split 5-twin-spoke (10-spoke Y) CNC alloy face
@@ -442,13 +455,13 @@ export function createDetailedVehicleRig(
   const pbr = getSharedVehiclePbrMaps();
   const bodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.primaryHex,
-    roughness: 0.24,
-    metalness: 0.62,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.10,
+    roughness: 0.20,
+    metalness: 0.66,
+    clearcoat: 0.94,
+    clearcoatRoughness: 0.07,
     bumpMap: pbr.paintFlakeBump,
     bumpScale: 0.003,
-    envMapIntensity: 0.92,
+    envMapIntensity: 1.05,
   });
   const accentBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentHex,
@@ -1153,6 +1166,58 @@ export function createDetailedVehicleRig(
       pillar.rotation.x = -0.92;
       root.add(pillar);
     }
+
+    // Carbon front bumper aero canards & glowing amber/crimson fender side markers
+    const amberMarkerMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    for (const sx of [-1, 1]) {
+      const canard = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.022, 0.22), splitterMat);
+      canard.position.set(sx * (bodyWidth * 0.49), 0.34, noseZ - 0.14);
+      canard.rotation.set(0.18, sx * -0.28, sx * 0.22);
+      const markerF = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.14), amberMarkerMat);
+      markerF.position.set(sx * (bodyWidth * 0.506), 0.48, 1.88);
+      const markerR = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.14), taillightMat);
+      markerR.position.set(sx * (bodyWidth * 0.506), 0.58, -1.86);
+      root.add(canard, markerF, markerR);
+    }
+
+    // Rear decklid smoked engine bay glass + metallic twin-turbo plenum bars + louver slats + fuel cap
+    const deckGlass = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.018, 0.72), glassMat);
+    deckGlass.position.set(0, 0.916, -1.24);
+    deckGlass.rotation.x = -0.05;
+    for (const px of [-0.18, 0.18]) {
+      const plenum = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.52, 10), trimSilverMat);
+      plenum.rotation.x = Math.PI / 2;
+      plenum.position.set(px, 0.89, -1.24);
+      root.add(plenum);
+    }
+    for (let lv = 0; lv < 3; lv++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.014, 0.045), splitterMat);
+      slat.position.set(0, 0.928, -1.04 - lv * 0.18);
+      slat.rotation.x = 0.22;
+      root.add(slat);
+    }
+    const fuelCap = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.012, 16), chromeMat);
+    fuelCap.position.set(0.82, 0.905, -0.98);
+    fuelCap.rotation.z = -0.25;
+    root.add(deckGlass, fuelCap);
+
+    // Dual aerodynamic windshield wipers tucked at cowl
+    for (const wxOff of [-0.28, 0.16]) {
+      const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.016, 0.022), splitterMat);
+      wiper.position.set(wxOff, 0.865, 0.82);
+      wiper.rotation.y = 0.12;
+      root.add(wiper);
+    }
+
+    // Glowing cockpit digital gauge cluster & center infotainment screen
+    const gaugeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const gaugeScreen = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.015), gaugeMat);
+    gaugeScreen.position.set(-0.39, 0.92, 0.36);
+    gaugeScreen.rotation.x = -0.3;
+    const centerScreen = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.015), gaugeMat);
+    centerScreen.position.set(0, 0.89, 0.42);
+    centerScreen.rotation.x = -0.22;
+    root.add(gaugeScreen, centerScreen);
 
     // Slim projector LED headlights & full-width crimson LED taillight bar
     addHeadlight(-0.70, 0.555, noseZ - 0.022, 0.072);
