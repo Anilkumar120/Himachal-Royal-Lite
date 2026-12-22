@@ -185,6 +185,15 @@ export function getPetGlbArchetype(petId: PetId): GlbPetArchetype {
 
 export function hasCachedPetGlbTemplate(petId: PetId): boolean {
   if (petId === 'none') return false;
+  // Use dedicated sculpted 3D rigs for cat/kitty/dino/snow leopard companions so each matches its real species & look
+  if (
+    petId === 'bastet_cat' ||
+    petId === 'frost_kitty' ||
+    petId === 'mini_dino' ||
+    petId === 'snow_leopard'
+  ) {
+    return false;
+  }
   return Boolean(cachedTemplates[getPetGlbArchetype(petId)]);
 }
 
@@ -740,6 +749,10 @@ interface SkeletonBoneRefs {
   rightUpLeg: THREE.Object3D | null;
   rightLeg: THREE.Object3D | null;
   rightFoot: THREE.Object3D | null;
+  leftFingers: THREE.Object3D[];
+  rightFingers: THREE.Object3D[];
+  leftThumb: THREE.Object3D | null;
+  rightThumb: THREE.Object3D | null;
 }
 
 function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
@@ -764,6 +777,10 @@ function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
     rightUpLeg: null,
     rightLeg: null,
     rightFoot: null,
+    leftFingers: [],
+    rightFingers: [],
+    leftThumb: null,
+    rightThumb: null,
   };
 
   model.traverse((obj) => {
@@ -792,6 +809,10 @@ function collectSkeletonBones(model: THREE.Object3D): SkeletonBoneRefs {
     else if (!refs.rightUpLeg && (n === 'rightupleg' || n === 'upperleg.r')) refs.rightUpLeg = obj;
     else if (!refs.rightLeg && (n === 'rightleg' || n === 'lowerleg.r' || n === 'shin.r')) refs.rightLeg = obj;
     else if (!refs.rightFoot && (n === 'rightfoot' || n === 'foot.r')) refs.rightFoot = obj;
+    else if (/^lefthand(index|middle|ring|pinky)[123]$/.test(n)) refs.leftFingers.push(obj);
+    else if (/^righthand(index|middle|ring|pinky)[123]$/.test(n)) refs.rightFingers.push(obj);
+    else if (!refs.leftThumb && n === 'lefthandthumb1') refs.leftThumb = obj;
+    else if (!refs.rightThumb && n === 'righthandthumb1') refs.rightThumb = obj;
   });
 
   if (!refs.spine && refs.spine2) refs.spine = refs.spine2;
@@ -1085,19 +1106,25 @@ function cloneAndStyleMaterials(
           std.opacity = 0.0;
           std.depthWrite = false;
         } else {
-          // Preserve authentic high-res Soldier.glb camo/tactical textures with restrained PBR tinting
+          // Rich high-contrast tactical armor shading so the hero pops crisply off warm sunlit backdrops
           _cTmp.setHex(primaryHex);
-          const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
-          if (luma < 0.30) {
-            _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.30 - luma) * 1.45, 0, 0.52));
+          if (xSuitSpec) {
+            // Deepen Pharaoh/Golden X-Suits toward sleek gunmetal-obsidian-bronze instead of muddy orange-tan
+            _cTmp.lerp(new THREE.Color(xSuitSpec.secondaryHex ?? 0x162033), 0.62);
+            _cTmp.lerp(new THREE.Color(0x1f2937), 0.28);
+          } else {
+            const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
+            if (luma < 0.30) {
+              _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.30 - luma) * 1.45, 0, 0.52));
+            }
+            _cTmp.lerp(_WHITE_COLOR, hasCustomOutfit ? 0.54 : 0.72);
           }
-          _cTmp.lerp(_WHITE_COLOR, xSuitSpec ? 0.36 : hasCustomOutfit ? 0.58 : 0.76);
           std.color.copy(_cTmp);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.02 : 0;
-          std.roughness = xSuitSpec ? 0.52 : 0.78;
-          std.metalness = xSuitSpec ? 0.42 : 0.14;
-          std.envMapIntensity = xSuitSpec ? 0.72 : 0.56;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.015 : 0;
+          std.roughness = xSuitSpec ? 0.44 : 0.74;
+          std.metalness = xSuitSpec ? 0.52 : 0.16;
+          std.envMapIntensity = xSuitSpec ? 0.78 : 0.58;
         }
       } else if (archetype === 'michelle') {
         std.color.setHex(0xffffff);
@@ -1528,13 +1555,13 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   });
   const facePhotoMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    emissive: 0x3b2416,
-    emissiveIntensity: 0.16,
+    emissive: 0x8d6750,
+    emissiveIntensity: 0.34,
     roughness: 0.56,
-    metalness: 0.04,
-    envMapIntensity: 0.38,
+    metalness: 0.02,
+    envMapIntensity: 0.52,
     transparent: true,
-    alphaTest: 0.15,
+    alphaTest: 0.10,
   });
 
   // 1. Refined Metallic Filigree Halo Crown (sleek, razor-tapered rays — not toy cones!)
@@ -1590,11 +1617,13 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
 
   // 3. Sculpted Lifelike Human Tactical Face (or Uploaded Player Face Photo) inside helmet/hood opening
   const faceGroup = new THREE.Group();
-  const faceGeo = new THREE.SphereGeometry(0.068, 24, 20, -Math.PI * 0.42, Math.PI * 0.84, Math.PI * 0.18, Math.PI * 0.68);
+  const faceGeo = new THREE.SphereGeometry(0.072, 24, 20, -Math.PI * 0.46, Math.PI * 0.92, Math.PI * 0.14, Math.PI * 0.72);
   faceGeo.rotateY(Math.PI / 2); // +PI/2 points SphereGeometry phi=0 dome straight forward along +Z!
   const facePhotoDisc = new THREE.Mesh(faceGeo, facePhotoMat);
-  facePhotoDisc.scale.set(0.76, 0.94, 0.42);
-  facePhotoDisc.position.set(0, 0.104, 0.118);
+  facePhotoDisc.scale.set(0.96, 1.08, 0.46);
+  facePhotoDisc.position.set(0, 0.108, 0.135);
+  facePhotoDisc.castShadow = false;
+  facePhotoDisc.receiveShadow = false;
   facePhotoDisc.visible = false;
   faceGroup.add(facePhotoDisc);
   headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, faceGroup);
@@ -1629,21 +1658,22 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
 
   const pauldronGeo = buildSculptedPauldronGeometry();
   const pauldronL = new THREE.Mesh(pauldronGeo, armorMat);
-  pauldronL.position.set(-0.215, 0.232, 0.002);
-  pauldronL.rotation.set(0.08, 0.15, 0.36);
+  pauldronL.position.set(-0.205, 0.214, -0.022);
+  pauldronL.rotation.set(0.04, 0.14, 0.44);
+  pauldronL.scale.set(0.84, 0.78, 0.82);
   const pauldronTrimL = new THREE.Mesh(pauldronGeo, armorTrimMat);
-  pauldronTrimL.position.set(-0.222, 0.242, 0.002);
-  pauldronTrimL.scale.set(0.88, 0.48, 1.04);
-  pauldronTrimL.rotation.set(0.08, 0.15, 0.36);
+  pauldronTrimL.position.set(-0.212, 0.224, -0.022);
+  pauldronTrimL.scale.set(0.74, 0.36, 0.86);
+  pauldronTrimL.rotation.set(0.04, 0.14, 0.44);
 
   const pauldronR = new THREE.Mesh(pauldronGeo, armorMat);
-  pauldronR.position.set(0.215, 0.232, 0.002);
-  pauldronR.rotation.set(0.08, -0.15, -0.36);
-  pauldronR.scale.x = -1;
+  pauldronR.position.set(0.205, 0.214, -0.022);
+  pauldronR.rotation.set(0.04, -0.14, -0.44);
+  pauldronR.scale.set(-0.84, 0.78, 0.82);
   const pauldronTrimR = new THREE.Mesh(pauldronGeo, armorTrimMat);
-  pauldronTrimR.position.set(0.222, 0.242, 0.002);
-  pauldronTrimR.scale.set(-0.88, 0.48, 1.04);
-  pauldronTrimR.rotation.set(0.08, -0.15, -0.36);
+  pauldronTrimR.position.set(0.212, 0.224, -0.022);
+  pauldronTrimR.scale.set(-0.74, 0.36, 0.86);
+  pauldronTrimR.rotation.set(0.04, -0.14, -0.44);
 
   // Back spinal harness connecting wings realistically to upper torso
   const backHarness = new THREE.Mesh(crestGeo, armorMat);
@@ -1770,7 +1800,7 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
 
   for (const grp of [headMount, spineMount]) {
     grp.traverse((o) => {
-      if ((o as THREE.Mesh).isMesh) {
+      if ((o as THREE.Mesh).isMesh && o !== facePhotoDisc) {
         o.castShadow = castShadow;
         o.receiveShadow = true;
       }
@@ -1814,14 +1844,14 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       const isHumanGlb = archetype === 'soldier' || archetype === 'xbot' || !archetype;
       faceGroup.visible = Boolean(faceDataUrl) || isHumanGlb;
       if (archetype === 'soldier') {
-        facePhotoDisc.position.set(0, 0.104, 0.118);
-        facePhotoDisc.scale.set(0.76, 0.94, 0.42);
+        facePhotoDisc.position.set(0, 0.108, 0.135);
+        facePhotoDisc.scale.set(0.96, 1.08, 0.46);
       } else if (archetype === 'xbot') {
-        facePhotoDisc.position.set(0, 0.080, 0.084);
-        facePhotoDisc.scale.set(0.78, 0.96, 0.48);
+        facePhotoDisc.position.set(0, 0.082, 0.090);
+        facePhotoDisc.scale.set(0.86, 1.02, 0.48);
       } else {
-        facePhotoDisc.position.set(0, 0.080, 0.082);
-        facePhotoDisc.scale.set(0.78, 0.94, 0.48);
+        facePhotoDisc.position.set(0, 0.082, 0.088);
+        facePhotoDisc.scale.set(0.86, 1.0, 0.48);
       }
 
       if (faceDataUrl !== lastFaceDataUrl || !facePhotoMat.map) {
@@ -1864,24 +1894,24 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         flameMantleGrp.visible = isIgnis;
         wingLeftPivot.visible = !isIgnis;
         wingRightPivot.visible = !isIgnis;
-        armorMat.color.setHex(xSpec.primaryHex).lerp(new THREE.Color(0x0b121c), isIgnis ? 0.56 : 0.48);
+        armorMat.color.setHex(xSpec.secondaryHex ?? 0x162033).lerp(new THREE.Color(0x0b1220), isIgnis ? 0.45 : 0.40);
         armorMat.emissive.setHex(0x000000);
         armorMat.emissiveIntensity = 0.0;
-        armorMat.roughness = 0.38;
-        armorMat.metalness = 0.66;
-        armorMat.envMapIntensity = 0.78;
-        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x4f2f06), 0.38);
+        armorMat.roughness = 0.34;
+        armorMat.metalness = 0.72;
+        armorMat.envMapIntensity = 0.88;
+        armorTrimMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x6b450c), 0.28);
         armorTrimMat.emissive.setHex(0x000000);
         armorTrimMat.emissiveIntensity = 0.0;
-        armorTrimMat.roughness = 0.28;
-        armorTrimMat.metalness = 0.84;
-        armorTrimMat.envMapIntensity = 0.86;
-        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x3f2608), 0.44);
+        armorTrimMat.roughness = 0.24;
+        armorTrimMat.metalness = 0.90;
+        armorTrimMat.envMapIntensity = 0.94;
+        wingEdgeMat.color.setHex(xSpec.accentHex).lerp(new THREE.Color(0x523108), 0.34);
         wingEdgeMat.emissive.setHex(0x000000);
         wingEdgeMat.emissiveIntensity = 0.0;
-        wingEdgeMat.roughness = 0.32;
-        wingEdgeMat.metalness = 0.78;
-        wingEdgeMat.envMapIntensity = 0.80;
+        wingEdgeMat.roughness = 0.28;
+        wingEdgeMat.metalness = 0.86;
+        wingEdgeMat.envMapIntensity = 0.88;
         const wingScale = 0.88 + Math.min(4, Math.max(0, xSuitLevel - 1)) * 0.09;
         wingLeftPivot.scale.setScalar(wingScale);
         wingRightPivot.scale.setScalar(wingScale);
@@ -2521,26 +2551,53 @@ function applyBoneEmoteAndWeaponPose(
     return;
   }
 
-  // Two-handed Weapon Grip Pose in root (+Z front) space — exact spacing matched to AR pistol grip & handguard
+  // Two-handed Weapon Grip Pose in root (+Z front) space — tight palm contact on pistol grip & handguard
   if (opts.lobbyStance) {
-    // BGMI Tactical Ready Hold: right hand firmly seated on pistol grip, left elbow forward cradling handguard cleanly
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.24, -0.66, 0.44, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.16, 0.14, 0.92, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.18, -0.58, 0.72, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.54, 0.10, 0.78, 0.96);
+    // Grounded confident tactical A-stance (plants BOTH boots firmly on the stone tiles)
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.08, -0.97, 0.12, 0.78);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.02, -0.99, -0.04, 0.78);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.09, -0.99, 0.05, 0.88);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.02, -0.99, -0.02, 0.88);
+    // BGMI Tactical Ready Hold: right palm firmly wrapping pistol grip, left hand cradling underneath foregrip
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, -0.72, 0.36, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.14, 0.08, 0.92, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.70, 0.66, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.44, -0.10, 0.78, 0.96);
   } else {
     // Combat Forward Aim Hold: Right shoulder & hand aiming +Z forward, Left hand tucked forward under handguard
     const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
     tiltSpineInRootSpace(root, bones.spine, -recoilLift * 0.25, 0, 0);
     aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.14, -0.32 + recoilLift * 0.35, 0.92, 0.96);
     aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.08, 0.22 + recoilLift * 0.25, 0.96, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.38 + recoilLift * 0.2, 0.88, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.36, 0.24 + recoilLift * 0.2, 0.89, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.44 + recoilLift * 0.2, 0.86, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.34, 0.08 + recoilLift * 0.2, 0.88, 0.96);
+  }
+
+  // Mixamo finger bones extend along +Y and palm faces -X -> positive Z rotation curls fingers cleanly INTO the palm!
+  for (const f of bones.rightFingers) {
+    _tmpEuler.set(0, 0, 0.86, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    f.quaternion.multiply(_tmpQuat);
+  }
+  for (const f of bones.leftFingers) {
+    _tmpEuler.set(0, 0, 0.62, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    f.quaternion.multiply(_tmpQuat);
+  }
+  if (bones.rightThumb) {
+    _tmpEuler.set(-0.22, 0, 0.42, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    bones.rightThumb.quaternion.multiply(_tmpQuat);
+  }
+  if (bones.leftThumb) {
+    _tmpEuler.set(0.22, 0, 0.38, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    bones.leftThumb.quaternion.multiply(_tmpQuat);
   }
 }
 
-// Local grip anchor matching createWeaponVisualBundle pistolGrip (0, -0.042, -0.096)
-const _WEAPON_GRIP_LOCAL = new THREE.Vector3(0, -0.042, -0.096);
+// Local grip anchor aligned directly onto pistol grip behind magwell (right palm hugs grip, not receiver side)
+const _WEAPON_GRIP_LOCAL = new THREE.Vector3(-0.012, -0.056, -0.088);
 const _gripOffsetWorld = new THREE.Vector3();
 const _basisRight = new THREE.Vector3();
 const _basisUp = new THREE.Vector3();
@@ -2821,7 +2878,7 @@ export class GlbPetAnimator {
     this.orientPivot.add(this.model);
     this.orientPivot.updateMatrixWorld(true);
 
-    // Add realistic glossy dark eyes with crisp white catchlights + satin dark leather button nose on Fox.glb
+    // Subtle flush dark almond eyes & leather nose cap on Fox.glb (no protruding cartoon marbles)
     if (this.archetype === 'fox') {
       const headBone = this.model.getObjectByName('b_Head_05') ?? null;
       this.headBoneRef = headBone;
@@ -2832,24 +2889,20 @@ export class GlbPetAnimator {
           if ((o as THREE.Mesh).isMesh) foxMeshes.push(o as THREE.Mesh);
         });
         const eyeMat = new THREE.MeshPhysicalMaterial({
-          color: 0x110c0a,
-          roughness: 0.06,
-          metalness: 0.12,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.02,
-          envMapIntensity: 1.8,
-        });
-        const catchMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-        const noseMat = new THREE.MeshPhysicalMaterial({
-          color: 0x181312,
-          roughness: 0.28,
+          color: 0x16100e,
+          roughness: 0.08,
           metalness: 0.08,
-          clearcoat: 0.65,
-          clearcoatRoughness: 0.18,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 1.4,
         });
-        const eyeGeo = new THREE.SphereGeometry(0.017, 14, 12);
-        const catchGeo = new THREE.SphereGeometry(0.0052, 8, 8);
-        const noseGeo = new THREE.SphereGeometry(0.019, 14, 12);
+        const noseMat = new THREE.MeshStandardMaterial({
+          color: 0x1a1412,
+          roughness: 0.34,
+          metalness: 0.06,
+        });
+        const eyeGeo = new THREE.SphereGeometry(0.0082, 12, 10);
+        const noseGeo = new THREE.SphereGeometry(0.0095, 10, 8);
         const featGrp = new THREE.Group();
         featGrp.name = 'FoxFacialFeatures';
 
@@ -2864,45 +2917,41 @@ export class GlbPetAnimator {
         headBone.updateMatrixWorld(true);
         const toFeatLocal = (worldPt: THREE.Vector3) => featGrp.worldToLocal(worldPt.clone());
 
-        // Map known Fox.glb raw rest-space facial landmarks onto the normalized world model using Raycaster
         const box = new THREE.Box3().setFromObject(this.model);
         const sz = box.getSize(new THREE.Vector3());
         const cx = (box.min.x + box.max.x) * 0.5;
-        const noseRayOrigin = new THREE.Vector3(cx, box.min.y + sz.y * 0.70, box.max.z + 0.35);
+        const noseRayOrigin = new THREE.Vector3(cx, box.min.y + sz.y * 0.69, box.max.z + 0.35);
         const ray = new THREE.Raycaster(noseRayOrigin, new THREE.Vector3(0, 0, -1), 0.01, 1.5);
         const noseHits = ray.intersectObjects(foxMeshes, false);
         const nosePos = noseHits.length > 0
-          ? noseHits[0].point.clone().add(new THREE.Vector3(0, -0.002, 0.006))
-          : new THREE.Vector3(cx, box.min.y + sz.y * 0.70, box.max.z - 0.004);
+          ? noseHits[0].point.clone().add(new THREE.Vector3(0, -0.002, -0.004))
+          : new THREE.Vector3(cx, box.min.y + sz.y * 0.69, box.max.z - 0.012);
         const noseMesh = new THREE.Mesh(noseGeo, noseMat);
-        noseMesh.scale.set(1.22, 0.86, 0.92);
+        noseMesh.scale.set(1.18, 0.72, 0.68);
         noseMesh.position.copy(toFeatLocal(nosePos));
         featGrp.add(noseMesh);
 
         for (const side of [-1, 1]) {
           const eyeOrigin = new THREE.Vector3(
-            cx + side * sz.x * 0.24,
+            cx + side * sz.x * 0.23,
             box.min.y + sz.y * 0.79,
             box.max.z + 0.35
           );
-          const eyeDir = new THREE.Vector3(-side * 0.14, -0.06, -1).normalize();
+          const eyeDir = new THREE.Vector3(-side * 0.18, -0.05, -1).normalize();
           const eRay = new THREE.Raycaster(eyeOrigin, eyeDir, 0.01, 1.5);
           const hits = eRay.intersectObjects(foxMeshes, false);
           const hitPt = hits.length > 0
-            ? hits[0].point.clone().add(new THREE.Vector3(side * 0.004, 0.002, 0.006))
+            ? hits[0].point.clone().add(new THREE.Vector3(-side * 0.002, 0.001, -0.004))
             : new THREE.Vector3(
-                cx + side * sz.x * 0.20,
+                cx + side * sz.x * 0.19,
                 box.min.y + sz.y * 0.79,
-                box.max.z - sz.z * 0.11
+                box.max.z - sz.z * 0.14
               );
           const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
+          eyeMesh.scale.set(1.05, 0.85, 0.52);
+          eyeMesh.rotation.y = side * 0.42;
           eyeMesh.position.copy(toFeatLocal(hitPt));
           featGrp.add(eyeMesh);
-
-          const catchPt = hitPt.clone().add(new THREE.Vector3(side * 0.003 + 0.004, 0.007, 0.013));
-          const catchMesh = new THREE.Mesh(catchGeo, catchMat);
-          catchMesh.position.copy(toFeatLocal(catchPt));
-          featGrp.add(catchMesh);
         }
         this.foxFeatureGroup = featGrp;
       }
@@ -3389,6 +3438,10 @@ export class GlbCharacterController {
     rightUpLeg: null,
     rightLeg: null,
     rightFoot: null,
+    leftFingers: [],
+    rightFingers: [],
+    leftThumb: null,
+    rightThumb: null,
   };
   private normScale = 1;
 

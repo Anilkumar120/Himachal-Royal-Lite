@@ -6081,60 +6081,190 @@ export function createPetRig(
     let baseHoverY = 0;
 
     if (petId === 'bastet_cat') {
-      bodyMat.roughness = 0.28;
-      bodyMat.metalness = 0.22;
-      // Sleek seated Egyptian Bastet cat (Image 2!)
-      const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.145, 14, 12), bodyMat);
-      haunch.scale.set(0.82, 1.05, 1.15);
-      haunch.position.set(0, 0.145, -0.05);
+      // Sleek sculpted obsidian-and-gold Egyptian Bastet temple cat
+      bodyMat.roughness = 0.36;
+      bodyMat.metalness = 0.24;
+      const furInnerEarMat = new THREE.MeshStandardMaterial({ color: 0x3f2a2d, roughness: 0.72, metalness: 0.08 });
+      const eyeRimMat = new THREE.MeshStandardMaterial({ color: 0xc9962a, roughness: 0.28, metalness: 0.82 });
+      const irisMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.36,
+        roughness: 0.08,
+        metalness: 0.08,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+      });
+      const slitMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
+      const whiskerMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.35 });
+
+      // Smooth rounded haunches & lower spine
+      const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.152, 22, 18), bodyMat);
+      haunch.scale.set(0.84, 1.02, 1.18);
+      haunch.position.set(0, 0.148, -0.055);
       haunch.castShadow = castShadow;
-      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.125, 0.28, 12), bodyMat);
-      chest.position.set(0, 0.27, 0.02);
-      chest.rotation.x = 0.16;
+
+      const flank = new THREE.Mesh(new THREE.CapsuleGeometry(0.102, 0.16, 10, 18), bodyMat);
+      flank.position.set(0, 0.245, -0.015);
+      flank.rotation.x = 0.38;
+      flank.castShadow = castShadow;
+
+      // Graceful upright tapered chest & neck
+      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.120, 0.31, 20), bodyMat);
+      chest.position.set(0, 0.285, 0.032);
+      chest.rotation.x = 0.14;
       chest.castShadow = castShadow;
-      // Gilded & turquoise Egyptian usekh collar
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.102, 0.026, 8, 20), scarfMat);
+
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.072, 0.16, 18), bodyMat);
+      neck.position.set(0, 0.425, 0.056);
+      neck.rotation.x = 0.08;
+      neck.castShadow = castShadow;
+
+      // Fitted beveled Egyptian usekh collar hugging the shoulders + carved scarab medallion
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.076, 0.014, 12, 28), scarfMat);
       collar.rotation.x = Math.PI * 0.42;
-      collar.position.set(0, 0.38, 0.045);
-      const collarGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), accentMat);
-      collarGem.position.set(0, 0.355, 0.142);
-      // Slender front legs seated neatly
+      collar.position.set(0, 0.388, 0.052);
+      const collarBib = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.108, 0.048, 24, 1, false), scarfMat);
+      collarBib.position.set(0, 0.368, 0.054);
+      collarBib.rotation.x = 0.14;
+      const collarInner = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.009, 10, 26), accentMat);
+      collarInner.rotation.x = Math.PI * 0.42;
+      collarInner.position.set(0, 0.356, 0.058);
+      const collarRim = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.006, 8, 28), goldMat);
+      collarRim.rotation.x = Math.PI * 0.42;
+      collarRim.position.set(0, 0.348, 0.062);
+      const scarabBase = new THREE.Mesh(new THREE.SphereGeometry(0.028, 14, 12), goldMat);
+      scarabBase.scale.set(0.95, 1.25, 0.42);
+      scarabBase.position.set(0, 0.336, 0.148);
+      const collarGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.021, 1), accentMat);
+      collarGem.scale.set(0.85, 1.15, 0.55);
+      collarGem.position.set(0, 0.336, 0.158);
+
+      // Organically tapered feline front legs flowing from shoulders to paws + golden anklets
       for (const s of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.024, 0.28, 8), bodyMat);
-        leg.position.set(s * 0.055, 0.14, 0.10);
-        pivot.add(leg);
-        const paw = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), bodyMat);
-        paw.position.set(s * 0.055, 0.02, 0.125);
-        pivot.add(paw);
+        const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.046, 14, 12), bodyMat);
+        shoulder.scale.set(0.88, 1.12, 1.04);
+        shoulder.position.set(s * 0.064, 0.275, 0.056);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.021, 0.26, 16), bodyMat);
+        leg.position.set(s * 0.058, 0.140, 0.088);
+        leg.rotation.x = -0.15;
+        leg.castShadow = castShadow;
+        const anklet = new THREE.Mesh(new THREE.TorusGeometry(0.024, 0.005, 8, 16), goldMat);
+        anklet.rotation.x = Math.PI / 2;
+        anklet.position.set(s * 0.058, 0.052, 0.104);
+        const paw = new THREE.Mesh(new THREE.SphereGeometry(0.029, 12, 10), bodyMat);
+        paw.scale.set(0.95, 0.60, 1.32);
+        paw.position.set(s * 0.058, 0.017, 0.122);
+        // Folded hind haunch tuck
+        const hindKnee = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), bodyMat);
+        hindKnee.scale.set(0.75, 0.96, 1.15);
+        hindKnee.position.set(s * 0.092, 0.11, -0.018);
+        const hindPaw = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), bodyMat);
+        hindPaw.scale.set(0.9, 0.58, 1.25);
+        hindPaw.position.set(s * 0.092, 0.017, 0.046);
+        pivot.add(shoulder, leg, anklet, paw, hindKnee, hindPaw);
       }
-      // Sculpted regal head + tall pointed ears + glowing amber slit eyes
-      headPivot.position.set(0, 0.47, 0.065);
-      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.098, 14, 12), bodyMat);
-      skull.scale.set(0.92, 0.96, 1.08);
+
+      // Sculpted regal feline head + muzzle + nose leather + amber slit eyes + whiskers + tall cupped ears
+      headPivot.position.set(0, 0.492, 0.065);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(0.094, 22, 18), bodyMat);
+      skull.scale.set(0.94, 0.92, 1.06);
       headPivot.add(skull);
+
+      const cheekBridge = new THREE.Mesh(new THREE.SphereGeometry(0.056, 16, 12), bodyMat);
+      cheekBridge.scale.set(1.22, 0.70, 0.85);
+      cheekBridge.position.set(0, -0.024, 0.066);
+      headPivot.add(cheekBridge);
+
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.040, 14, 12), bodyMat);
+      muzzle.scale.set(1.06, 0.78, 1.15);
+      muzzle.position.set(0, -0.028, 0.102);
+      headPivot.add(muzzle);
+
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(0.013, 12, 10), nosePadMat);
+      nose.scale.set(1.28, 0.78, 0.75);
+      nose.position.set(0, -0.016, 0.145);
+      headPivot.add(nose);
+
+      // Refined golden forehead uraeus emblem
+      const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.0125, 1), goldMat);
+      crest.scale.set(0.75, 1.32, 0.48);
+      crest.position.set(0, 0.056, 0.090);
+      headPivot.add(crest);
+
       for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.135, 6), bodyMat);
-        ear.position.set(s * 0.058, 0.125, -0.01);
-        ear.rotation.z = -s * 0.16;
+        // Tall sculpted Egyptian cat ear with subtle rose-dark inner hollow & snug pierced gold ring
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.039, 0.148, 12), bodyMat);
+        ear.scale.set(0.88, 1.0, 0.62);
+        ear.position.set(s * 0.056, 0.128, -0.008);
+        ear.rotation.z = -s * 0.15;
+        ear.rotation.y = s * 0.12;
         headPivot.add(ear);
-        const earRing = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.004, 6, 12), goldMat);
-        earRing.position.set(s * 0.088, 0.09, 0.0);
+
+        const earInner = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.108, 10), furInnerEarMat);
+        earInner.scale.set(0.85, 1.0, 0.36);
+        earInner.position.set(s * 0.055, 0.122, 0.011);
+        earInner.rotation.z = -s * 0.15;
+        earInner.rotation.y = s * 0.12;
+        headPivot.add(earInner);
+
+        const earRing = new THREE.Mesh(new THREE.TorusGeometry(0.0125, 0.0036, 8, 16), goldMat);
+        earRing.position.set(s * 0.072, 0.096, 0.002);
+        earRing.rotation.y = s * 0.30;
         headPivot.add(earRing);
-        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), amberEyeMat);
-        eye.scale.set(1.25, 0.72, 0.5);
-        eye.position.set(s * 0.04, 0.015, 0.092);
-        headPivot.add(eye);
+
+        // Gilded kohl eyeliner rim + glowing clearcoat amber eye + vertical slit pupil + crisp white catchlight
+        const eyeHolder = new THREE.Group();
+        eyeHolder.position.set(s * 0.039, 0.016, 0.083);
+        eyeHolder.rotation.y = s * 0.28;
+        eyeHolder.rotation.z = -s * 0.14;
+
+        const eyeRim = new THREE.Mesh(new THREE.TorusGeometry(0.0185, 0.0034, 8, 18), eyeRimMat);
+        eyeRim.scale.set(1.12, 0.64, 0.46);
+        eyeHolder.add(eyeRim);
+
+        const eyeIris = new THREE.Mesh(new THREE.SphereGeometry(0.0165, 14, 12), irisMat);
+        eyeIris.scale.set(1.08, 0.62, 0.42);
+        eyeHolder.add(eyeIris);
+
+        const slit = new THREE.Mesh(new THREE.SphereGeometry(0.0082, 10, 8), slitMat);
+        slit.scale.set(0.36, 1.15, 0.42);
+        slit.position.set(0, 0, 0.0058);
+        eyeHolder.add(slit);
+
+        const catchDot = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 8, 8), whiteMat);
+        catchDot.position.set(s * 0.004 + 0.0018, 0.004, 0.0086);
+        eyeHolder.add(catchDot);
+
+        headPivot.add(eyeHolder);
+
+        // Fine curved feline whiskers
+        for (let w = 0; w < 2; w++) {
+          const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0006, 0.072, 5), whiskerMat);
+          whisker.rotation.z = Math.PI / 2 + s * (0.08 + w * 0.14);
+          whisker.rotation.y = -s * 0.25;
+          whisker.position.set(s * 0.066, -0.026 - w * 0.010, 0.116);
+          headPivot.add(whisker);
+        }
       }
-      // Curled upright tail
-      tailPivot.position.set(0, 0.08, -0.17);
+
+      // Graceful curved upright temple-cat tail with gold tail-band tip
+      tailPivot.position.set(0, 0.075, -0.17);
       const tCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0.06, 0.14, -0.10),
-        new THREE.Vector3(0.11, 0.30, -0.05),
-        new THREE.Vector3(0.08, 0.40, 0.01),
+        new THREE.Vector3(0.07, 0.13, -0.11),
+        new THREE.Vector3(0.125, 0.29, -0.04),
+        new THREE.Vector3(0.085, 0.42, 0.045),
+        new THREE.Vector3(0.045, 0.46, 0.095),
       ]);
-      tailPivot.add(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 12, 0.02, 7, false), bodyMat));
-      pivot.add(haunch, chest, collar, collarGem, headPivot, tailPivot);
+      const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tCurve, 20, 0.020, 10, false), bodyMat);
+      tailMesh.castShadow = castShadow;
+      const tailBand = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.0048, 8, 16), goldMat);
+      tailBand.position.set(0.085, 0.42, 0.045);
+      tailBand.rotation.x = Math.PI * 0.35;
+      tailPivot.add(tailMesh, tailBand);
+
+      pivot.add(haunch, flank, chest, neck, collar, collarBib, collarInner, collarRim, scarabBase, collarGem, headPivot, tailPivot);
     } else if (petId === 'frost_kitty') {
       // Plush crimson-and-gold hooded winter kitty (Image 1!)
       const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.38, 16), scarfMat);

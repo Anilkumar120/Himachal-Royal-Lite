@@ -114,6 +114,7 @@ import {
 } from './characters.ts';
 import {
   getCreatureGlbArchetype,
+  getPetGlbArchetype,
   GlbBotAnimator,
   GlbCharacterController,
   GlbPetAnimator,
@@ -1488,7 +1489,10 @@ export class GameEngine {
     );
     this.localRig.root.add(this.glbController.root);
     this.syncGlbLoadout();
-    void preloadAllGlbTemplates(getCreatureGlbArchetype(this.localCreature));
+    void preloadAllGlbTemplates(
+      getCreatureGlbArchetype(this.localCreature),
+      this.localPet !== 'none' ? getPetGlbArchetype(this.localPet) : undefined
+    );
     this.unsubGlbReady = onGlbTemplatesReady(() => {
       if (this.disposed) return;
       this.syncGlbLoadout();
@@ -3762,8 +3766,7 @@ export class GameEngine {
             eq.helmet !== DEFAULT_EQUIPPED_SKINS.helmet)));
     const showBag =
       !this.lobbyDisplayFlags.hideBag &&
-      !hasXSuit &&
-      eq.bag !== DEFAULT_EQUIPPED_SKINS.bag
+      !hasXSuit
         ? 1
         : 0;
     this.localRig.setGearLevels(0, showHelm ? 3 : 0, showBag, false);
@@ -9491,7 +9494,7 @@ export class GameEngine {
               pedY + cs.petJumpY,
               pedZ + petOffX * sinL + petOffZ * cosL
             );
-            this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw * 0.35 + 0.32;
+            this.lobbyPetRig.root.rotation.y = Math.PI + this.lobbyYaw * 0.35 - 0.36;
             this.lobbyPetRig.root.scale.setScalar(cs.petScale);
             const petReacting = this.elapsedSec < this.lobbyPetAnimUntil;
             this.lobbyPetRig.animate(
