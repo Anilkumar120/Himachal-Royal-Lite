@@ -10,6 +10,8 @@ import {
   Coins,
   Crown,
   Gamepad2,
+  Gauge,
+  Lightbulb,
   MapPin,
   Maximize2,
   MessageSquare,
@@ -136,6 +138,9 @@ interface LobbyHudProps {
   onToggleLobbySpeaker?: () => void;
   voiceMicStatus?: 'idle' | 'connecting' | 'live' | 'denied' | 'unavailable';
   speakingPeerIds?: string[];
+  lobbyCarLightsOn?: boolean;
+  onToggleLobbyCarLights?: () => void;
+  onCycleGraphicsTier?: () => void;
 }
 
 export const LobbyHud: React.FC<LobbyHudProps> = ({
@@ -198,6 +203,9 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
   onToggleLobbySpeaker,
   voiceMicStatus = 'idle',
   speakingPeerIds = [],
+  lobbyCarLightsOn = false,
+  onToggleLobbyCarLights,
+  onCycleGraphicsTier,
 }) => {
   const dragPointerRef = useRef<number | null>(null);
   const lastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -869,6 +877,38 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 )}
                 <span className="hidden uppercase tracking-wider sm:inline">
                   {settings.voiceMuted ? 'Muted' : 'Spk'}
+                </span>
+              </button>
+            )}
+            {onToggleLobbyCarLights && (
+              <button
+                type="button"
+                onClick={onToggleLobbyCarLights}
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow transition ${
+                  lobbyCarLightsOn
+                    ? 'border-amber-300 bg-amber-400 text-slate-950'
+                    : 'border-slate-700/90 bg-slate-950/88 text-slate-200 hover:border-amber-400 hover:text-amber-300'
+                }`}
+                title={lobbyCarLightsOn ? 'Turn Off Parked Car Headlights' : 'Turn On Parked Car Headlights'}
+                aria-label="Toggle Parked Car Lights"
+              >
+                <Lightbulb className="h-3 w-3 shrink-0" />
+                <span className="hidden uppercase tracking-wider sm:inline">
+                  {lobbyCarLightsOn ? 'Lights On' : 'Lights'}
+                </span>
+              </button>
+            )}
+            {onCycleGraphicsTier && (
+              <button
+                type="button"
+                onClick={onCycleGraphicsTier}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700/90 bg-slate-950/88 px-2 py-1 text-[9.5px] font-bold text-cyan-300 shadow hover:border-cyan-400"
+                title="Quick Cycle Graphics Realism Tier"
+                aria-label="Cycle Graphics Quality"
+              >
+                <Gauge className="h-3 w-3 shrink-0" />
+                <span className="uppercase tracking-wider">
+                  {(settings.graphics?.tier ?? settings.quality).toUpperCase()}
                 </span>
               </button>
             )}

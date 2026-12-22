@@ -804,9 +804,9 @@ export function getContactShadowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const sg = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-    sg.addColorStop(0, 'rgba(2, 6, 23, 0.55)');
-    sg.addColorStop(0.55, 'rgba(2, 6, 23, 0.24)');
-    sg.addColorStop(1, 'rgba(2, 6, 23, 0)');
+    sg.addColorStop(0, 'rgba(18, 14, 10, 0.56)');
+    sg.addColorStop(0.55, 'rgba(18, 14, 10, 0.24)');
+    sg.addColorStop(1, 'rgba(18, 14, 10, 0)');
     ctx.fillStyle = sg;
     ctx.fillRect(0, 0, 128, 128);
   }
@@ -6947,12 +6947,12 @@ export function createWeaponVisualBundle(
   // Internal crystalline core shimmer (only visible on Glacier / crystalline gun skins!)
   const iceCoreMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
-    emissive: 0x7dd3fc,
-    emissiveIntensity: 0.72,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.44,
     roughness: 0.14,
     metalness: 0.25,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.90,
   });
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0x7c3f18,
@@ -6973,13 +6973,16 @@ export function createWeaponVisualBundle(
     envMapIntensity: 1.6,
   });
   const lensGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
-    emissiveIntensity: 0.28,
-    roughness: 0.04,
-    metalness: 0.14,
+    color: 0x0ea5e9,
+    emissive: 0x0369a1,
+    emissiveIntensity: 0.22,
+    roughness: 0.03,
+    metalness: 0.24,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.02,
+    iridescence: 0.65,
+    iridescenceIOR: 1.38,
+    envMapIntensity: 1.9,
   });
   const bladeMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
@@ -7332,11 +7335,14 @@ export function createWeaponVisualBundle(
     activeFinishKey = finishKey;
 
     if (isGlacier) {
-      // Photorealistic translucent crystalline frosted-ice Glacier M416 (matching BGMI reference!)
-      applyCrystalFinish(gunBodyMat, 0x99dcff, 0.82, 0.14, recompile);
-      applyCrystalFinish(gunAccentMat, 0xbcecff, 0.78, 0.22, recompile);
-      applyCrystalFinish(gunMetalMat, 0x6ba7cc, 0.90, 0.10, recompile);
-      applyCrystalFinish(magMat, 0xa8e1ff, 0.76, 0.18, recompile);
+      // Photorealistic Glacier M416: frosted translucent ice receiver & handguard paired with
+      // crisp dark anodized titanium gunmetal barrel/rails/optics and smoked polymer magazine!
+      applyCrystalFinish(gunBodyMat, 0x8ad4ff, 0.84, 0.10, recompile);
+      applyCrystalFinish(gunAccentMat, 0xb6e8ff, 0.80, 0.16, recompile);
+      resetStandardFinish(gunMetalMat, textures?.gunMetalTex ?? null, 0.24, 0.92, 0.42, 0.16, 1.55, recompile);
+      gunMetalMat.color.setHex(0x283647);
+      resetStandardFinish(magMat, textures?.carbonWeaveTex ?? null, 0.42, 0.44, 0.36, 0.18, 1.32, recompile);
+      magMat.color.setHex(0x1f2f42);
     } else if (isArcane) {
       resetStandardFinish(gunBodyMat, getCustomGunSkinTexture('arcane'), 0.26, 0.86, 0.85, 0.12, 1.55, recompile);
       resetStandardFinish(gunAccentMat, getCustomGunSkinTexture('arcane'), 0.18, 0.94, 0.95, 0.10, 1.65, recompile);

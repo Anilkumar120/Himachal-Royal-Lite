@@ -1447,9 +1447,11 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
     color: 0xb08230,
     emissive: 0x6e320a,
     emissiveIntensity: 0.10,
-    roughness: 0.38,
-    metalness: 0.56,
-    envMapIntensity: 0.48,
+    roughness: 0.34,
+    metalness: 0.66,
+    bumpMap: pbrMaps.brushedBump,
+    bumpScale: 0.009,
+    envMapIntensity: 0.62,
     side: THREE.DoubleSide,
   });
   const flameMat = new THREE.MeshStandardMaterial({
@@ -1476,9 +1478,11 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   });
   const facePhotoMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.62,
+    emissive: 0x3b2416,
+    emissiveIntensity: 0.16,
+    roughness: 0.56,
     metalness: 0.04,
-    envMapIntensity: 0.34,
+    envMapIntensity: 0.38,
     transparent: true,
     alphaTest: 0.15,
   });
@@ -2643,6 +2647,9 @@ export class GlbPetAnimator {
   private readonly petId: Exclude<PetId, 'none'>;
   private readonly archetype: GlbPetArchetype;
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = [];
+  private readonly foxFeatureGroup: THREE.Group | null = null;
+  private readonly headBoneRef: THREE.Object3D | null = null;
+  private headBaseQuat: THREE.Quaternion | null = null;
 
   constructor(
     petId: Exclude<PetId, 'none'>,
@@ -2764,6 +2771,93 @@ export class GlbPetAnimator {
     this.orientPivot.add(this.model);
     this.orientPivot.updateMatrixWorld(true);
 
+    // Add realistic glossy dark eyes with crisp white catchlights + satin dark leather button nose on Fox.glb
+    if (this.archetype === 'fox') {
+      const headBone = this.model.getObjectByName('b_Head_05') ?? null;
+      this.headBoneRef = headBone;
+      if (headBone) {
+        this.headBaseQuat = headBone.quaternion.clone();
+        const foxMeshes: THREE.Mesh[] = [];
+        this.model.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) foxMeshes.push(o as THREE.Mesh);
+        });
+        const eyeMat = new THREE.MeshPhysicalMaterial({
+          color: 0x110c0a,
+          roughness: 0.06,
+          metalness: 0.12,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+          envMapIntensity: 1.8,
+        });
+        const catchMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+        const noseMat = new THREE.MeshPhysicalMaterial({
+          color: 0x181312,
+          roughness: 0.28,
+          metalness: 0.08,
+          clearcoat: 0.65,
+          clearcoatRoughness: 0.18,
+        });
+        const eyeGeo = new THREE.SphereGeometry(0.017, 14, 12);
+        const catchGeo = new THREE.SphereGeometry(0.0052, 8, 8);
+        const noseGeo = new THREE.SphereGeometry(0.019, 14, 12);
+        const featGrp = new THREE.Group();
+        featGrp.name = 'FoxFacialFeatures';
+
+        const worldScale = new THREE.Vector3();
+        headBone.getWorldScale(worldScale);
+        featGrp.scale.set(
+          1 / Math.max(1e-4, worldScale.x),
+          1 / Math.max(1e-4, worldScale.y),
+          1 / Math.max(1e-4, worldScale.z)
+        );
+        headBone.add(featGrp);
+        headBone.updateMatrixWorld(true);
+        const toFeatLocal = (worldPt: THREE.Vector3) => featGrp.worldToLocal(worldPt.clone());
+
+        // Map known Fox.glb raw rest-space facial landmarks onto the normalized world model using Raycaster
+        const box = new THREE.Box3().setFromObject(this.model);
+        const sz = box.getSize(new THREE.Vector3());
+        const cx = (box.min.x + box.max.x) * 0.5;
+        const noseRayOrigin = new THREE.Vector3(cx, box.min.y + sz.y * 0.70, box.max.z + 0.35);
+        const ray = new THREE.Raycaster(noseRayOrigin, new THREE.Vector3(0, 0, -1), 0.01, 1.5);
+        const noseHits = ray.intersectObjects(foxMeshes, false);
+        const nosePos = noseHits.length > 0
+          ? noseHits[0].point.clone().add(new THREE.Vector3(0, -0.002, 0.006))
+          : new THREE.Vector3(cx, box.min.y + sz.y * 0.70, box.max.z - 0.004);
+        const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+        noseMesh.scale.set(1.22, 0.86, 0.92);
+        noseMesh.position.copy(toFeatLocal(nosePos));
+        featGrp.add(noseMesh);
+
+        for (const side of [-1, 1]) {
+          const eyeOrigin = new THREE.Vector3(
+            cx + side * sz.x * 0.24,
+            box.min.y + sz.y * 0.79,
+            box.max.z + 0.35
+          );
+          const eyeDir = new THREE.Vector3(-side * 0.14, -0.06, -1).normalize();
+          const eRay = new THREE.Raycaster(eyeOrigin, eyeDir, 0.01, 1.5);
+          const hits = eRay.intersectObjects(foxMeshes, false);
+          const hitPt = hits.length > 0
+            ? hits[0].point.clone().add(new THREE.Vector3(side * 0.004, 0.002, 0.006))
+            : new THREE.Vector3(
+                cx + side * sz.x * 0.20,
+                box.min.y + sz.y * 0.79,
+                box.max.z - sz.z * 0.11
+              );
+          const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
+          eyeMesh.position.copy(toFeatLocal(hitPt));
+          featGrp.add(eyeMesh);
+
+          const catchPt = hitPt.clone().add(new THREE.Vector3(side * 0.003 + 0.004, 0.007, 0.013));
+          const catchMesh = new THREE.Mesh(catchGeo, catchMat);
+          catchMesh.position.copy(toFeatLocal(catchPt));
+          featGrp.add(catchMesh);
+        }
+        this.foxFeatureGroup = featGrp;
+      }
+    }
+
     this.setVariant(variantId);
 
     const anims = tpl.animations ?? [];
@@ -2854,9 +2948,18 @@ export class GlbPetAnimator {
       this.orientPivot.rotation.set(0, 0, 0);
       this.shadowDisc.scale.setScalar(0.76);
     } else {
-      this.orientPivot.position.y = 0;
-      this.orientPivot.rotation.set(0, 0, 0);
+      const idleBreath = Math.sin(timeSec * 2.1) * 0.008;
+      this.orientPivot.position.y = idleBreath;
+      this.orientPivot.rotation.set(0, Math.sin(timeSec * 0.85) * 0.06, Math.sin(timeSec * 1.4) * 0.012);
       this.shadowDisc.scale.setScalar(this.archetype === 'horse' ? 1.18 : 1.0);
+    }
+    if (this.headBoneRef && this.headBaseQuat && anim === 'idle') {
+      // Subtle curious fox head tilt & look-around
+      const tilt = Math.sin(timeSec * 1.15) * 0.075;
+      const nod = Math.sin(timeSec * 0.72 + 1.1) * 0.05;
+      _tmpEuler.set(tilt, nod, 0, 'XYZ');
+      _tmpQuat.setFromEuler(_tmpEuler);
+      this.headBoneRef.quaternion.multiply(_tmpQuat);
     }
   }
 

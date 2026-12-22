@@ -350,6 +350,7 @@ export default function App() {
   });
   const [xsuitShowcaseOpen, setXsuitShowcaseOpen] = useState(false);
   const [xsuitShowcaseInitialId, setXsuitShowcaseInitialId] = useState<string | undefined>(undefined);
+  const [lobbyCarLightsOn, setLobbyCarLightsOn] = useState(false);
   const [faceDataUrl, setFaceDataUrl] = useState<string | undefined>(() => {
     try {
       return localStorage.getItem(FACE_CACHE_KEY) ?? undefined;
@@ -674,6 +675,33 @@ export default function App() {
     setLobbyTheme((cur) => {
       const idx = LOBBY_THEMES.findIndex((t) => t.id === cur);
       return LOBBY_THEMES[(idx + 1) % LOBBY_THEMES.length].id;
+    });
+  }, []);
+
+  const handleToggleLobbyCarLights = useCallback(() => {
+    setLobbyCarLightsOn((prev) => {
+      const next = !prev;
+      engineRef.current?.setLobbyCarHeadlights(next);
+      return next;
+    });
+  }, []);
+
+  const handleCycleGraphicsTier = useCallback(() => {
+    const order = ['balanced', 'hd', 'hdr', 'uhd'] as const;
+    setSettings((prev) => {
+      const curTier = prev.graphics?.tier ?? (prev.quality === 'hd' ? 'hd' : 'balanced');
+      const idx = order.indexOf(curTier as (typeof order)[number]);
+      const nextTier = order[(idx + 1) % order.length];
+      const nextQuality = nextTier === 'balanced' ? 'balanced' : 'hd';
+      engineRef.current?.setQuality(nextQuality);
+      return {
+        ...prev,
+        quality: nextQuality,
+        graphics: {
+          ...prev.graphics,
+          tier: nextTier,
+        },
+      };
     });
   }, []);
 
@@ -2898,6 +2926,9 @@ export default function App() {
           }}
           voiceMicStatus={voiceMicStatus}
           speakingPeerIds={speakingPeerIds}
+          lobbyCarLightsOn={lobbyCarLightsOn}
+          onToggleLobbyCarLights={handleToggleLobbyCarLights}
+          onCycleGraphicsTier={handleCycleGraphicsTier}
         />
       )}
 

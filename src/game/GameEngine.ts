@@ -745,6 +745,8 @@ export class GameEngine {
   private victoryAnchor = { x: 0, y: 0, z: -12 };
   private lobbyStage: 'splash' | 'login' | 'lobby' = 'splash';
   private lobbyYaw = 0.22;
+  private lobbyYawTarget = 0.22;
+  private lobbyCarHeadlightsOn = false;
   private lobbyFocus: LobbyCameraFocus = 'hero';
   private lobbyHoverTarget: 'none' | 'hero' | 'pet' = 'none';
   private lastHoverCastMs = 0;
@@ -1583,9 +1585,9 @@ export class GameEngine {
 
     const sunsetRimLight = new THREE.PointLight(0xfbbf24, 1.15, 11, 1.5);
     sunsetRimLight.position.set(1.6, 2.3, 2.4);
-    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.28, 12, 1.4);
+    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.38, 12, 1.4);
     frontKeyLight.position.set(-1.55, 2.42, -2.95);
-    const sideFillLight = new THREE.PointLight(0x93c5fd, 0.78, 11, 1.5);
+    const sideFillLight = new THREE.PointLight(0xf1ece4, 0.72, 11, 1.5);
     sideFillLight.position.set(2.05, 1.85, -2.45);
     pedGroup.add(roadPad, roadInner, innerHubPad, goldEdge, innerEdge, auraRing, auraOrbs, sunsetRimLight, frontKeyLight, sideFillLight);
 
@@ -2848,8 +2850,38 @@ export class GameEngine {
       rig.root.position.set(1.56, groundY, 0.72);
     }
     this.attachSoftContactShadow(rig.root, 2.55, 4.9, Math.max(-0.02, -minY / carScale + 0.008), 0.86);
+    rig.updateVisuals({
+      speed: 0,
+      steerAngle: 0.14,
+      dt: 0.016,
+      headlightsOn: this.lobbyCarHeadlightsOn,
+      braking: false,
+      hpRatio: 1,
+      tyres: [true, true, true, true],
+      inWater: false,
+      isFlying: false,
+      timeSec: this.elapsedSec,
+    });
     this.lobbyShowcaseGroup.add(rig.root);
     this.lobbyParkedVehicleRig = rig;
+  }
+
+  public setLobbyCarHeadlights(on: boolean): void {
+    this.lobbyCarHeadlightsOn = on;
+    if (this.lobbyParkedVehicleRig) {
+      this.lobbyParkedVehicleRig.updateVisuals({
+        speed: 0,
+        steerAngle: 0.14,
+        dt: 0.016,
+        headlightsOn: on,
+        braking: false,
+        hpRatio: 1,
+        tyres: [true, true, true, true],
+        inWater: false,
+        isFlying: false,
+        timeSec: this.elapsedSec,
+      });
+    }
   }
 
   private lobbyContactShadowTex: THREE.CanvasTexture | null = null;
@@ -3067,6 +3099,7 @@ export class GameEngine {
     if (prev !== mode) {
       if (mode === 'xsuit_forge') {
         this.lobbyYaw = 0.24;
+        this.lobbyYawTarget = 0.24;
         gsap.to(this.lobbyCamState, {
           dist: 3.35,
           height: 1.42,
@@ -3430,7 +3463,7 @@ export class GameEngine {
   }
 
   public rotateLobbyYaw(deltaX: number): void {
-    this.lobbyYaw += deltaX * 0.01;
+    this.lobbyYawTarget += deltaX * 0.01;
   }
 
   public getGlbAvatarState(): GlbAvatarState {
@@ -9361,6 +9394,22 @@ export class GameEngine {
             if (this.skyWindLines) this.skyWindLines.visible = false;
           }
         }
+        // Butter-smooth damped turntable rotation in lobby
+        this.lobbyYaw += (this.lobbyYawTarget - this.lobbyYaw) * Math.min(1, dt * 8.5);
+        if (this.lobbyParkedVehicleRig && this.lobbyParkedVehicleRig.root.visible) {
+          this.lobbyParkedVehicleRig.updateVisuals({
+            speed: 0,
+            steerAngle: 0.14,
+            dt,
+            headlightsOn: this.lobbyCarHeadlightsOn,
+            braking: false,
+            hpRatio: 1,
+            tyres: [true, true, true, true],
+            inWater: false,
+            isFlying: false,
+            timeSec: this.elapsedSec,
+          });
+        }
         if (inGaragePreview && this.lobbyGarageRig) {
           this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.42;
         }
@@ -9571,9 +9620,11 @@ export class GameEngine {
           }
         }
         const effDist = cs.dist / Math.max(0.6, this.lobbyZoomFactor);
+        const camBreathX = Math.sin(this.elapsedSec * 0.55) * 0.022;
+        const camBreathY = Math.cos(this.elapsedSec * 0.72) * 0.014;
         this.camera.position.set(
-          pedX + cs.camXOff + cs.parallaxX,
-          pedY + cs.height + cs.parallaxY,
+          pedX + cs.camXOff + cs.parallaxX + camBreathX,
+          pedY + cs.height + cs.parallaxY + camBreathY,
           pedZ - effDist
         );
         this.camera.lookAt(pedX + cs.lookXOff, pedY + cs.lookYOff, pedZ);

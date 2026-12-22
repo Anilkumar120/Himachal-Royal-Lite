@@ -503,25 +503,35 @@ export function createDetailedVehicleRig(
     envMapIntensity: 1.35,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0f1c2e,
-    roughness: 0.04,
-    metalness: 0.28,
+    color: 0x0b1626,
+    roughness: 0.02,
+    metalness: 0.36,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.01,
+    ior: 1.52,
+    reflectivity: 0.95,
+    transparent: true,
+    opacity: 0.68,
+    envMapIntensity: 1.95,
+  });
+  const lampLensMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe2f0ff,
+    roughness: 0.03,
+    metalness: 0.22,
     clearcoat: 1.0,
     clearcoatRoughness: 0.02,
     transparent: true,
-    opacity: 0.62,
-    envMapIntensity: 1.75,
-  });
-  const lampLensMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.04,
-    metalness: 0.18,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.48,
+    opacity: 0.52,
   });
 
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  const headlightBucketMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0e14,
+    roughness: 0.72,
+    metalness: 0.18,
+    envMapIntensity: 0.18,
+  });
+
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
   const taillightMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
   const beamMat = new THREE.MeshBasicMaterial({
     color: 0xfef9c3,
@@ -539,19 +549,24 @@ export function createDetailedVehicleRig(
   const accentPaintMats = [accentBodyMat];
 
   const addHeadlight = (x: number, y: number, z: number, r = 0.12) => {
-    const housing = new THREE.Mesh(
-      new THREE.CylinderGeometry(r * 1.18, r * 1.18, 0.07, 14),
+    const bucket = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.24, r * 1.24, 0.072, 16),
+      headlightBucketMat
+    );
+    bucket.rotation.x = Math.PI / 2;
+    bucket.position.set(x, y, z - 0.018);
+    const bezelRing = new THREE.Mesh(
+      new THREE.TorusGeometry(r * 1.08, r * 0.14, 10, 20),
       chromeMat
     );
-    housing.rotation.x = Math.PI / 2;
-    housing.position.set(x, y, z - 0.01);
-    const hl = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r * 0.92, 0.08, 12), headlightMat);
+    bezelRing.position.set(x, y, z + 0.018);
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.88, r * 0.88, 0.075, 16), headlightMat);
     hl.rotation.x = Math.PI / 2;
     hl.position.set(x, y, z);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.14, r * 1.14, 0.025, 14), lampLensMat);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.12, r * 1.12, 0.022, 16), lampLensMat);
     lens.rotation.x = Math.PI / 2;
-    lens.position.set(x, y, z + 0.045);
-    root.add(housing, hl, lens);
+    lens.position.set(x, y, z + 0.042);
+    root.add(bucket, bezelRing, hl, lens);
 
     const beamGeo = new THREE.ConeGeometry(1.15, 7.2, 12, 1, true);
     beamGeo.translate(0, -3.6, 0);
@@ -1086,6 +1101,12 @@ export function createDetailedVehicleRig(
       strut.position.set(sx, 0.91, -bodyLen * 0.46);
       root.add(strut);
     }
+    for (const sx of [-(bodyWidth - 0.22) * 0.5, (bodyWidth - 0.22) * 0.5]) {
+      const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.11, 0.26), splitterMat);
+      endplate.position.set(sx, 0.965, -bodyLen * 0.465);
+      endplate.rotation.x = 0.18;
+      root.add(endplate);
+    }
     root.add(chinSplitter, grilleRecess, grilleSlats, drlL, drlR, rearDiffuser, ducktail);
 
     // Deep recessed dark open-top cockpit tub + dashboard + steering wheel + low bolstered sport seats
@@ -1494,12 +1515,12 @@ export function createDetailedVehicleRig(
     defaultAccentHex: spec.accentHex,
     setSkin,
     updateVisuals: ({ speed, steerAngle, dt, headlightsOn, braking, hpRatio, tyres, timeSec }) => {
-      // Headlight & brake states
-      headlightMat.color.setHex(headlightsOn ? 0xfef08a : 0x64748b);
+      // Headlight & brake states (cool xenon LED glow when ON, smoked glass off-state)
+      headlightMat.color.setHex(headlightsOn ? 0xf8fbff : 0x334155);
       for (const b of headlightBeams) {
         b.visible = headlightsOn;
       }
-      taillightMat.color.setHex(braking ? 0xff1e1e : headlightsOn ? 0xdc2626 : 0x521212);
+      taillightMat.color.setHex(braking ? 0xff1e1e : headlightsOn ? 0xef4444 : 0x451010);
 
       // Steering front wheels
       for (const sw of steeringWheels) {
