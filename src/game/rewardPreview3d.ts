@@ -1474,22 +1474,22 @@ function pumpThumbQueue(): void {
   }
   queueRunning = true;
   const run = () => {
-    const job = thumbQueue.shift();
-    if (!job) {
-      queueRunning = false;
-      return;
-    }
-    const existing = thumbCache.get(job.key);
-    if (existing !== undefined) {
-      job.resolve(existing);
-    } else {
-      const url = renderOneThumb(job.spec);
-      thumbCache.set(job.key, url);
-      job.resolve(url);
+    const batchSize = cachedSoftwareGl ? 1 : 4;
+    for (let i = 0; i < batchSize && thumbQueue.length > 0; i++) {
+      const job = thumbQueue.shift();
+      if (!job) break;
+      const existing = thumbCache.get(job.key);
+      if (existing !== undefined) {
+        job.resolve(existing);
+      } else {
+        const url = renderOneThumb(job.spec);
+        thumbCache.set(job.key, url);
+        job.resolve(url);
+      }
     }
     if (thumbQueue.length > 0) {
       if (cachedSoftwareGl) {
-        window.setTimeout(pumpThumbQueue, 95);
+        window.setTimeout(pumpThumbQueue, 12);
       } else {
         window.requestAnimationFrame(pumpThumbQueue);
       }
@@ -1498,7 +1498,7 @@ function pumpThumbQueue(): void {
     }
   };
   if (cachedSoftwareGl) {
-    window.setTimeout(run, 16);
+    window.setTimeout(run, 8);
   } else {
     window.requestAnimationFrame(run);
   }
@@ -1508,22 +1508,45 @@ export function getCachedRewardThumbnail(key: string): string | undefined {
   return thumbCache.get(key);
 }
 
-export function requestRewardThumbnail(key: string, spec: RewardVisualSpec): Promise<string> {
+export function cancelRewardThumbnail(key: string): void {
+  const idx = thumbQueue.findIndex((j) => j.key === key);
+  if (idx >= 0) {
+    thumbQueue.splice(idx, 1);
+    inflightMap.delete(key);
+  }
+}
+
+export function requestRewardThumbnail(
+  key: string,
+  spec: RewardVisualSpec,
+  priority = false
+): Promise<string> {
   const cached = thumbCache.get(key);
   if (cached !== undefined) return Promise.resolve(cached);
   const inflight = inflightMap.get(key);
-  if (inflight) return inflight;
+  if (inflight) {
+    if (priority) {
+      const idx = thumbQueue.findIndex((j) => j.key === key);
+      if (idx > 0) {
+        const [job] = thumbQueue.splice(idx, 1);
+        thumbQueue.unshift(job);
+      }
+    }
+    return inflight;
+  }
   if (bakerFailed) return Promise.resolve('');
 
   const p = new Promise<string>((resolve) => {
-    thumbQueue.push({
+    const job: ThumbJob = {
       key,
       spec,
       resolve: (url) => {
         inflightMap.delete(key);
         resolve(url);
       },
-    });
+    };
+    if (priority) thumbQueue.unshift(job);
+    else thumbQueue.push(job);
     if (!queueRunning) pumpThumbQueue();
   });
   inflightMap.set(key, p);

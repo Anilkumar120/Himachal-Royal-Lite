@@ -1597,7 +1597,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                 {mainCat === 'guns' && (
                   <div className="space-y-2">
                     <div className="grid grid-cols-3 gap-1.5">
-                      {gunItems.map((item) => {
+                      {gunItems.map((item, idx) => {
                         const owned = unlockedSet.has(item.id);
                         const isEq = equippedSkins.gun === item.id;
                         const isSel = previewSkin?.id === item.id || (!previewSkin && isEq);
@@ -1614,11 +1614,17 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                                 if (item.previewWeaponId) onSelectWeapon(item.previewWeaponId);
                               }
                             }}
-                            className={`relative aspect-[4/3] overflow-hidden rounded-[2px] border ${tile.bgClass} ${
+                            className={`relative aspect-[4/3] overflow-hidden rounded-[2px] border transition ${tile.bgClass} ${
                               isSel ? tile.selectedBorderClass : tile.borderClass
                             }`}
                           >
-                            <RewardThumb kind="skin" skinId={item.id} rarity={item.rarity} className="h-full w-full p-1" />
+                            <RewardThumb
+                              kind="skin"
+                              skinId={item.id}
+                              rarity={item.rarity}
+                              eager={idx < 15}
+                              className="h-full w-full p-1"
+                            />
                             {isEq && (
                               <span className="absolute left-0 top-0 flex h-3.5 w-3.5 items-center justify-center bg-amber-400 text-slate-950">
                                 <Check className="h-2.5 w-2.5 stroke-[3]" />
@@ -1630,9 +1636,10 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                               </span>
                             )}
                             {!owned && <Lock className="absolute bottom-3.5 right-0.5 h-2.5 w-2.5 text-slate-200" />}
-                            <div className="absolute inset-x-0 bottom-0 truncate bg-black/65 px-1 py-[1px] text-[7.5px] font-bold text-white">
+                            <div className="absolute inset-x-0 bottom-[2px] truncate bg-[#0b1019]/78 px-1 py-[1px] text-[7.5px] font-bold text-slate-100">
                               {item.name}
                             </div>
+                            <div className={`absolute inset-x-0 bottom-0 h-[2px] ${tile.accentBarClass}`} />
                           </button>
                         );
                       })}
@@ -1664,7 +1671,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                 {/* VEHICLES 2-COLUMN / 3-COLUMN GRID (matches Image 5 Vehicle Skins Garage) */}
                 {mainCat === 'vehicles' && (
                   <div className="grid grid-cols-2 gap-1.5">
-                    {vehicleSkinItems.map((vs) => {
+                    {vehicleSkinItems.map((vs, idx) => {
                       const owned = unlockedSet.has(vs.id);
                       const isEq = (equippedVehicleSkins[activeVehicleKind] ?? DEFAULT_VEHICLE_SKIN) === vs.id;
                       const isSel = previewVehicleSkinId === vs.id;
@@ -1680,7 +1687,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                               onEquipVehicleSkin?.(activeVehicleKind, vs.id);
                             }
                           }}
-                          className={`relative aspect-[16/10] overflow-hidden rounded-[2px] border ${tile.bgClass} ${
+                          className={`relative aspect-[16/10] overflow-hidden rounded-[2px] border transition ${tile.bgClass} ${
                             isSel ? tile.selectedBorderClass : tile.borderClass
                           }`}
                         >
@@ -1689,6 +1696,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                             vehicleSkinId={vs.id}
                             vehicleKind={activeVehicleKind}
                             rarity={vs.rarity}
+                            eager={idx < 12}
                             className="h-full w-full p-1"
                           />
                           {isEq && (
@@ -1697,9 +1705,10 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
                             </span>
                           )}
                           {!owned && <Lock className="absolute right-1 top-1 h-3 w-3 text-white/90" />}
-                          <div className="absolute inset-x-0 bottom-0 truncate bg-black/70 px-1.5 py-0.5 text-[8.5px] font-extrabold text-white">
+                          <div className="absolute inset-x-0 bottom-[2px] truncate bg-[#0b1019]/78 px-1.5 py-0.5 text-[8.5px] font-extrabold text-slate-100">
                             {vs.name}
                           </div>
+                          <div className={`absolute inset-x-0 bottom-0 h-[2px] ${tile.accentBarClass}`} />
                         </button>
                       );
                     })}

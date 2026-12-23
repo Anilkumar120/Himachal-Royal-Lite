@@ -2846,14 +2846,20 @@ export class GameEngine {
       }
     });
     const minY = Number.isFinite(carBox.min.y) ? carBox.min.y : 0;
-    // On himachal_ridge roadInner platform top sits at y = 0.0945 (gold rim 0.096) with radius 3.45m
-    const groundY = (isRidge ? 0.102 : 0.015) - minY;
+    // Match exact top surface of each theme's floor (lobbyEnv sits at y=0.095; stationFloor top is +0.01 -> 0.105)
+    const floorTopY =
+      this.lobbyTheme === 'alpine_station'
+        ? 0.106
+        : isRidge
+        ? 0.102
+        : 0.099;
+    const groundY = floorTopY - minY;
     if (isRidge) {
       rig.root.position.set(1.68, groundY, 1.56);
     } else {
       rig.root.position.set(1.56, groundY, 0.72);
     }
-    this.attachSoftContactShadow(rig.root, 2.55, 4.9, Math.max(-0.02, -minY / carScale + 0.008), 0.86);
+    this.attachSoftContactShadow(rig.root, 2.55, 4.9, Math.max(0.002, minY / carScale + 0.008), 0.78);
     rig.updateVisuals({
       speed: 0,
       steerAngle: 0.14,
@@ -3118,15 +3124,15 @@ export class GameEngine {
       } else if (mode === 'lobby') {
         this.setLobbyCameraFocus('hero');
       } else if (mode === 'hangar' && this.lobbyInspectModel) {
-        const r = Math.max(1.3, this.lobbyInspectModel.defaultRadius * 2.15);
+        const r = Math.max(1.25, this.lobbyInspectModel.defaultRadius * 1.18);
         gsap.to(this.lobbyCamState, {
           dist: r,
-          height: this.lobbyInspectModel.targetY + 0.92,
+          height: this.lobbyInspectModel.targetY + 0.90,
           camXOff: 0,
           lookXOff: 0,
-          lookYOff: this.lobbyInspectModel.targetY + 0.78,
-          fov: 46,
-          duration: 0.55,
+          lookYOff: this.lobbyInspectModel.targetY + 0.82,
+          fov: 40,
+          duration: 0.5,
           ease: 'power3.out',
           overwrite: 'auto',
         });
@@ -3172,14 +3178,14 @@ export class GameEngine {
         this.lobbyInspectGroup.add(built.group);
         this.lobbyInspectModel = built;
         if (this.lobbyStageMode === 'hangar') {
-          const r = Math.max(1.35, built.defaultRadius * 2.15);
+          const r = Math.max(1.25, built.defaultRadius * 1.18);
           gsap.to(this.lobbyCamState, {
             dist: r,
-            height: built.targetY + 0.92,
+            height: built.targetY + 0.90,
             camXOff: 0,
             lookXOff: 0,
-            lookYOff: built.targetY + 0.8,
-            fov: 46,
+            lookYOff: built.targetY + 0.82,
+            fov: 40,
             duration: 0.45,
             ease: 'power3.out',
             overwrite: 'auto',

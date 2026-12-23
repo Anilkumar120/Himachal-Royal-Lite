@@ -1194,36 +1194,189 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   shrineMist.position.set(0, 1.4, 21.5);
   shrineGroup.add(shrineMist);
 
-  // --- THEME 4: Alpine Steampunk Station (Image 4) ---
+  // --- THEME 4: Alpine Grand Station ---
   const stationGroup = new THREE.Group();
   group.add(stationGroup);
 
-  const stationTex = createFlagstoneFloorTexture('#9c8e7d', '#5c5246', '#b3a390');
+  const stationTex = createFlagstoneFloorTexture('#8e8579', '#4c453c', '#a89d8e');
+  stationTex.repeat.set(9, 9);
   const stationFloor = new THREE.Mesh(
-    new THREE.CylinderGeometry(16, 17, 0.14, 36),
-    new THREE.MeshStandardMaterial({ map: stationTex, roughness: 0.72, metalness: 0.12 }),
+    new THREE.CylinderGeometry(26, 27, 0.14, 48),
+    new THREE.MeshStandardMaterial({ map: stationTex, roughness: 0.76, metalness: 0.10 }),
   );
   stationFloor.position.y = -0.06;
+  stationFloor.receiveShadow = true;
   stationGroup.add(stationFloor);
 
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x3d4854, metalness: 0.7, roughness: 0.38 });
-  for (let i = 0; i < 4; i++) {
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(9.2, 0.28, 8, 28, Math.PI), ironMat);
-    arch.position.set(0, 0.2, 4 + i * 5.2);
+  // Subtle brass platform guide line across floor
+  const platformTrimMat = new THREE.MeshStandardMaterial({ color: 0xb8964e, metalness: 0.62, roughness: 0.36 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2f3a47, metalness: 0.72, roughness: 0.38 });
+  const pierStoneMat = new THREE.MeshStandardMaterial({ color: 0x5c5b59, roughness: 0.85, metalness: 0.08 });
+  const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0xffdfa0 });
+  const platformRing = new THREE.Mesh(new THREE.RingGeometry(4.15, 4.28, 48), platformTrimMat);
+  platformRing.rotation.x = -Math.PI / 2;
+  platformRing.position.y = 0.012;
+  stationGroup.add(platformRing);
+
+  // Grounded Victorian steel-and-stone station arches resting solidly on piers
+  const archSpan = 9.0;
+  const pierTopY = 2.0;
+  const archZs = [5.2, 10.4, 15.6, 20.8];
+  for (let i = 0; i < archZs.length; i++) {
+    const az = archZs[i];
+    // Twin stone pedestals + iron columns grounding each arch firmly to the floor
+    for (const sx of [-1, 1]) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.72, 1.05), pierStoneMat);
+      base.position.set(sx * archSpan, 0.30, az);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, pierTopY, 12), ironMat);
+      col.position.set(sx * archSpan, pierTopY * 0.5, az);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.24, 0.92), platformTrimMat);
+      cap.position.set(sx * archSpan, pierTopY + 0.06, az);
+      // Warm globe station lantern mounted on inner side of each pier
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.08), ironMat);
+      arm.position.set(sx * (archSpan - 0.52), 2.38, az);
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 10), lampGlowMat);
+      globe.position.set(sx * (archSpan - 0.80), 2.18, az);
+      stationGroup.add(base, col, cap, arm, globe);
+    }
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(archSpan, 0.24, 10, 40, Math.PI), ironMat);
+    arch.position.set(0, pierTopY, az);
     stationGroup.add(arch);
+    // Secondary decorative inner flange arch
+    const innerArch = new THREE.Mesh(new THREE.TorusGeometry(archSpan - 0.48, 0.08, 8, 40, Math.PI), platformTrimMat);
+    innerArch.position.set(0, pierTopY, az);
+    stationGroup.add(innerArch);
   }
-  // Brass station clock on rear arch
-  const clockRim = new THREE.Mesh(
-    new THREE.TorusGeometry(1.45, 0.14, 10, 28),
-    new THREE.MeshStandardMaterial({ color: 0xc99c4a, metalness: 0.82, roughness: 0.28 }),
-  );
-  clockRim.position.set(0, 6.2, 19.6);
+  // Longitudinal steel purlin beams connecting arches overhead
+  for (const ang of [Math.PI * 0.2, Math.PI * 0.35, Math.PI * 0.5, Math.PI * 0.65, Math.PI * 0.8]) {
+    const px = Math.cos(ang) * archSpan;
+    const py = pierTopY + Math.sin(ang) * archSpan;
+    const purlin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, archZs[archZs.length - 1] - archZs[0] + 0.4), ironMat);
+    purlin.position.set(px, py, (archZs[0] + archZs[archZs.length - 1]) * 0.5);
+    stationGroup.add(purlin);
+  }
+
+  // Painted Roman-numeral brass station clock suspended from rear steel cross-truss
+  const clockBeam = new THREE.Mesh(new THREE.BoxGeometry(archSpan * 1.9, 0.26, 0.26), ironMat);
+  clockBeam.position.set(0, 6.2, archZs[2]);
+  stationGroup.add(clockBeam);
+  const clockHanger = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.0, 10), ironMat);
+  clockHanger.position.set(0, 5.7, archZs[2]);
+  stationGroup.add(clockHanger);
+
+  const clockCanvas = document.createElement('canvas');
+  clockCanvas.width = 256;
+  clockCanvas.height = 256;
+  const cctx = clockCanvas.getContext('2d');
+  if (cctx) {
+    const grad = cctx.createRadialGradient(128, 128, 10, 128, 128, 126);
+    grad.addColorStop(0, '#f4ebd4');
+    grad.addColorStop(0.82, '#e2d3b1');
+    grad.addColorStop(1, '#b8a27a');
+    cctx.fillStyle = grad;
+    cctx.beginPath();
+    cctx.arc(128, 128, 126, 0, Math.PI * 2);
+    cctx.fill();
+    cctx.strokeStyle = '#3b2f1e';
+    cctx.lineWidth = 4;
+    cctx.beginPath();
+    cctx.arc(128, 128, 112, 0, Math.PI * 2);
+    cctx.stroke();
+    cctx.beginPath();
+    cctx.arc(128, 128, 86, 0, Math.PI * 2);
+    cctx.lineWidth = 2;
+    cctx.stroke();
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * Math.PI * 2;
+      const isHour = i % 5 === 0;
+      const r0 = isHour ? 92 : 103;
+      cctx.strokeStyle = '#241c12';
+      cctx.lineWidth = isHour ? 3.5 : 1.5;
+      cctx.beginPath();
+      cctx.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0);
+      cctx.lineTo(128 + Math.cos(a) * 111, 128 + Math.sin(a) * 111);
+      cctx.stroke();
+    }
+    const numerals = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+    cctx.fillStyle = '#1f1810';
+    cctx.font = 'bold 20px Georgia, serif';
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+      cctx.fillText(numerals[i], 128 + Math.cos(a) * 72, 128 + Math.sin(a) * 72);
+    }
+    // Hour & minute hands (10:10 iconic watchmaker pose)
+    cctx.strokeStyle = '#1c1917';
+    cctx.lineCap = 'round';
+    cctx.lineWidth = 7;
+    cctx.beginPath();
+    cctx.moveTo(128, 128);
+    cctx.lineTo(128 - 44, 128 - 28);
+    cctx.stroke();
+    cctx.lineWidth = 5;
+    cctx.beginPath();
+    cctx.moveTo(128, 128);
+    cctx.lineTo(128 + 64, 128 - 38);
+    cctx.stroke();
+    cctx.fillStyle = '#a0792b';
+    cctx.beginPath();
+    cctx.arc(128, 128, 9, 0, Math.PI * 2);
+    cctx.fill();
+  }
+  const clockTex = new THREE.CanvasTexture(clockCanvas);
+  clockTex.colorSpace = THREE.SRGBColorSpace;
+  const clockRim = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.14, 12, 36), platformTrimMat);
+  clockRim.position.set(0, 6.2, archZs[2] - 0.14);
+  const clockBacking = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.42, 0.24, 32), ironMat);
+  clockBacking.rotation.x = Math.PI / 2;
+  clockBacking.position.set(0, 6.2, archZs[2] + 0.02);
   const clockFace = new THREE.Mesh(
-    new THREE.CircleGeometry(1.38, 24),
-    new THREE.MeshBasicMaterial({ color: 0xf7f0dc, side: THREE.DoubleSide }),
+    new THREE.CircleGeometry(1.36, 32),
+    new THREE.MeshBasicMaterial({ map: clockTex, side: THREE.DoubleSide }),
   );
-  clockFace.position.set(0, 6.2, 19.65);
-  stationGroup.add(clockRim, clockFace);
+  clockFace.position.set(0, 6.2, archZs[2] - 0.12);
+  clockFace.rotation.y = Math.PI;
+  stationGroup.add(clockRim, clockBacking, clockFace);
+
+  // Soft distant alpine ridge silhouette ring so horizon looks atmospheric
+  const alpineCanvas = document.createElement('canvas');
+  alpineCanvas.width = 512;
+  alpineCanvas.height = 160;
+  const actx = alpineCanvas.getContext('2d');
+  if (actx) {
+    actx.clearRect(0, 0, 512, 160);
+    actx.fillStyle = '#6f859c';
+    actx.beginPath();
+    actx.moveTo(0, 160);
+    for (let x = 0; x <= 512; x += 16) {
+      const h = 48 + Math.abs(Math.sin(x * 0.018)) * 52 + Math.sin(x * 0.055) * 18;
+      actx.lineTo(x, 160 - h);
+    }
+    actx.lineTo(512, 160);
+    actx.closePath();
+    actx.fill();
+    actx.fillStyle = '#cbd9e8';
+    actx.beginPath();
+    actx.moveTo(0, 160);
+    for (let x = 0; x <= 512; x += 16) {
+      const h = 36 + Math.abs(Math.sin(x * 0.018 + 0.4)) * 34 + Math.cos(x * 0.04) * 12;
+      actx.lineTo(x, 160 - h);
+    }
+    actx.lineTo(512, 160);
+    actx.closePath();
+    actx.fill();
+  }
+  const alpineTex = new THREE.CanvasTexture(alpineCanvas);
+  alpineTex.wrapS = THREE.RepeatWrapping;
+  alpineTex.repeat.set(3, 1);
+  alpineTex.colorSpace = THREE.SRGBColorSpace;
+  const alpineRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(28, 28, 9.5, 40, 1, true),
+    new THREE.MeshBasicMaterial({ map: alpineTex, transparent: true, opacity: 0.72, side: THREE.BackSide, fog: true }),
+  );
+  alpineRing.position.y = 3.2;
+  stationGroup.add(alpineRing);
 
   // --- MODE: Vehicle Studio Garage Bay (Image 5) ---
   const garageGroup = new THREE.Group();
@@ -1299,42 +1452,98 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
     garageGroup.add(spot);
   }
 
-  // --- MODE: Floating 3D Item Hangar (Image 9) ---
+  // --- MODE: Floating 3D Tactical Item Hangar (BGMI sleek gun-lab stage) ---
   const hangarGroup = new THREE.Group();
   group.add(hangarGroup);
 
+  const domeCanvas = document.createElement('canvas');
+  domeCanvas.width = 64;
+  domeCanvas.height = 256;
+  const dctx = domeCanvas.getContext('2d');
+  if (dctx) {
+    const dg = dctx.createLinearGradient(0, 0, 0, 256);
+    dg.addColorStop(0.0, '#070b14');
+    dg.addColorStop(0.38, '#0f1829');
+    dg.addColorStop(0.55, '#19263c');
+    dg.addColorStop(0.75, '#0d1522');
+    dg.addColorStop(1.0, '#070b12');
+    dctx.fillStyle = dg;
+    dctx.fillRect(0, 0, 64, 256);
+  }
+  const hangarDomeTex = new THREE.CanvasTexture(domeCanvas);
+  hangarDomeTex.colorSpace = THREE.SRGBColorSpace;
   const hangarDome = new THREE.Mesh(
     new THREE.SphereGeometry(22, 24, 16),
-    new THREE.MeshBasicMaterial({ color: 0x162233, side: THREE.BackSide, fog: false }),
+    new THREE.MeshBasicMaterial({ map: hangarDomeTex, side: THREE.BackSide, fog: false }),
   );
   hangarGroup.add(hangarDome);
 
   const hangarFloor = new THREE.Mesh(
-    new THREE.CylinderGeometry(12, 12, 0.1, 36),
-    new THREE.MeshStandardMaterial({ color: 0x1d2b3d, roughness: 0.48, metalness: 0.45 }),
+    new THREE.CylinderGeometry(12, 12, 0.1, 48),
+    new THREE.MeshStandardMaterial({ color: 0x151e2b, roughness: 0.36, metalness: 0.62 }),
   );
   hangarFloor.position.y = -0.05;
+  hangarFloor.receiveShadow = true;
   hangarGroup.add(hangarFloor);
+
+  // Sleek dark metallic pedestal turntable beneath weapon/item
+  const hangarDeck = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.42, 1.56, 0.06, 48),
+    new THREE.MeshStandardMaterial({ color: 0x1d2633, roughness: 0.28, metalness: 0.80 }),
+  );
+  hangarDeck.position.y = 0.015;
+  hangarGroup.add(hangarDeck);
 
   const hangarAccentMat = new THREE.MeshBasicMaterial({
     color: 0xf5c542,
     transparent: true,
-    opacity: 0.68,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const hangarHalo = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.38, 40), hangarAccentMat);
+  const hangarHalo = new THREE.Mesh(new THREE.RingGeometry(1.36, 1.41, 56), hangarAccentMat);
   hangarHalo.rotation.x = -Math.PI / 2;
-  hangarHalo.position.y = 0.025;
+  hangarHalo.position.y = 0.048;
   hangarGroup.add(hangarHalo);
 
-  const hangarBeam = new THREE.Mesh(
-    new THREE.ConeGeometry(1.9, 5.2, 24, 1, true),
+  const hangarInnerRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.92, 0.94, 56),
     new THREE.MeshBasicMaterial({
-      color: 0x9ecaff,
+      color: 0x6ba7e8,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  hangarInnerRing.rotation.x = -Math.PI / 2;
+  hangarInnerRing.position.y = 0.048;
+  hangarGroup.add(hangarInnerRing);
+
+  // Soft vertical-and-edge fading volumetric light cone (no harsh flat triangle!)
+  const beamCanvas = document.createElement('canvas');
+  beamCanvas.width = 64;
+  beamCanvas.height = 128;
+  const bctx = beamCanvas.getContext('2d');
+  if (bctx) {
+    const bg = bctx.createLinearGradient(0, 0, 0, 128);
+    bg.addColorStop(0.0, 'rgba(200, 224, 255, 0.24)');
+    bg.addColorStop(0.32, 'rgba(170, 206, 255, 0.14)');
+    bg.addColorStop(0.75, 'rgba(140, 186, 255, 0.04)');
+    bg.addColorStop(1.0, 'rgba(120, 170, 255, 0.0)');
+    bctx.fillStyle = bg;
+    bctx.fillRect(0, 0, 64, 128);
+  }
+  const beamTex = new THREE.CanvasTexture(beamCanvas);
+  beamTex.colorSpace = THREE.SRGBColorSpace;
+  const hangarBeam = new THREE.Mesh(
+    new THREE.ConeGeometry(2.3, 5.2, 32, 1, true),
+    new THREE.MeshBasicMaterial({
+      map: beamTex,
+      transparent: true,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,

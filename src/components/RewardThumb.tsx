@@ -11,6 +11,7 @@ import {
   type VehicleKind,
 } from '../shared/types.ts';
 import {
+  cancelRewardThumbnail,
   formatSkinColor,
   getCachedRewardThumbnail,
   requestRewardThumbnail,
@@ -120,8 +121,10 @@ export const RewardThumb: React.FC<RewardThumbProps> = ({
       rarity: rarity ?? skin?.rarity ?? vehSkin?.rarity,
     };
 
+    let requested = false;
     const startBake = () => {
-      requestRewardThumbnail(cacheKey, spec).then((url) => {
+      requested = true;
+      requestRewardThumbnail(cacheKey, spec, eager).then((url) => {
         if (!cancelled && url) setSrc(url);
       });
     };
@@ -130,6 +133,7 @@ export const RewardThumb: React.FC<RewardThumbProps> = ({
       startBake();
       return () => {
         cancelled = true;
+        if (requested) cancelRewardThumbnail(cacheKey);
       };
     }
 
@@ -148,6 +152,7 @@ export const RewardThumb: React.FC<RewardThumbProps> = ({
     });
     return () => {
       cancelled = true;
+      if (requested) cancelRewardThumbnail(cacheKey);
       unsubGlb();
       obs.disconnect();
     };

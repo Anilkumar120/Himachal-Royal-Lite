@@ -1076,12 +1076,6 @@ export function createDetailedVehicleRig(
     grilleRecess.position.set(0, 0.39, noseZ);
     const grilleSlats = new THREE.Mesh(new THREE.BoxGeometry(bodyWidth * 0.56, 0.024, 0.11), trimSilverMat);
     grilleSlats.position.set(0, 0.41, noseZ + 0.006);
-    const drlL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.020, 0.075), headlightMat);
-    drlL.position.set(-0.69, 0.655, noseZ - 0.038);
-    drlL.rotation.z = -0.14;
-    const drlR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.020, 0.075), headlightMat);
-    drlR.position.set(0.69, 0.655, noseZ - 0.038);
-    drlR.rotation.z = 0.14;
     // Satin carbon center hood aero vent / racing stripe sitting flush along sculpted hood curve
     const hoodStripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.012, 1.32), splitterMat);
     hoodStripe.position.set(0, 0.862, 1.30);
@@ -1120,7 +1114,7 @@ export function createDetailedVehicleRig(
       endplate.rotation.x = 0.18;
       root.add(endplate);
     }
-    root.add(chinSplitter, grilleRecess, grilleSlats, drlL, drlR, rearDiffuser, ducktail);
+    root.add(chinSplitter, grilleRecess, grilleSlats, rearDiffuser, ducktail);
 
     // Deep recessed dark open-top cockpit tub + dashboard + steering wheel + low bolstered sport seats
     const tub = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.18, 1.34), wellMat);

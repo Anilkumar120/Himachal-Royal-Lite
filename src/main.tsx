@@ -87,17 +87,17 @@ async function checkServerVersion(): Promise<'update_ready' | 'up_to_date' | 'of
 let userRequestedUpdate = false;
 let updateSW: ((reloadPage?: boolean) => Promise<void>) | undefined;
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && IS_PROD_BUILD) {
   updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      if (!IS_PROD_BUILD || updateAppliedInSession) return;
+      if (updateAppliedInSession) return;
       if (latestAvailableBuildId && isBuildDismissed(latestAvailableBuildId)) return;
       window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
     },
     onRegisteredSW(_swUrl, registration) {
       swRegistration = registration;
-      if (!registration || !IS_PROD_BUILD) return;
+      if (!registration) return;
       if (registration.waiting && !updateAppliedInSession) {
         window.dispatchEvent(new CustomEvent('pwa-need-refresh'));
       }

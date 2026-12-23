@@ -1241,15 +1241,15 @@ function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
     // Multi-stop warm realistic skin tone with subtle subsurface cheek/nose warmth
     const skin = ctx.createRadialGradient(256, 222, 24, 256, 266, 252);
     if (isFemale) {
-      skin.addColorStop(0, '#f3cbb0');
-      skin.addColorStop(0.45, '#dfa883');
-      skin.addColorStop(0.82, '#b67855');
-      skin.addColorStop(1, '#7a4b32');
+      skin.addColorStop(0, '#f7d6be');
+      skin.addColorStop(0.45, '#e8b693');
+      skin.addColorStop(0.82, '#c88c68');
+      skin.addColorStop(1, '#986446');
     } else {
-      skin.addColorStop(0, '#e6b48e');
-      skin.addColorStop(0.45, '#cc8e65');
-      skin.addColorStop(0.82, '#9e6644');
-      skin.addColorStop(1, '#683f28');
+      skin.addColorStop(0, '#f0c4a0');
+      skin.addColorStop(0.45, '#dca278');
+      skin.addColorStop(0.82, '#b87c55');
+      skin.addColorStop(1, '#8c5a3c');
     }
     ctx.fillStyle = skin;
     ctx.fillRect(0, 0, S, S);
@@ -1263,51 +1263,51 @@ function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
     for (let i = 0; i < 2400; i++) {
       const px = 72 + rand() * 368;
       const py = 54 + rand() * 408;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(90, 48, 28, 0.045)' : 'rgba(255, 232, 210, 0.038)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(90, 48, 28, 0.038)' : 'rgba(255, 232, 210, 0.042)';
       ctx.fillRect(px, py, 2, 2);
     }
 
-    // Soft forehead shadow under helmet/hood rim
-    const browShadow = ctx.createLinearGradient(0, 20, 0, 152);
-    browShadow.addColorStop(0, 'rgba(18, 12, 10, 0.68)');
+    // Very soft forehead shadow under helmet/hood rim so eyes stay crystal clear
+    const browShadow = ctx.createLinearGradient(0, 20, 0, 128);
+    browShadow.addColorStop(0, 'rgba(18, 12, 10, 0.24)');
     browShadow.addColorStop(1, 'rgba(18, 12, 10, 0)');
     ctx.fillStyle = browShadow;
-    ctx.fillRect(0, 0, S, 172);
+    ctx.fillRect(0, 0, S, 136);
 
-    // Zygomatic cheekbone highlights & temple/jaw depth shading
+    // Zygomatic cheekbone highlights & gentle temple depth shading
     for (const s of [-1, 1]) {
       const cheek = ctx.createRadialGradient(256 + s * 86, 282, 10, 256 + s * 86, 282, 68);
-      cheek.addColorStop(0, isFemale ? 'rgba(218, 124, 114, 0.28)' : 'rgba(198, 116, 92, 0.16)');
+      cheek.addColorStop(0, isFemale ? 'rgba(218, 124, 114, 0.26)' : 'rgba(198, 116, 92, 0.16)');
       cheek.addColorStop(1, 'rgba(198, 116, 92, 0)');
       ctx.fillStyle = cheek;
       ctx.fillRect(0, 0, S, S);
 
       const cheekSpec = ctx.createRadialGradient(256 + s * 78, 260, 4, 256 + s * 78, 260, 38);
-      cheekSpec.addColorStop(0, 'rgba(255, 238, 222, 0.20)');
+      cheekSpec.addColorStop(0, 'rgba(255, 238, 222, 0.24)');
       cheekSpec.addColorStop(1, 'rgba(255, 238, 222, 0)');
       ctx.fillStyle = cheekSpec;
       ctx.fillRect(0, 0, S, S);
 
-      const temple = ctx.createRadialGradient(256 + s * 172, 256, 20, 256 + s * 172, 256, 124);
-      temple.addColorStop(0, 'rgba(24, 13, 9, 0.56)');
+      const temple = ctx.createRadialGradient(256 + s * 176, 256, 20, 256 + s * 176, 256, 112);
+      temple.addColorStop(0, 'rgba(24, 13, 9, 0.20)');
       temple.addColorStop(1, 'rgba(24, 13, 9, 0)');
       ctx.fillStyle = temple;
       ctx.fillRect(0, 0, S, S);
     }
 
-    // Defined realistic jaw shadow & fine commando beard stubble for male operator
+    // Light defined jaw contour & subtle commando stubble for male operator
     if (!isFemale) {
-      const jaw = ctx.createRadialGradient(256, 398, 42, 256, 398, 152);
-      jaw.addColorStop(0, 'rgba(30, 20, 14, 0.44)');
-      jaw.addColorStop(0.65, 'rgba(30, 20, 14, 0.26)');
+      const jaw = ctx.createRadialGradient(256, 404, 42, 256, 404, 146);
+      jaw.addColorStop(0, 'rgba(30, 20, 14, 0.22)');
+      jaw.addColorStop(0.65, 'rgba(30, 20, 14, 0.10)');
       jaw.addColorStop(1, 'rgba(30, 20, 14, 0)');
       ctx.fillStyle = jaw;
       ctx.fillRect(72, 296, 368, 208);
 
-      ctx.fillStyle = 'rgba(26, 18, 13, 0.42)';
-      for (let i = 0; i < 1100; i++) {
+      ctx.fillStyle = 'rgba(26, 18, 13, 0.22)';
+      for (let i = 0; i < 900; i++) {
         const px = 136 + rand() * 240;
-        const py = 336 + rand() * 140;
+        const py = 342 + rand() * 134;
         const dx = (px - 256) / 122;
         const dy = (py - 396) / 86;
         if (dx * dx + dy * dy < 1.0 && !(py > 350 && py < 388 && Math.abs(px - 256) < 46)) {
@@ -1553,15 +1553,10 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
     envMapIntensity: 0.52,
     side: THREE.DoubleSide,
   });
-  const facePhotoMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0x8d6750,
-    emissiveIntensity: 0.34,
-    roughness: 0.56,
-    metalness: 0.02,
-    envMapIntensity: 0.52,
+  const facePhotoMat = new THREE.MeshBasicMaterial({
+    color: 0xc9a589,
     transparent: true,
-    alphaTest: 0.10,
+    alphaTest: 0.14,
   });
 
   // 1. Refined Metallic Filigree Halo Crown (sleek, razor-tapered rays — not toy cones!)
@@ -1620,10 +1615,11 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const faceGeo = new THREE.SphereGeometry(0.072, 24, 20, -Math.PI * 0.46, Math.PI * 0.92, Math.PI * 0.14, Math.PI * 0.72);
   faceGeo.rotateY(Math.PI / 2); // +PI/2 points SphereGeometry phi=0 dome straight forward along +Z!
   const facePhotoDisc = new THREE.Mesh(faceGeo, facePhotoMat);
-  facePhotoDisc.scale.set(0.96, 1.08, 0.46);
-  facePhotoDisc.position.set(0, 0.108, 0.135);
+  facePhotoDisc.scale.set(0.86, 0.98, 0.56);
+  facePhotoDisc.position.set(0, 0.110, 0.142);
   facePhotoDisc.castShadow = false;
   facePhotoDisc.receiveShadow = false;
+  facePhotoDisc.renderOrder = 2;
   facePhotoDisc.visible = false;
   faceGroup.add(facePhotoDisc);
   headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, faceGroup);
@@ -1844,14 +1840,14 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
       const isHumanGlb = archetype === 'soldier' || archetype === 'xbot' || !archetype;
       faceGroup.visible = Boolean(faceDataUrl) || isHumanGlb;
       if (archetype === 'soldier') {
-        facePhotoDisc.position.set(0, 0.108, 0.135);
-        facePhotoDisc.scale.set(0.96, 1.08, 0.46);
+        facePhotoDisc.position.set(0, 0.110, 0.142);
+        facePhotoDisc.scale.set(0.86, 0.98, 0.56);
       } else if (archetype === 'xbot') {
-        facePhotoDisc.position.set(0, 0.082, 0.090);
-        facePhotoDisc.scale.set(0.86, 1.02, 0.48);
+        facePhotoDisc.position.set(0, 0.082, 0.094);
+        facePhotoDisc.scale.set(0.86, 1.02, 0.44);
       } else {
-        facePhotoDisc.position.set(0, 0.082, 0.088);
-        facePhotoDisc.scale.set(0.86, 1.0, 0.48);
+        facePhotoDisc.position.set(0, 0.082, 0.092);
+        facePhotoDisc.scale.set(0.86, 1.0, 0.44);
       }
 
       if (faceDataUrl !== lastFaceDataUrl || !facePhotoMat.map) {
@@ -2558,11 +2554,11 @@ function applyBoneEmoteAndWeaponPose(
     aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.02, -0.99, -0.04, 0.78);
     aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.09, -0.99, 0.05, 0.88);
     aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.02, -0.99, -0.02, 0.88);
-    // BGMI Tactical Ready Hold: right palm firmly wrapping pistol grip, left hand cradling underneath foregrip
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, -0.72, 0.36, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.14, 0.08, 0.92, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.22, -0.70, 0.66, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.44, -0.10, 0.78, 0.96);
+    // BGMI Tactical Ready Hold: right palm tucked snug near ribcage, left hand cradling forward along barrel
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.24, -0.78, 0.14, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.08, -0.02, 0.94, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.26, -0.68, 0.56, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.46, -0.10, 0.84, 0.96);
   } else {
     // Combat Forward Aim Hold: Right shoulder & hand aiming +Z forward, Left hand tucked forward under handguard
     const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
@@ -2597,12 +2593,29 @@ function applyBoneEmoteAndWeaponPose(
 }
 
 // Local grip anchor aligned directly onto pistol grip behind magwell (right palm hugs grip, not receiver side)
-const _WEAPON_GRIP_LOCAL = new THREE.Vector3(-0.012, -0.056, -0.088);
+const _WEAPON_GRIP_LOCAL = new THREE.Vector3(-0.010, -0.052, -0.072);
 const _gripOffsetWorld = new THREE.Vector3();
 const _basisRight = new THREE.Vector3();
 const _basisUp = new THREE.Vector3();
 const _basisMat = new THREE.Matrix4();
 const _worldUpVec = new THREE.Vector3(0, 1, 0);
+const _palmFingerPos = new THREE.Vector3();
+
+function getHandPalmInRootSpace(
+  root: THREE.Object3D,
+  handBone: THREE.Object3D,
+  fingerBone: THREE.Object3D | undefined,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  handBone.updateWorldMatrix(true, false);
+  handBone.getWorldPosition(out);
+  if (fingerBone) {
+    fingerBone.updateWorldMatrix(true, false);
+    fingerBone.getWorldPosition(_palmFingerPos);
+    out.lerp(_palmFingerPos, 0.52);
+  }
+  return root.worldToLocal(out);
+}
 
 function updateWeaponGripTransform(
   root: THREE.Object3D,
@@ -2621,29 +2634,23 @@ function updateWeaponGripTransform(
 ): void {
   const hasRight = Boolean(bones.rightHand);
   if (hasRight && bones.rightHand) {
-    bones.rightHand.updateWorldMatrix(true, false);
-    bones.rightHand.getWorldPosition(_handRightRoot);
-    root.worldToLocal(_handRightRoot);
+    getHandPalmInRootSpace(root, bones.rightHand, bones.rightFingers[0], _handRightRoot);
   } else {
     const yOff = opts.posture === 'prone' ? 0.36 : opts.posture === 'crouch' ? 0.92 : 1.24;
     _handRightRoot.set(-0.18 - (opts.peekLean ?? 0) * 0.12, yOff, 0.28);
   }
 
   if (opts.lobbyStance) {
-    // Lock barrel direction along rightHand -> leftHand with clean natural cross-body tilt
+    // Lock barrel EXACTLY from actual right palm center to left palm center so gun never detaches from ANY 360° angle!
     if (hasRight && bones.leftHand) {
-      bones.leftHand.updateWorldMatrix(true, false);
-      bones.leftHand.getWorldPosition(_handLeftRoot);
-      root.worldToLocal(_handLeftRoot);
+      getHandPalmInRootSpace(root, bones.leftHand, bones.leftFingers[0], _handLeftRoot);
       _aimDirRoot.subVectors(_handLeftRoot, _handRightRoot);
-      // Natural hero diagonal: forward & slightly across chest toward screen-right so barrel never covers face
-      _aimDirRoot.x = THREE.MathUtils.clamp(_aimDirRoot.x, 0.22, 0.42);
-      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y - 0.06, -0.26, -0.08);
-      _aimDirRoot.z = THREE.MathUtils.clamp(_aimDirRoot.z, 0.16, 0.36);
-      if (_aimDirRoot.lengthSq() < 1e-4) _aimDirRoot.set(0.76, -0.22, 0.61);
+      // Keep natural slight horizontal/downward rifle angle without breaking palm contact
+      _aimDirRoot.y = THREE.MathUtils.clamp(_aimDirRoot.y, -0.18, 0.08);
+      if (_aimDirRoot.lengthSq() < 1e-4) _aimDirRoot.set(0.84, -0.12, 0.52);
       _aimDirRoot.normalize();
     } else {
-      _aimDirRoot.set(0.76, -0.22, 0.61).normalize();
+      _aimDirRoot.set(0.84, -0.12, 0.52).normalize();
     }
   } else {
     const pitchLift = (opts.recoilPitch ?? 0) - opts.shootBlend * 0.055;
