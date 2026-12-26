@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import type { CreatureId } from '../shared/types.ts';
-import faceVictorUrl from '../assets/images/face_victor_1797595053225.jpg';
 import faceCarloUrl from '../assets/images/face_carlo_1797595052826.jpg';
 import faceAndyUrl from '../assets/images/face_andy_1797595053682.jpg';
 import faceSaraUrl from '../assets/images/face_sara_1797595083066.jpg';
@@ -37,18 +36,18 @@ interface PortraitConfig {
 
 const PORTRAIT_CONFIGS: Record<FaceArchetypeKey, PortraitConfig> = {
   victor: {
-    url: faceVictorUrl,
-    centerX: 0.498,
-    eyeHalfX: 0.11,
-    eyeY: 0.415,
-    mouthY: 0.672,
+    url: '/assets/aistudio/media_eae512c290d29fd1e772bea035957c1d_eae512c2.jpg',
+    centerX: 0.5,
+    eyeHalfX: 0.112,
+    eyeY: 0.456,
+    mouthY: 0.715,
     isMale: true,
-    hasBeard: true,
-    fallbackSkinHex: 0xcf9b78,
-    maxRx: 0.304,
-    chinRx: 0.165,
-    topEndY: 0.085,
-    botEndY: 0.895,
+    hasBeard: false,
+    fallbackSkinHex: 0xc59a7b,
+    maxRx: 0.305,
+    chinRx: 0.245,
+    topEndY: 0.11,
+    botEndY: 0.95,
   },
   carlo: {
     url: faceCarloUrl,
@@ -59,10 +58,10 @@ const PORTRAIT_CONFIGS: Record<FaceArchetypeKey, PortraitConfig> = {
     isMale: true,
     hasBeard: true,
     fallbackSkinHex: 0xb9825a,
-    maxRx: 0.302,
-    chinRx: 0.166,
-    topEndY: 0.095,
-    botEndY: 0.898,
+    maxRx: 0.335,
+    chinRx: 0.225,
+    topEndY: 0.08,
+    botEndY: 0.93,
   },
   andy: {
     url: faceAndyUrl,
@@ -73,10 +72,10 @@ const PORTRAIT_CONFIGS: Record<FaceArchetypeKey, PortraitConfig> = {
     isMale: true,
     hasBeard: false,
     fallbackSkinHex: 0xd9ad8b,
-    maxRx: 0.304,
-    chinRx: 0.158,
-    topEndY: 0.105,
-    botEndY: 0.892,
+    maxRx: 0.33,
+    chinRx: 0.21,
+    topEndY: 0.09,
+    botEndY: 0.92,
   },
   sara: {
     url: faceSaraUrl,
@@ -87,10 +86,10 @@ const PORTRAIT_CONFIGS: Record<FaceArchetypeKey, PortraitConfig> = {
     isMale: false,
     hasBeard: false,
     fallbackSkinHex: 0xc58f65,
-    maxRx: 0.3,
-    chinRx: 0.14,
-    topEndY: 0.095,
-    botEndY: 0.888,
+    maxRx: 0.325,
+    chinRx: 0.19,
+    topEndY: 0.08,
+    botEndY: 0.91,
   },
   emilia: {
     url: faceEmiliaUrl,
@@ -101,10 +100,10 @@ const PORTRAIT_CONFIGS: Record<FaceArchetypeKey, PortraitConfig> = {
     isMale: false,
     hasBeard: false,
     fallbackSkinHex: 0xd8a88b,
-    maxRx: 0.3,
-    chinRx: 0.138,
-    topEndY: 0.1,
-    botEndY: 0.886,
+    maxRx: 0.325,
+    chinRx: 0.19,
+    topEndY: 0.08,
+    botEndY: 0.91,
   },
   verdant: {
     url: faceVerdantUrl,
@@ -132,10 +131,6 @@ export interface ArchetypeFacePbrMaps {
 }
 
 const BUZZ_CUT_SET = new Set<CreatureId>([
-  'commando',
-  'survivor_classic',
-  'man_white_tactical',
-  'alpine_wolf',
   'kullu_shera',
 ]);
 
@@ -280,7 +275,49 @@ export function getBuzzCutCapTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const BAKE_SIZE = 512;
+let cachedStrandHairTex: THREE.CanvasTexture | null = null;
+/**
+ * Fine silky directional hair-strand texture for swept-back black / dark hairstyles.
+ */
+export function getStrandHairTexture(): THREE.CanvasTexture {
+  if (cachedStrandHairTex) return cachedStrandHairTex;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#c8c8c8';
+    ctx.fillRect(0, 0, size, size);
+    let seed = 918273;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 950; i++) {
+      const y = rand() * size;
+      const shade = Math.round(135 + rand() * 115);
+      const alpha = 0.25 + rand() * 0.45;
+      ctx.strokeStyle = `rgba(${shade},${shade},${shade + 4},${alpha})`;
+      ctx.lineWidth = 0.6 + rand() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      const wave = (rand() - 0.5) * 8;
+      ctx.bezierCurveTo(size * 0.33, y + wave, size * 0.66, y - wave, size, y);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.userData.shared = true;
+  cachedStrandHairTex = tex;
+  return tex;
+}
+
+const BAKE_SIZE = 1024;
 const faceCache = new Map<FaceArchetypeKey, ArchetypeFacePbrMaps>();
 const pendingCallbacks = new Map<FaceArchetypeKey, Array<(maps: ArchetypeFacePbrMaps) => void>>();
 
@@ -290,7 +327,7 @@ function makeSharedCanvasTex(
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = 4;
   tex.userData.shared = true;
@@ -311,7 +348,12 @@ function bakePortraitIntoMaps(
   const rCtx = roughCanvas.getContext('2d');
   if (!aCtx || !bCtx || !rCtx) return;
 
-  // 1. Affine-align portrait eyes & mouth exactly onto CANON_FACE landmarks
+  // 1. Render affine-aligned portrait into offscreen canonical face buffer
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = S;
+  srcCanvas.height = S;
+  const sCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!sCtx) return;
   const scaleX = CANON_FACE.eyeHalfX / cfg.eyeHalfX;
   const scaleY = (CANON_FACE.mouthY - CANON_FACE.eyeY) / (cfg.mouthY - cfg.eyeY);
   const drawW = S * scaleX;
@@ -319,19 +361,18 @@ function bakePortraitIntoMaps(
   const drawX = (CANON_FACE.centerX - cfg.centerX * scaleX) * S;
   const drawY = (CANON_FACE.eyeY - cfg.eyeY * scaleY) * S;
 
-  aCtx.clearRect(0, 0, S, S);
-  aCtx.imageSmoothingEnabled = true;
-  aCtx.imageSmoothingQuality = 'high';
-  aCtx.drawImage(img, drawX, drawY, drawW, drawH);
+  sCtx.clearRect(0, 0, S, S);
+  sCtx.imageSmoothingEnabled = true;
+  sCtx.imageSmoothingQuality = 'high';
+  sCtx.drawImage(img, drawX, drawY, drawW, drawH);
 
-  const imgData = aCtx.getImageData(0, 0, S, S);
-  const px = imgData.data;
+  const srcData = sCtx.getImageData(0, 0, S, S).data;
 
-  // 2. Sample 7 clean forehead & upper-cheek patches for seamless outer-skin color match
+  // 2. Sample clean forehead & upper-cheek patches for seamless 360° head skin matching
   const samplePts: ReadonlyArray<[number, number]> = [
-    [0.5, 0.21],
-    [0.37, 0.24],
-    [0.63, 0.24],
+    [0.5, 0.22],
+    [0.37, 0.25],
+    [0.63, 0.25],
     [0.29, 0.44],
     [0.71, 0.44],
     [0.31, 0.56],
@@ -350,11 +391,10 @@ function bakePortraitIntoMaps(
         const sx = Math.min(S - 1, Math.max(0, cx + dx));
         const sy = Math.min(S - 1, Math.max(0, cy + dy));
         const o = (sy * S + sx) * 4;
-        const r = px[o];
-        const g = px[o + 1];
-        const b = px[o + 2];
+        const r = srcData[o];
+        const g = srcData[o + 1];
+        const b = srcData[o + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        // Skip stray dark hair strands or gold temple accents
         if (lum < 55 || lum > 246) continue;
         sumR += r;
         sumG += g;
@@ -363,124 +403,253 @@ function bakePortraitIntoMaps(
       }
     }
   }
-  const skinR = sumW > 20 ? Math.round(sumR / sumW) : (cfg.fallbackSkinHex >> 16) & 255;
-  const skinG = sumW > 20 ? Math.round(sumG / sumW) : (cfg.fallbackSkinHex >> 8) & 255;
-  const skinB = sumW > 20 ? Math.round(sumB / sumW) : cfg.fallbackSkinHex & 255;
+  const rawSkinR = sumW > 20 ? sumR / sumW : (cfg.fallbackSkinHex >> 16) & 255;
+  const rawSkinG = sumW > 20 ? sumG / sumW : (cfg.fallbackSkinHex >> 8) & 255;
+  const rawSkinB = sumW > 20 ? sumB / sumW : cfg.fallbackSkinHex & 255;
+
+  // Daylight albedo calibration: prevent sunny hemiLight/dirLight from blowing skin out to pale white-peach
+  const skinGray = 0.299 * rawSkinR + 0.587 * rawSkinG + 0.114 * rawSkinB;
+  const daylightGain = 0.87;
+  const skinR = Math.min(255, Math.max(0, Math.round((rawSkinR + (skinGray - rawSkinR) * 0.10) * daylightGain)));
+  const skinG = Math.min(255, Math.max(0, Math.round((rawSkinG + (skinGray - rawSkinG) * 0.10) * daylightGain)));
+  const skinB = Math.min(255, Math.max(0, Math.round((rawSkinB + (skinGray - rawSkinB) * 0.10) * daylightGain)));
   entry.edgeSkinHex = (skinR << 16) | (skinG << 8) | skinB;
 
-  // 3. Precompute luminance buffer for crisp 5-tap high-pass pore/stubble bumpMap
-  const lumBuf = new Float32Array(S * S);
-  for (let i = 0; i < S * S; i++) {
-    const o = i * 4;
-    lumBuf[i] = 0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2];
-  }
-
+  const outImg = aCtx.createImageData(S, S);
+  const outPx = outImg.data;
   const bumpData = bCtx.createImageData(S, S);
   const bpx = bumpData.data;
   const roughData = rCtx.createImageData(S, S);
   const rpx = roughData.data;
-  const edgeLum = 0.299 * skinR + 0.587 * skinG + 0.114 * skinB;
 
+  // Luminance buffer of aligned source for high-pass pore/stubble bump extraction
+  const srcLum = new Float32Array(S * S);
+  for (let i = 0; i < S * S; i++) {
+    const o = i * 4;
+    srcLum[i] = 0.299 * srcData[o] + 0.587 * srcData[o + 1] + 0.114 * srcData[o + 2];
+  }
+
+  let seed = cfg.isMale ? 48271 : 93117;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const sampleBilinear = (pu: number, pv: number): [number, number, number, number] => {
+    const fx = clamp01(pu) * (S - 1);
+    const fy = clamp01(pv) * (S - 1);
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const x1 = Math.min(S - 1, x0 + 1);
+    const y1 = Math.min(S - 1, y0 + 1);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const i00 = (y0 * S + x0) * 4;
+    const i10 = (y0 * S + x1) * 4;
+    const i01 = (y1 * S + x0) * 4;
+    const i11 = (y1 * S + x1) * 4;
+    const r =
+      (srcData[i00] * (1 - tx) + srcData[i10] * tx) * (1 - ty) +
+      (srcData[i01] * (1 - tx) + srcData[i11] * tx) * ty;
+    const g =
+      (srcData[i00 + 1] * (1 - tx) + srcData[i10 + 1] * tx) * (1 - ty) +
+      (srcData[i01 + 1] * (1 - tx) + srcData[i11 + 1] * tx) * ty;
+    const b =
+      (srcData[i00 + 2] * (1 - tx) + srcData[i10 + 2] * tx) * (1 - ty) +
+      (srcData[i01 + 2] * (1 - tx) + srcData[i11 + 2] * tx) * ty;
+    const l =
+      (srcLum[y0 * S + x0] * (1 - tx) + srcLum[y0 * S + x1] * tx) * (1 - ty) +
+      (srcLum[y1 * S + x0] * (1 - tx) + srcLum[y1 * S + x1] * tx) * ty;
+    return [r, g, b, l];
+  };
+
+  // 3. Project seamlessly onto full 360° opaque SphereGeometry (rotated Y by -PI/2 so u=0.5 faces +Z)
   for (let y = 0; y < S; y++) {
-    const v = y / (S - 1);
-    // Jaw-tapered half-width keeping background, ears, and shirt collar cleanly outside
-    const jawT = smoothstep(0.46, cfg.botEndY, v);
-    const crownT = smoothstep(0.28, cfg.topEndY, v);
-    const rx = (cfg.maxRx * (1 - jawT) + cfg.chinRx * jawT) * (1 - crownT * 0.24);
-    const topAlpha = smoothstep(cfg.topEndY, cfg.topEndY + 0.085, v);
-    const botAlpha = 1 - smoothstep(cfg.botEndY - 0.09, cfg.botEndY, v);
+    const vImg = y / (S - 1);
+    const theta = vImg * Math.PI;
+    const sinT = Math.sin(theta);
+    const ny = Math.cos(theta);
+
+    // Subtle anatomical tone variation from crown down to under-jaw / neck transition
+    const scalpFade = 1 - smoothstep(0.56, 0.90, ny);
+    const underJawShade = smoothstep(-0.56, -0.96, ny);
+    const neckWarm = 1 - underJawShade * 0.14;
 
     for (let x = 0; x < S; x++) {
       const u = x / (S - 1);
-      const dx = Math.abs(u - CANON_FACE.centerX);
-      const sideAlpha = 1 - smoothstep(rx * 0.78, rx, dx);
-      // Rounded elliptical corner squeeze near forehead & chin
-      const nx = dx / Math.max(0.05, rx);
-      const cy = 0.5 * (cfg.topEndY + cfg.botEndY);
-      const ry = 0.5 * (cfg.botEndY - cfg.topEndY);
-      const ny = (v - cy) / Math.max(0.05, ry);
-      const ellip = Math.sqrt(nx * nx * 0.9 + ny * ny * 0.96);
-      const ellipAlpha = 1 - smoothstep(0.87, 1.02, ellip);
+      const phi = u * Math.PI * 2;
+      const nx = -Math.sin(phi) * sinT;
+      const nz = -Math.cos(phi) * sinT;
 
-      const alpha = clamp01(topAlpha * botAlpha * sideAlpha * ellipAlpha);
-      const idx = y * S + x;
-      const o = idx * 4;
+      // Seamless base human skin with fine organic micro-pores (matches ears & neck!)
+      const pore = (rand() - 0.5) * 7.5 + (rand() < 0.08 ? -4 : 0);
+      let baseR = (skinR + pore) * neckWarm;
+      let baseG = (skinG + pore * 0.94) * neckWarm;
+      let baseB = (skinB + pore * 0.88) * neckWarm;
 
-      const r = px[o];
-      const g = px[o + 1];
-      const b = px[o + 2];
-      const lum = lumBuf[idx];
+      // Soft cheek warmth on sides of face so 3/4 angles feel alive, never plastic
+      const cheekSide = Math.exp(-Math.pow((Math.abs(nx) - 0.54) / 0.32, 2) - Math.pow((ny + 0.08) / 0.28, 2));
+      baseR += cheekSide * (cfg.isMale ? 5 : 9);
+      baseG -= cheekSide * (cfg.isMale ? 2 : 3);
+      baseB -= cheekSide * (cfg.isMale ? 3 : 4);
 
-      // Gently pull outer feather rim toward sampled skin tone (skip dark beard/stubble pixels)
-      const isDarkHairOrBeard = cfg.hasBeard && v > 0.58 && lum < edgeLum * 0.72;
-      const edgePull = (1 - smoothstep(0.22, 0.9, alpha)) * (isDarkHairOrBeard ? 0.12 : 0.72);
-      const outR = Math.round(r + (skinR - r) * edgePull);
-      const outG = Math.round(g + (skinG - g) * edgePull);
-      const outB = Math.round(b + (skinB - b) * edgePull);
+      // Natural scalp hairline shadow right under hair shell edge so hair blends organically into forehead
+      const scalpDark = (1 - scalpFade) * (cfg.isMale ? 0.42 : 0.30);
+      const browHairAO =
+        ny > 0.31 && ny < 0.52 && nz > 0.15
+          ? smoothstep(0.31, 0.44, ny) * smoothstep(0.15, 0.45, nz) * (cfg.isMale ? 0.16 : 0.10)
+          : 0;
+      const headAo = Math.max(0.45, (1 - scalpDark) * (1 - browHairAO));
+      baseR *= headAo;
+      baseG *= headAo;
+      baseB *= headAo;
 
-      // Premultiply-safe RGB fill outside alpha=0 so bilinear filtering never samples dark borders
-      if (alpha < 0.01) {
-        px[o] = skinR;
-        px[o + 1] = skinG;
-        px[o + 2] = skinB;
-        px[o + 3] = 0;
-      } else {
-        px[o] = outR;
-        px[o + 1] = outG;
-        px[o + 2] = outB;
-        px[o + 3] = Math.round(alpha * 255);
+      // Subtle jaw/sideburn stubble continuation on bearded males so face never terminates abruptly
+      if (cfg.hasBeard && ny < -0.10 && ny > -0.82 && Math.abs(nx) < 0.86 && nz > -0.25) {
+        const stubbleZone =
+          smoothstep(-0.10, -0.32, ny) *
+          (1 - smoothstep(-0.62, -0.82, ny)) *
+          smoothstep(-0.25, 0.22, nz) *
+          (1 - smoothstep(0.62, 0.86, Math.abs(nx)));
+        const grain = rand() < 0.52 ? 1.0 : 0.35;
+        const stubAmt = stubbleZone * 0.24 * grain;
+        baseR *= 1 - stubAmt;
+        baseG *= 1 - stubAmt * 1.02;
+        baseB *= 1 - stubAmt * 1.05;
       }
 
-      // 5-tap high-pass bump for skin pores, stubble, and brows (flattened near feather border)
-      const xm = x > 0 ? x - 1 : 0;
-      const xp = x < S - 1 ? x + 1 : S - 1;
-      const ym = y > 0 ? y - 1 : 0;
-      const yp = y < S - 1 ? y + 1 : S - 1;
-      const blur =
-        (lumBuf[ym * S + x] + lumBuf[yp * S + x] + lumBuf[y * S + xm] + lumBuf[y * S + xp]) * 0.25;
-      const hp = (lum - blur) * (1.85 * alpha);
-      const bv = Math.min(255, Math.max(0, Math.round(128 + hp)));
+      let outR = baseR;
+      let outG = baseG;
+      let outB = baseB;
+      let rough = 0.82;
+      let bumpVal = 128 + pore * 1.0;
+
+      if (nz > 0.10) {
+        // Accurate frontal projection aligned 1:1 with buildSculptedCraniumGeometry() landmarks:
+        // eyes at nx=±0.33 -> pu=0.5±0.138, ny=+0.07 -> pv=0.41, lips ny=-0.47 -> pv=0.71, chin ny=-0.82 -> pv=0.91
+        const pu = 0.5 + nx * 0.42;
+        const pv = CANON_FACE.eyeY - (ny - 0.07) * 0.56;
+
+        // Generous feathered blend covering full cheeks, jawline & chin (no pinched oval sticker!)
+        const effBotEndY = Math.max(cfg.botEndY, 0.94);
+        const frontFacing = smoothstep(0.10, 0.36, nz);
+        const jawT = smoothstep(0.52, effBotEndY, pv);
+        const crownT = smoothstep(0.28, cfg.topEndY, pv);
+        const rx = (cfg.maxRx * 1.12 * (1 - jawT) + cfg.chinRx * 1.14 * jawT) * (1 - crownT * 0.06);
+        const dx = Math.abs(pu - CANON_FACE.centerX);
+        const topA = smoothstep(cfg.topEndY - 0.02, cfg.topEndY + 0.07, pv);
+        const botA = 1 - smoothstep(effBotEndY - 0.08, effBotEndY + 0.02, pv);
+        const sideA = 1 - smoothstep(rx * 0.82, rx, dx);
+        const blend = clamp01(frontFacing * topA * botA * sideA);
+
+        if (blend > 0.002 && pu > 0.01 && pu < 0.99 && pv > 0.01 && pv < 0.99) {
+          const [sr, sg, sb, sl] = sampleBilinear(pu, pv);
+
+          // High-pass unsharp mask so eyes, brows, lashes, nostrils & lips stay razor sharp in 3D
+          const sx = Math.min(S - 3, Math.max(2, Math.round(pu * (S - 1))));
+          const sy = Math.min(S - 3, Math.max(2, Math.round(pv * (S - 1))));
+          const blur =
+            (srcLum[(sy - 1) * S + sx] +
+              srcLum[(sy + 1) * S + sx] +
+              srcLum[sy * S + (sx - 1)] +
+              srcLum[sy * S + (sx + 1)] +
+              srcLum[(sy - 2) * S + sx] +
+              srcLum[(sy + 2) * S + sx] +
+              srcLum[sy * S + Math.max(0, sx - 2)] +
+              srcLum[sy * S + Math.min(S - 1, sx + 2)]) *
+            0.125;
+          const hp = srcLum[sy * S + sx] - blur;
+          const sharpen = hp * 0.85;
+
+          // Calibrate photo exposure & local contrast for bright sunny daylight (keeps dark eyes/brows/lips rich!)
+          const mid = skinGray;
+          const contrast = 1.24;
+          let nr = (sr + sharpen - mid) * contrast + mid * daylightGain;
+          let ng = (sg + sharpen - mid) * contrast + mid * daylightGain;
+          let nb = (sb + sharpen - mid) * contrast + mid * daylightGain;
+
+          // Protect crisp dark pupils, lashes, eyebrows, nostrils & lip crease from washing out
+          if (sl < skinGray * 0.76) {
+            const darkDeep = (1 - sl / (skinGray * 0.76)) * 0.22;
+            nr *= 1 - darkDeep;
+            ng *= 1 - darkDeep;
+            nb *= 1 - darkDeep;
+          }
+
+          // Subtle daylight AO around hairline, lower jaw edge & temple rim for 3D sculpted volume
+          const featureAo = Math.max(0.55, 1 - browHairAO * 0.9 - underJawShade * 0.16);
+          nr *= featureAo;
+          ng *= featureAo;
+          nb *= featureAo;
+
+          // Keep highlights soft (never glowing chalky forehead!)
+          const nLum = 0.299 * nr + 0.587 * ng + 0.114 * nb;
+          if (nLum > 192) {
+            const comp = 0.28 * clamp01((nLum - 192) / 63);
+            nr -= (nr - 186) * comp;
+            ng -= (ng - 170) * comp;
+            nb -= (nb - 156) * comp;
+          }
+
+          // Lightly harmonize ONLY the outermost feather border (never wash out interior face features!)
+          const isFeature =
+            (cfg.hasBeard && pv > 0.58 && sl < skinGray * 0.76) ||
+            (Math.abs(pv - CANON_FACE.eyeY) < 0.08 && Math.abs(pu - CANON_FACE.centerX) > 0.04) ||
+            (pv > 0.28 && pv < 0.39) ||
+            (pv > 0.52 && pv < 0.78 && Math.abs(pu - CANON_FACE.centerX) < 0.14);
+          const colorMatch = isFeature ? 0.0 : (1 - smoothstep(0.18, 0.72, blend)) * 0.26;
+          nr = nr + (baseR - nr) * colorMatch;
+          ng = ng + (baseG - ng) * colorMatch;
+          nb = nb + (baseB - nb) * colorMatch;
+
+          outR = baseR + (nr - baseR) * blend;
+          outG = baseG + (ng - baseG) * blend;
+          outB = baseB + (nb - baseB) * blend;
+
+          bumpVal = bumpVal * (1 - blend) + (128 + hp * 1.1) * blend;
+
+          // True physical matte human skin roughness (zero plastic glare!)
+          let fRough = 0.84;
+          const tZone =
+            Math.exp(-Math.pow((pu - 0.5) / 0.08, 2)) *
+            Math.exp(-Math.pow((pv - 0.44) / 0.20, 2));
+          fRough -= tZone * 0.10;
+          const eL = Math.exp(
+            -Math.pow((pu - (CANON_FACE.centerX - CANON_FACE.eyeHalfX)) / 0.036, 2) -
+              Math.pow((pv - CANON_FACE.eyeY) / 0.016, 2)
+          );
+          const eR = Math.exp(
+            -Math.pow((pu - (CANON_FACE.centerX + CANON_FACE.eyeHalfX)) / 0.036, 2) -
+              Math.pow((pv - CANON_FACE.eyeY) / 0.016, 2)
+          );
+          const eyeMask = clamp01(eL + eR);
+          fRough = fRough * (1 - eyeMask) + 0.26 * eyeMask;
+          const lipMask = Math.exp(
+            -Math.pow((pu - 0.5) / 0.075, 2) - Math.pow((pv - CANON_FACE.mouthY) / 0.026, 2)
+          );
+          fRough = fRough * (1 - lipMask) + 0.52 * lipMask;
+          if (cfg.hasBeard && pv > 0.58 && sl < skinGray * 0.72) {
+            fRough = Math.max(fRough, 0.90);
+          } else if (pv > 0.30 && pv < 0.39 && sl < skinGray * 0.66) {
+            fRough = Math.max(fRough, 0.88);
+          }
+          rough = rough * (1 - blend) + fRough * blend;
+        }
+      }
+
+      const o = (y * S + x) * 4;
+      outPx[o] = Math.min(255, Math.max(0, Math.round(outR)));
+      outPx[o + 1] = Math.min(255, Math.max(0, Math.round(outG)));
+      outPx[o + 2] = Math.min(255, Math.max(0, Math.round(outB)));
+      outPx[o + 3] = 255;
+
+      const bv = Math.min(255, Math.max(0, Math.round(bumpVal)));
       bpx[o] = bv;
       bpx[o + 1] = bv;
       bpx[o + 2] = bv;
       bpx[o + 3] = 255;
 
-      // Spatially varying roughness: glossy eyes (~0.20), lips (~0.40), T-zone (~0.52), cheeks (~0.66), beard (~0.82)
-      let rough = 0.65;
-      // T-zone (nose bridge + center forehead)
-      const tZone =
-        Math.exp(-Math.pow((u - 0.5) / 0.09, 2)) *
-        Math.exp(-Math.pow((v - 0.43) / 0.24, 2));
-      rough -= tZone * 0.13;
-
-      // Eyes (wet cornea sheen)
-      const eL = Math.exp(
-        -Math.pow((u - (CANON_FACE.centerX - CANON_FACE.eyeHalfX)) / 0.048, 2) -
-          Math.pow((v - CANON_FACE.eyeY) / 0.022, 2)
-      );
-      const eR = Math.exp(
-        -Math.pow((u - (CANON_FACE.centerX + CANON_FACE.eyeHalfX)) / 0.048, 2) -
-          Math.pow((v - CANON_FACE.eyeY) / 0.022, 2)
-      );
-      const eyeMask = clamp01(eL + eR);
-      rough = rough * (1 - eyeMask) + 0.2 * eyeMask;
-
-      // Lips
-      const lipMask = Math.exp(
-        -Math.pow((u - 0.5) / 0.088, 2) - Math.pow((v - CANON_FACE.mouthY) / 0.032, 2)
-      );
-      rough = rough * (1 - lipMask) + 0.4 * lipMask;
-
-      // Beard / stubble & brows matte out
-      if (isDarkHairOrBeard) {
-        rough = Math.max(rough, 0.82);
-      } else if (v > 0.3 && v < 0.38 && lum < edgeLum * 0.62) {
-        rough = Math.max(rough, 0.78);
-      }
-
-      // Match base skinMat roughness (0.66) seamlessly along feather border
-      rough = rough * alpha + 0.66 * (1 - alpha);
-      const rv = Math.min(255, Math.max(30, Math.round(rough * 255)));
+      const rv = Math.min(255, Math.max(40, Math.round(rough * 255)));
       rpx[o] = rv;
       rpx[o + 1] = rv;
       rpx[o + 2] = rv;
@@ -488,7 +657,7 @@ function bakePortraitIntoMaps(
     }
   }
 
-  aCtx.putImageData(imgData, 0, 0);
+  aCtx.putImageData(outImg, 0, 0);
   bCtx.putImageData(bumpData, 0, 0);
   rCtx.putImageData(roughData, 0, 0);
 
@@ -531,7 +700,7 @@ export function getArchetypeFacePbrMaps(
   rCanvas.height = BAKE_SIZE;
   const rCtx = rCanvas.getContext('2d');
   if (rCtx) {
-    rCtx.fillStyle = '#a8a8a8';
+    rCtx.fillStyle = '#bdbdbd';
     rCtx.fillRect(0, 0, BAKE_SIZE, BAKE_SIZE);
   }
 

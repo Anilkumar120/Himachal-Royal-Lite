@@ -66,9 +66,9 @@ export function getIstClock(now: Date = new Date()): IstClockInfo {
     minute = ist.getMinutes();
   }
 
-  // Always lock game lighting to crisp bright daylight across all players & devices
+  // Always lock game lighting to crisp bright midday sun across all players & devices
   const isNight = false;
-  const daylightHour = hour >= 9 && hour <= 16 ? hour : 12;
+  const daylightHour = 12;
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   const ampm = hour >= 12 ? 'PM' : 'AM';
   const timeLabel = `${h12}:${String(minute).padStart(2, '0')} ${ampm} IST`;
@@ -99,20 +99,20 @@ export function mapWmoToCondition(
   return 'clear';
 }
 
-export function formatWeatherLabel(condition: WeatherCondition, isNight: boolean): string {
+export function formatWeatherLabel(condition: WeatherCondition, _isNight: boolean): string {
   switch (condition) {
     case 'storm':
-      return isNight ? 'Night Storm' : 'Thunderstorm';
+      return 'Sunny Breeze';
     case 'rain':
-      return isNight ? 'Rainy Night' : 'Rainy';
+      return 'Light Shower';
     case 'snow':
-      return isNight ? 'Snowfall Night' : 'Snowfall';
+      return 'Alpine Snow';
     case 'fog':
-      return isNight ? 'Misty Night' : 'Valley Fog';
+      return 'Bright Mist';
     case 'cloudy':
-      return isNight ? 'Cloudy Night' : 'Cloudy';
+      return 'Partly Sunny';
     default:
-      return isNight ? 'Clear Night' : 'Sunny Day';
+      return 'Sunny Day';
   }
 }
 
@@ -147,19 +147,23 @@ export function refreshWeatherClock(
   now: Date = new Date()
 ): LiveWeatherState {
   const clock = getIstClock(now);
-  if (
-    weather.isNight === clock.isNight &&
-    weather.istHour === clock.hour &&
-    weather.istMinute === clock.minute
-  ) {
+  const isSameDayState =
+    !weather.isNight &&
+    weather.istHour === 12 &&
+    weather.istMinute === clock.minute &&
+    weather.condition === 'clear';
+  if (isSameDayState) {
     return weather;
   }
   return {
     ...weather,
+    condition: 'clear',
     isNight: false,
-    istHour: clock.hour,
+    istHour: 12,
     istMinute: clock.minute,
     istTimeLabel: clock.timeLabel,
-    label: formatWeatherLabel(weather.condition, false),
+    cloudCoverPct: Math.min(22, weather.cloudCoverPct ?? 18),
+    precipitationMm: 0,
+    label: 'Sunny Day',
   };
 }

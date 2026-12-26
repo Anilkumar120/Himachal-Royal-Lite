@@ -22,7 +22,6 @@ import {
   Mic,
   MicOff,
   Minimize2,
-  Moon,
   PackageOpen,
   Plane,
   Radio,
@@ -94,6 +93,7 @@ interface GameHudProps {
   onToggleCrouch: () => void;
   onToggleProne: () => void;
   onReload: () => void;
+  onCycleFireMode?: () => void;
   onMedkit: () => void;
   onUseConsumable: (kind: 'medkit' | 'firstaid' | 'bandage' | 'cooldrink' | 'painkiller') => void;
   onThrowGrenade: (kind: 'frag' | 'smoke' | 'molotov') => void;
@@ -210,6 +210,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleCrouch,
   onToggleProne,
   onReload,
+  onCycleFireMode,
   onMedkit,
   onUseConsumable,
   onThrowGrenade,
@@ -234,7 +235,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onCycleSpectate,
   onRecallSquad,
 }) => {
-  const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
+  const joyKnobRef = useRef<HTMLDivElement | null>(null);
+  const lastJoyVecRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
   const [joyAnchorPct, setJoyAnchorPct] = useState<{ xPct: number; yPct: number } | null>(null);
   const [voicePackOpen, setVoicePackOpen] = useState(false);
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
@@ -273,8 +275,14 @@ export const GameHud: React.FC<GameHudProps> = ({
     joyPointerIdRef.current = null;
     joyOrigin.current = null;
     setJoyAnchorPct(null);
-    setJoyOffset({ x: 0, y: 0 });
-    onMobileMove(0, 0);
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
+    if (lastJoyVecRef.current.x !== 0 || lastJoyVecRef.current.z !== 0) {
+      lastJoyVecRef.current.x = 0;
+      lastJoyVecRef.current.z = 0;
+      onMobileMove(0, 0);
+    }
   };
 
   useEffect(() => {
@@ -336,17 +344,33 @@ export const GameHud: React.FC<GameHudProps> = ({
     const clamped = dist > maxR ? maxR / dist : 1;
     const nx = dx * clamped;
     const ny = dy * clamped;
-    setJoyOffset({ x: nx, y: ny });
+    if (joyKnobRef.current) {
+      joyKnobRef.current.style.transform = `translate3d(${nx}px, ${ny}px, 0px)`;
+    }
     const normDist = Math.min(1, dist / maxR);
-    const deadzone = 0.12;
+    const deadzone = 0.08;
     if (normDist <= deadzone) {
-      onMobileMove(0, 0);
+      if (lastJoyVecRef.current.x !== 0 || lastJoyVecRef.current.z !== 0) {
+        lastJoyVecRef.current.x = 0;
+        lastJoyVecRef.current.z = 0;
+        onMobileMove(0, 0);
+      }
       return;
     }
-    const scaled = (normDist - deadzone) / (1 - deadzone);
+    // Slight aggressive response curve so pushing joystick immediately feels fast & snappy
+    const scaled = Math.min(1, Math.pow((normDist - deadzone) / (1 - deadzone), 0.85));
     const dirX = dist > 0.001 ? nx / dist : 0;
     const dirY = dist > 0.001 ? ny / dist : 0;
-    onMobileMove(dirX * scaled, dirY * scaled);
+    const mx = dirX * scaled;
+    const mz = dirY * scaled;
+    if (
+      Math.abs(mx - lastJoyVecRef.current.x) > 0.004 ||
+      Math.abs(mz - lastJoyVecRef.current.z) > 0.004
+    ) {
+      lastJoyVecRef.current.x = mx;
+      lastJoyVecRef.current.z = mz;
+      onMobileMove(mx, mz);
+    }
   };
 
   const handleJoyStart = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -391,7 +415,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         xPct: Math.max(7, Math.min(46, xFrac * 100)),
         yPct: Math.max(14, Math.min(88, yFrac * 100)),
       });
-      setJoyOffset({ x: 0, y: 0 });
+      if (joyKnobRef.current) {
+        joyKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+      }
+      lastJoyVecRef.current.x = 0;
+      lastJoyVecRef.current.z = 0;
       onMobileMove(0, 0);
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -1392,8 +1420,6 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <CloudFog className="h-2.5 w-2.5 shrink-0 text-slate-300" />
                   ) : hud.weather.condition === 'cloudy' ? (
                     <Cloud className="h-2.5 w-2.5 shrink-0 text-slate-300" />
-                  ) : hud.weather.isNight ? (
-                    <Moon className="h-2.5 w-2.5 shrink-0 text-indigo-300" />
                   ) : (
                     <Sun className="h-2.5 w-2.5 shrink-0 text-amber-300" />
                   )}
@@ -2346,13 +2372,33 @@ export const GameHud: React.FC<GameHudProps> = ({
 
                 {hud.armedWeapon && hud.armedWeapon !== 'knife' ? (
                   <div className="flex items-center gap-1.5">
+                    {hud.canSwitchFireMode && onCycleFireMode ? (
+                      <button
+                        type="button"
+                        onClick={onCycleFireMode}
+                        className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9px] font-black uppercase tracking-wider transition active:scale-95 ${
+                          hud.fireMode === 'auto'
+                            ? 'border-amber-400/80 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
+                            : hud.fireMode === 'burst'
+                            ? 'border-sky-400/80 bg-sky-500/20 text-sky-200 hover:bg-sky-500/35'
+                            : 'border-white/30 bg-white/10 text-slate-100 hover:bg-white/20'
+                        }`}
+                        title={useMobileControls ? 'Fire Mode' : 'Fire Mode [N]'}
+                      >
+                        {hud.fireMode.toUpperCase()}
+                      </button>
+                    ) : (
+                      <span className="rounded-[2px] border border-white/15 bg-white/5 px-1 py-0.5 font-mono text-[8px] font-bold uppercase tracking-wider text-slate-300">
+                        {hud.fireMode.toUpperCase()}
+                      </span>
+                    )}
                     <span className="font-mono text-xs font-black tabular-nums text-amber-300">
                       {hud.reloading ? 'RELOAD' : `${hud.ammoInMag}/${hud.reserveAmmo}`}
                     </span>
                     <button
                       type="button"
                       onClick={onReload}
-                      className={`flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[9px] font-black uppercase transition active:scale-95 ${
+                      className={`flex items-center gap-0.5 rounded-[2px] border px-1.5 py-0.5 text-[9px] font-black uppercase transition active:scale-95 ${
                         hud.reloading
                           ? 'border-amber-400 bg-amber-500 text-slate-950'
                           : 'border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/35'
@@ -2519,11 +2565,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </span>
                   {/* Movable Thumb Knob */}
                   <div
-                    className="rounded-full border-2 border-amber-200/80 bg-slate-900/90 shadow-[inset_0_0_8px_rgba(245,158,11,0.35)]"
+                    ref={joyKnobRef}
+                    className="rounded-full border-2 border-amber-200/80 bg-slate-900/90 shadow-[inset_0_0_8px_rgba(245,158,11,0.35)] will-change-transform"
                     style={{
                       width: `${knobSz}px`,
                       height: `${knobSz}px`,
-                      transform: `translate(${joyOffset.x}px, ${joyOffset.y}px)`,
+                      transform: 'translate3d(0px, 0px, 0px)',
                     }}
                   />
                   {isAirborne && (

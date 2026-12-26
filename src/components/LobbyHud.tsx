@@ -18,7 +18,6 @@ import {
   Mic,
   MicOff,
   Minimize2,
-  Moon,
   Package,
   Palette,
   RefreshCw,
@@ -60,7 +59,7 @@ import {
   type PetId,
   type PlayerProfile,
 } from '../shared/types.ts';
-import { EmoteIcon, PetPortraitIcon } from './GameItemIcons.tsx';
+import { CreaturePortraitIcon, EmoteIcon, PetPortraitIcon } from './GameItemIcons.tsx';
 import type { LiveWeatherState } from '../shared/weather.ts';
 
 function getLobbyReliefFallback(variant: GameModeVariant, zone: HimachalDistrict): string {
@@ -256,8 +255,6 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
       ? CloudFog
       : liveWeather.condition === 'cloudy'
       ? Cloud
-      : liveWeather.isNight
-      ? Moon
       : Sun;
 
   const handleCheckUpdate = async () => {
@@ -335,24 +332,27 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
 
       {/* TOP BAR: Left Profile + Center Quick Icons + Right Coins/RP/Fullscreen/Settings */}
       <div className="relative z-10 flex shrink-0 items-start justify-between gap-1.5">
-        {/* Top-Left: Avatar + Name + Rank Tier Badge */}
+        {/* Top-Left: BGMI Profile Card + Add Friend */}
         <div className="pointer-events-auto flex min-w-0 shrink items-center gap-1">
           <button
             type="button"
             onClick={onOpenAuth}
-            className="flex min-w-0 max-w-[155px] items-center gap-1.5 rounded-md border border-amber-400/60 bg-slate-950/90 px-1.5 py-0.5 text-left shadow-lg hover:border-amber-300 wide:max-w-[195px] desktop:py-1"
+            className="flex min-w-0 max-w-[162px] items-center gap-1.5 rounded-[3px] border border-amber-400/70 bg-[#0b111c]/92 px-1.5 py-0.5 text-left shadow-lg hover:border-amber-300 wide:max-w-[204px] desktop:py-1"
           >
-            <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded border border-amber-400/80 bg-gradient-to-b from-amber-500/25 to-slate-950 font-mono text-[11px] font-black text-amber-300 desktop:h-8 desktop:w-8 desktop:text-xs">
-              {level}
-              <span className="absolute -bottom-1 -right-1 rounded bg-amber-400 px-0.5 text-[6px] font-black uppercase text-slate-950">
-                LV
+            <div className="relative h-7 w-7 shrink-0 overflow-hidden rounded-[2px] border border-amber-400/85 bg-[#080d16] desktop:h-8 desktop:w-8">
+              <CreaturePortraitIcon
+                creatureId={user?.creatureId ?? 'commando'}
+                className="h-full w-full rounded-none border-0"
+              />
+              <span className="absolute bottom-0 right-0 bg-amber-400 px-0.5 text-[6.5px] font-black leading-[9px] text-slate-950">
+                {level}
               </span>
             </div>
             <div className="min-w-0 leading-tight">
               <div className="flex items-center gap-1 truncate text-[10.5px] font-extrabold tracking-wide text-white desktop:text-[11px]">
                 {user?.crew?.tag && (
                   <span
-                    className="shrink-0 rounded px-1 py-0.2 text-[8px] font-black text-slate-950"
+                    className="shrink-0 rounded-[2px] px-1 text-[8px] font-black text-slate-950"
                     style={{ backgroundColor: user.crew.emblemColor }}
                   >
                     {user.crew.tag}
@@ -360,9 +360,9 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 )}
                 <span className="truncate">{user?.name ?? 'Guest Warrior'}</span>
               </div>
-              <div className="flex items-center gap-1 whitespace-nowrap text-[9px] font-bold desktop:text-[9.5px]">
+              <div className="flex items-center gap-1 whitespace-nowrap text-[9px] font-bold uppercase desktop:text-[9.5px]">
                 <span style={{ color: rankTier.colorHex }}>{rankTier.name}</span>
-                <span className="text-slate-500">·</span>
+                <span className="text-white/30">·</span>
                 <span className="font-mono text-sky-300">{rankPts}</span>
               </div>
             </div>
@@ -371,78 +371,70 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenSquadSearch}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-950/90 px-1.5 text-[10px] font-extrabold uppercase text-emerald-300 shadow-lg hover:border-emerald-400 desktop:h-9 desktop:px-2"
+            className="flex h-7 shrink-0 items-center justify-center rounded-[3px] border border-white/15 bg-[#0b111c]/90 px-1.5 text-emerald-300 shadow-lg hover:border-amber-400/80 hover:text-amber-300 desktop:h-9 desktop:px-2"
             title="Search Players by ID & Send Squad Invites"
           >
             <UserPlus className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {/* Top-Center: Compact Quick Icon Bar */}
-        <div className="pointer-events-auto hidden shrink-0 items-center gap-0.5 rounded-md border border-slate-700/80 bg-slate-950/85 px-1 py-0.5 shadow-lg wide:flex desktop:py-1">
+        {/* Top-Center: Slim BGMI Quick Utility Strip */}
+        <div className="pointer-events-auto hidden shrink-0 items-center gap-0.5 rounded-[3px] border border-white/15 bg-[#0b111c]/88 px-1 py-0.5 shadow-lg wide:flex desktop:py-1">
           <button
             type="button"
             onClick={handleCheckUpdate}
-            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-bold uppercase text-sky-300 hover:bg-slate-800"
+            className="flex items-center gap-1 rounded-[2px] px-1.5 py-1 text-[10px] font-bold uppercase text-sky-300 hover:bg-white/10"
             title="Check In-App Update"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {updateMsg && <span>{updateMsg}</span>}
           </button>
-          <div className="h-3.5 w-px bg-slate-700" />
+          <div className="h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={onOpenArmory}
-            className="flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-slate-800 hover:text-amber-300"
+            className="flex items-center gap-1 rounded-[2px] px-2 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-white/10 hover:text-amber-300"
             title="Inventory & Armory"
           >
             <Package className="h-3.5 w-3.5 text-amber-400" />
             <span className="hidden desktop:inline">Armory</span>
           </button>
-          <div className="h-3.5 w-px bg-slate-700" />
+          <div className="h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={onOpenSeason ?? onOpenLeaderboard}
-            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-slate-800 hover:text-amber-300 desktop:px-2"
+            className="flex items-center gap-1 rounded-[2px] px-1.5 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-white/10 hover:text-amber-300 desktop:px-2"
             title="Season & Rank Leaderboard"
           >
             <Trophy className="h-3.5 w-3.5 text-amber-400" />
             <span className="hidden desktop:inline">Season</span>
           </button>
-          <div className="h-3.5 w-px bg-slate-700" />
+          <div className="h-3.5 w-px bg-white/15" />
           <button
             type="button"
             onClick={onOpenCommunity}
-            className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-slate-800 hover:text-amber-300 desktop:px-2"
+            className="flex items-center gap-1 rounded-[2px] px-1.5 py-1 text-[10px] font-bold uppercase text-slate-200 hover:bg-white/10 hover:text-amber-300 desktop:px-2"
             title="Missions"
           >
             <Shield className="h-3.5 w-3.5 text-emerald-400" />
             <span className="hidden desktop:inline">Missions</span>
           </button>
-          <div className="h-3.5 w-px bg-slate-700" />
+          <div className="h-3.5 w-px bg-white/15" />
           <div
-            className="flex items-center gap-1 px-1 py-0.5 text-[10px] font-bold text-slate-200 desktop:px-1.5"
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
             title={`${liveWeather.district} Live Weather (${liveWeather.label}) · ${liveWeather.istTimeLabel}`}
           >
-            <WeatherIcon
-              className={`h-3.5 w-3.5 ${
-                liveWeather.condition === 'rain' || liveWeather.condition === 'storm'
-                  ? 'text-sky-400'
-                  : liveWeather.isNight
-                  ? 'text-indigo-300'
-                  : 'text-amber-300'
-              }`}
-            />
+            <WeatherIcon className="h-3.5 w-3.5 text-amber-300" />
             <span>{liveWeather.temperatureC}°C</span>
           </div>
         </div>
 
-        {/* Top-Right: Coins + RP + PWA + Fullscreen + Settings */}
+        {/* Top-Right: BGMI Currency + RP + Install + Fullscreen + Settings */}
         <div className="hr-no-scrollbar pointer-events-auto flex min-w-0 shrink items-center justify-end gap-1 overflow-x-auto">
           <button
             type="button"
             onClick={onOpenShop}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-400/60 bg-slate-950/90 px-1.5 py-1 text-[10.5px] font-black text-amber-300 shadow hover:bg-slate-900 wide:px-2 wide:text-[11px]"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border border-amber-400/65 bg-[#0b111c]/92 px-2 py-1 text-[10.5px] font-black text-amber-300 shadow hover:border-amber-300 hover:bg-[#131c2c] wide:text-[11px]"
             title="Coins"
           >
             <Coins className="h-3 w-3 text-amber-400 wide:h-3.5 wide:w-3.5" />
@@ -452,11 +444,11 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenShop}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-400/80 bg-slate-950/95 px-1.5 py-1 text-[10.5px] font-black uppercase text-amber-300 shadow-lg hover:border-amber-300 hover:bg-slate-900 wide:px-2 wide:text-[11px]"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border border-amber-400/80 bg-[#0b111c]/95 px-2 py-1 text-[10.5px] font-black uppercase text-amber-300 shadow-lg hover:border-amber-300 hover:bg-[#131c2c] wide:text-[11px]"
             title="Royale Pass"
           >
             <Crown className="h-3 w-3 text-amber-400 wide:h-3.5 wide:w-3.5" />
-            <span className="font-mono tabular-nums">Lv.{rpTier}</span>
+            <span className="font-mono tabular-nums">RP {rpTier}</span>
           </button>
 
           <PWAInstallButton compact />
@@ -464,7 +456,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={() => toggleFullscreen(false)}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-950/90 text-sky-300 hover:border-amber-400 hover:text-amber-300"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border border-white/15 bg-[#0b111c]/92 text-sky-300 hover:border-amber-400 hover:text-amber-300"
             aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
             title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen Mode'}
           >
@@ -474,7 +466,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-700 bg-slate-950/90 text-slate-200 hover:border-amber-400"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] border border-white/15 bg-[#0b111c]/92 text-slate-200 hover:border-amber-400"
             aria-label="Open Settings"
             title="Settings & Controls"
           >
@@ -520,14 +512,14 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             return (
               <div
                 key={slotNum}
-                className={`flex w-28 shrink-0 items-center gap-1 rounded border px-1 py-0.5 shadow-md transition wide:w-36 wide:gap-1.5 wide:px-1.5 wide:py-1 desktop:w-44 compact:py-0.5 ${
+                className={`flex w-28 shrink-0 items-center gap-1 rounded-[3px] border px-1 py-0.5 shadow-md transition wide:w-36 wide:gap-1.5 wide:px-1.5 wide:py-1 desktop:w-44 compact:py-0.5 ${
                   isSelf
-                    ? 'border-amber-400/75 bg-slate-950/92 text-white'
+                    ? 'border-amber-400/80 bg-[#0b111c]/94 text-white'
                     : member
-                    ? 'border-emerald-400/70 bg-slate-950/92 text-white'
+                    ? 'border-emerald-400/75 bg-[#0b111c]/94 text-white'
                     : isSlotActive
-                    ? 'border-slate-700 bg-slate-950/88 text-slate-200 hover:border-sky-400'
-                    : 'border-slate-800/70 bg-slate-950/50 text-slate-600'
+                    ? 'border-white/15 bg-[#0b111c]/90 text-slate-200 hover:border-amber-400/70'
+                    : 'border-white/10 bg-[#0b111c]/55 text-slate-600'
                 }`}
               >
                 <button
@@ -634,23 +626,23 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
 
         {/* Right Side: Compact Prize Path / Royal Pass Showcase */}
         <div className="hr-no-scrollbar pointer-events-auto flex max-h-full w-32 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto wide:w-36 desktop:w-44 desktop:gap-1.5">
-          <div className="overflow-hidden rounded-md border border-amber-400/75 bg-slate-950/92 shadow-xl">
+          <div className="overflow-hidden rounded-[3px] border border-amber-400/85 bg-[#0b111c]/94 shadow-xl">
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex w-full items-center justify-between bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 px-2 py-1 text-left text-slate-950 transition hover:brightness-105 desktop:py-1.5 compact:py-0.5"
+              className="flex w-full items-center justify-between bg-gradient-to-r from-[#f0a810] via-[#ffd34e] to-[#f0a810] px-2 py-1 text-left text-slate-950 transition hover:brightness-105 desktop:py-1.5 compact:py-0.5"
             >
               <div className="min-w-0 leading-tight">
                 <div className="font-display truncate text-xs font-extrabold uppercase tracking-wider sm:text-sm">
                   Royale Pass
                 </div>
-                <div className="text-[8.5px] font-black uppercase text-slate-900/80 tabular-nums">
+                <div className="text-[8.5px] font-black uppercase text-slate-900/85 tabular-nums">
                   {user?.royalPassPlus ? 'Elite+' : user?.royalPassUnlocked ? 'Elite' : 'Free'} · Lv.{rpTier}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {claimableRp > 0 && (
-                  <span className="rounded-sm bg-rose-600 px-1 text-[9px] font-black leading-[14px] text-white tabular-nums">
+                  <span className="rounded-[2px] bg-rose-600 px-1 text-[9px] font-black leading-[14px] text-white tabular-nums">
                     {claimableRp > 99 ? '99' : claimableRp}
                   </span>
                 )}
@@ -658,11 +650,11 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               </div>
             </button>
 
-            <div className="grid grid-cols-2 divide-x divide-slate-800 border-t border-amber-500/30 bg-slate-950/95">
+            <div className="grid grid-cols-2 divide-x divide-white/10 border-t border-amber-400/40 bg-[#0b111c]/95">
               <button
                 type="button"
                 onClick={onOpenCrates ?? onOpenShop}
-                className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-amber-300 hover:bg-slate-900"
+                className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-amber-300 hover:bg-white/10"
               >
                 <Box className="h-3.5 w-3.5 text-amber-400" />
                 <span>Crates</span>
@@ -670,7 +662,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onOpenSpin ?? onOpenShop}
-                className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-sky-300 hover:bg-slate-900"
+                className="flex flex-col items-center justify-center gap-0.5 py-1 text-[9px] font-extrabold uppercase text-sky-300 hover:bg-white/10"
               >
                 <Sparkles className="h-3.5 w-3.5 text-sky-400" />
                 <span>Spin</span>
@@ -682,7 +674,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onOpenShop}
-              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded border border-slate-700 bg-slate-950/90 px-1 py-1.5 text-[8.5px] font-extrabold uppercase text-amber-300 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
+              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded-[3px] border border-white/15 bg-[#0b111c]/90 px-1 py-1.5 text-[8.5px] font-extrabold uppercase text-amber-300 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
             >
               <Crown className="h-3 w-3 shrink-0 text-amber-400" />
               <span className="truncate">Pass</span>
@@ -690,7 +682,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onOpenGarage ?? onOpenArmory}
-              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded border border-slate-700 bg-slate-950/90 px-1 py-1 text-[8.5px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
+              className="flex min-w-0 items-center justify-center gap-0.5 overflow-hidden rounded-[3px] border border-white/15 bg-[#0b111c]/90 px-1 py-1.5 text-[8.5px] font-extrabold uppercase text-slate-200 shadow hover:border-amber-400 wide:gap-1 wide:text-[9.5px]"
               title="3D Car Garage & Pets"
             >
               {activePetSpec ? (
@@ -709,7 +701,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
           <button
             type="button"
             onClick={onOpenCommunity}
-            className="flex items-center justify-between rounded border border-slate-600/90 bg-slate-950/90 px-2 py-1 text-left shadow-lg transition hover:border-emerald-400 desktop:py-1.5 compact:py-0.5"
+            className="flex items-center justify-between rounded-[3px] border border-white/15 border-r-2 border-r-emerald-400/80 bg-[#0b111c]/92 px-2 py-1 text-left shadow-lg transition hover:border-emerald-400 desktop:py-1.5 compact:py-0.5"
           >
             <div className="leading-tight">
               <div className="font-display text-[11px] font-extrabold uppercase tracking-wider text-white sm:text-xs">
@@ -722,16 +714,16 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
         </div>
       </div>
 
-      {/* BOTTOM BAR: Bottom-Left Map/Mode Card + Bold Yellow START CTA | Bottom-Center/Right Horizontal Nav Bar */}
+      {/* BOTTOM BAR: Bottom-Left Map/Mode Card + Bold BGMI Yellow START CTA | Bottom-Center/Right Horizontal Nav Bar */}
       <div className="relative z-10 flex shrink-0 items-end justify-between gap-1.5 wide:gap-2">
         {/* Bottom-Left: Map/Mode Selector Stacked Directly ABOVE Bold Yellow START Button */}
         <div className="pointer-events-auto flex w-36 shrink-0 flex-col gap-1 wide:w-44 desktop:w-52">
           <button
             type="button"
             onClick={onOpenModeSelect}
-            className="flex items-center justify-between gap-1 rounded-md border border-slate-500/80 border-l-4 border-l-amber-400 bg-slate-950/94 p-1 text-left shadow-lg transition hover:border-amber-400 wide:gap-1.5 desktop:p-1.5"
+            className="flex items-center justify-between gap-1 rounded-[3px] border border-white/20 border-l-[3px] border-l-amber-400 bg-[#0b111c]/94 p-1 text-left shadow-lg transition hover:border-amber-400 wide:gap-1.5 desktop:p-1.5"
           >
-            <div className="h-6 w-9 shrink-0 overflow-hidden rounded border border-slate-700 bg-slate-900 wide:h-7 wide:w-11 desktop:h-8 desktop:w-12">
+            <div className="h-6 w-9 shrink-0 overflow-hidden rounded-[2px] border border-white/15 bg-slate-900 wide:h-7 wide:w-11 desktop:h-8 desktop:w-12">
               <img
                 src={activeMapThumb}
                 alt={activeVariant.shortLabel}
@@ -762,10 +754,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={() => onToggleReady?.(!(localPartyMember?.ready ?? true))}
-              className={`font-display w-full whitespace-nowrap rounded-md border-2 py-0.5 text-sm font-extrabold uppercase tracking-[0.12em] shadow-xl transition active:scale-95 wide:py-1 wide:text-base desktop:py-1.5 desktop:text-xl ${
+              className={`font-display w-full whitespace-nowrap rounded-[3px] border py-0.5 text-sm font-extrabold uppercase tracking-[0.14em] shadow-xl transition active:scale-95 wide:py-1 wide:text-base desktop:py-1.5 desktop:text-xl ${
                 localPartyMember?.ready
                   ? 'border-emerald-300 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                  : 'border-amber-300 bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  : 'border-amber-200 bg-amber-400 text-slate-950 hover:bg-amber-300'
               }`}
             >
               {localPartyMember?.ready ? 'READY · WAIT LEADER' : 'TAP TO READY'}
@@ -774,7 +766,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onCancelMatching ?? onDeploy}
-              className="font-display w-full whitespace-nowrap rounded-md border-2 border-emerald-300 bg-slate-950 py-1 text-xs font-extrabold uppercase tracking-[0.1em] text-emerald-300 shadow-[0_8px_28px_rgba(16,185,129,0.35)] transition hover:border-rose-400 hover:text-rose-300 active:scale-95 wide:text-sm desktop:py-2 desktop:text-base"
+              className="font-display w-full whitespace-nowrap rounded-[3px] border border-emerald-300 bg-[#0b111c] py-1 text-xs font-extrabold uppercase tracking-[0.1em] text-emerald-300 shadow-[0_6px_22px_rgba(16,185,129,0.3)] transition hover:border-rose-400 hover:text-rose-300 active:scale-95 wide:text-sm desktop:py-2 desktop:text-base"
             >
               MATCHING 0:0{matchingCountdownSec} · CANCEL
             </button>
@@ -782,7 +774,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onDeploy}
-              className="font-display w-full rounded-md border-2 border-amber-200 bg-gradient-to-b from-[#fbd047] via-[#f5b922] to-[#d9950b] py-0.5 text-base font-extrabold uppercase tracking-[0.2em] text-slate-950 shadow-[0_8px_28px_rgba(245,185,34,0.45)] transition hover:brightness-105 active:scale-95 wide:py-1 wide:text-xl desktop:py-1.5 desktop:text-2xl"
+              className="font-display w-full rounded-[3px] border border-[#ffe899] bg-gradient-to-b from-[#ffd754] via-[#f4b619] to-[#c98404] py-1 text-base font-extrabold uppercase tracking-[0.22em] text-slate-950 shadow-[0_6px_24px_rgba(245,185,34,0.42)] transition hover:brightness-105 active:scale-95 wide:py-1.5 wide:text-xl desktop:py-2 desktop:text-2xl"
             >
               START
             </button>
@@ -806,7 +798,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               }}
             />
             {glbAvatarState && glbAvatarState.sourceType === 'custom' && glbAvatarState.enabled && (
-              <div className="hidden items-center gap-1 rounded border border-slate-700/90 bg-slate-950/92 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 shadow wide:flex">
+              <div className="hidden items-center gap-1 rounded-[3px] border border-white/15 bg-[#0b111c]/92 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300 shadow wide:flex">
                 <span className="max-w-[90px] truncate">{glbAvatarState.sourceLabel}</span>
                 <button
                   type="button"
@@ -830,14 +822,14 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleLobbyMic}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border px-2 py-1 text-[9.5px] font-bold shadow ${
                   voiceMicStatus === 'denied' || voiceMicStatus === 'unavailable'
-                    ? 'border-rose-500/80 bg-rose-950/90 text-rose-200'
+                    ? 'border-rose-500/80 bg-rose-950/92 text-rose-200'
                     : settings.micEnabled
                     ? speakingPeerIds.includes(effectiveLocalId)
                       ? 'border-emerald-300 bg-emerald-400 text-slate-950 ring-2 ring-emerald-300/70'
                       : 'border-emerald-400/90 bg-emerald-500/90 text-slate-950'
-                    : 'border-slate-700/90 bg-slate-950/88 text-slate-200 hover:border-emerald-400'
+                    : 'border-white/15 bg-[#0b111c]/92 text-slate-200 hover:border-emerald-400'
                 }`}
                 title={
                   voiceMicStatus === 'denied'
@@ -862,10 +854,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleLobbySpeaker}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border px-2 py-1 text-[9.5px] font-bold shadow ${
                   settings.voiceMuted
-                    ? 'border-rose-500/60 bg-slate-950/88 text-rose-300'
-                    : 'border-slate-700/90 bg-slate-950/88 text-sky-300 hover:border-sky-400'
+                    ? 'border-rose-500/60 bg-[#0b111c]/92 text-rose-300'
+                    : 'border-white/15 bg-[#0b111c]/92 text-sky-300 hover:border-sky-400'
                 }`}
                 title={settings.voiceMuted ? 'Unmute Squad Speaker' : 'Mute Squad Speaker'}
                 aria-label="Toggle Lobby Speaker"
@@ -884,10 +876,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onToggleLobbyCarLights}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow transition ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border px-2 py-1 text-[9.5px] font-bold shadow transition ${
                   lobbyCarLightsOn
                     ? 'border-amber-300 bg-amber-400 text-slate-950'
-                    : 'border-slate-700/90 bg-slate-950/88 text-slate-200 hover:border-amber-400 hover:text-amber-300'
+                    : 'border-white/15 bg-[#0b111c]/92 text-slate-200 hover:border-amber-400 hover:text-amber-300'
                 }`}
                 title={lobbyCarLightsOn ? 'Turn Off Parked Car Headlights' : 'Turn On Parked Car Headlights'}
                 aria-label="Toggle Parked Car Lights"
@@ -902,7 +894,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onCycleGraphicsTier}
-                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700/90 bg-slate-950/88 px-2 py-1 text-[9.5px] font-bold text-cyan-300 shadow hover:border-cyan-400"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border border-white/15 bg-[#0b111c]/92 px-2 py-1 text-[9.5px] font-bold text-cyan-300 shadow hover:border-cyan-400"
                 title="Quick Cycle Graphics Realism Tier"
                 aria-label="Cycle Graphics Quality"
               >
@@ -916,7 +908,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={onCycleLobbyTheme}
-                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700/90 bg-slate-950/88 px-2 py-1 text-[9.5px] font-bold text-sky-300 shadow hover:border-amber-400 hover:text-amber-300"
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border border-white/15 bg-[#0b111c]/92 px-2 py-1 text-[9.5px] font-bold text-sky-300 shadow hover:border-amber-400 hover:text-amber-300"
                 title="Switch 3D Lobby Stage Theme"
               >
                 <Palette className="h-3 w-3 shrink-0" />
@@ -929,7 +921,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               {activeEmote && (() => {
                 const activeSpec = EMOTE_CATALOG.find((e) => e.id === activeEmote) ?? EMOTE_CATALOG[0];
                 return (
-                  <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-amber-400/85 bg-slate-950 px-2.5 py-1 shadow-2xl">
+                  <div className="mb-1.5 flex items-center gap-1.5 rounded-[3px] border border-amber-400/85 bg-[#0b111c] px-2.5 py-1 shadow-2xl">
                     <EmoteIcon emoteId={activeEmote} className="h-5 w-5 animate-bounce" />
                     <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
                       {activeSpec.shortLabel}
@@ -938,7 +930,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                 );
               })()}
               {emoteMenuOpen && (
-                <div className="hr-scroll-thin absolute bottom-full right-0 mb-1.5 grid max-h-40 w-52 grid-cols-2 gap-1 overflow-y-auto rounded-lg border border-amber-400/75 bg-slate-950/95 p-1.5 shadow-2xl wide:w-64 wide:grid-cols-3 desktop:max-h-60">
+                <div className="hr-scroll-thin absolute bottom-full right-0 mb-1.5 grid max-h-40 w-52 grid-cols-2 gap-1 overflow-y-auto rounded-[3px] border border-amber-400/75 bg-[#0b111c]/95 p-1.5 shadow-2xl wide:w-64 wide:grid-cols-3 desktop:max-h-60">
                   <div className="col-span-2 flex items-center justify-between px-1 pb-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300 wide:col-span-3">
                     <span>Emotes · Hero &amp; Pet</span>
                     <span className="rounded bg-sky-500/20 px-1 py-0.5 text-[8px] text-sky-300">4.4 NEW</span>
@@ -979,10 +971,10 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
               <button
                 type="button"
                 onClick={() => setEmoteMenuOpen((v) => !v)}
-                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-bold shadow ${
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border px-2 py-1 text-[9.5px] font-bold shadow ${
                   emoteMenuOpen || activeEmote
                     ? 'border-amber-400 bg-amber-500 text-slate-950'
-                    : 'border-slate-700/90 bg-slate-950/88 text-amber-300 hover:border-amber-400'
+                    : 'border-white/15 bg-[#0b111c]/92 text-amber-300 hover:border-amber-400'
                 }`}
                 title="Trigger 3D Character & Pet Emotes"
               >
@@ -993,7 +985,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
             <button
               type="button"
               onClick={onOpenSquadSearch}
-              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-slate-700/90 bg-slate-950/88 px-2 py-1 text-[9.5px] font-bold text-slate-200 shadow hover:border-amber-400"
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[3px] border border-white/15 bg-[#0b111c]/92 px-2 py-1 text-[9.5px] font-bold text-slate-200 shadow hover:border-amber-400"
             >
               <MessageSquare className="h-3 w-3 shrink-0 text-amber-400" />
               <span className="uppercase tracking-wider">Squad</span>
@@ -1007,7 +999,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
 
           <nav
             aria-label="Lobby Bottom Bar"
-            className="hr-no-scrollbar flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-md border border-slate-700/85 bg-slate-950/92 px-1 py-0.5 shadow-xl desktop:gap-1 desktop:px-1.5 desktop:py-1"
+            className="hr-no-scrollbar flex max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-[3px] border border-white/15 border-t-2 border-t-amber-400/55 bg-[#0a101b]/94 px-1 py-0.5 shadow-xl desktop:gap-1 desktop:px-1.5 desktop:py-1"
           >
             {bottomMenuItems.map((item) => {
               const Icon = item.icon;
@@ -1016,7 +1008,7 @@ export const LobbyHud: React.FC<LobbyHudProps> = ({
                   key={item.id}
                   type="button"
                   onClick={item.onClick}
-                  className="font-display group flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-200 transition hover:bg-amber-500/20 hover:text-amber-300 wide:px-2 desktop:text-[11px]"
+                  className="font-display group flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[2px] px-1.5 py-1 text-[9.5px] font-bold uppercase tracking-[0.1em] text-slate-200 transition hover:bg-amber-400/20 hover:text-amber-300 wide:px-2.5 desktop:text-[11px]"
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400 transition group-hover:text-amber-400" />
                   <span className="hidden wide:inline">{item.label}</span>

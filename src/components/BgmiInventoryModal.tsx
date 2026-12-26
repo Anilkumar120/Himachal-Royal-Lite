@@ -109,6 +109,9 @@ const GARAGE_VEHICLE_ORDER: VehicleKind[] = [
   'buggy',
   'motorcycle',
   'moto_sidecar',
+  'scooter',
+  'mini_bus',
+  'tukshai',
   'monster_truck',
 ];
 
@@ -270,7 +273,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
   const [previewXSuitLevel, setPreviewXSuitLevel] = useState<number>(1);
   const [previewSkin, setPreviewSkin] = useState<SkinItem | null>(null);
   const [previewCreature, setPreviewCreature] = useState<CreatureId | null>(null);
-  const [previewVehicleSkinId, setPreviewVehicleSkinId] = useState<string>('veh_azure_roadster');
+  const [previewVehicleSkinId, setPreviewVehicleSkinId] = useState<string>('veh_silver_spyder');
   const [previewEmoteId, setPreviewEmoteId] = useState<EmoteId | null>(null);
   const [previewPetId, setPreviewPetId] = useState<Exclude<PetId, 'none'>>('bastet_cat');
   const [previewPetVar, setPreviewPetVar] = useState<PetVariantId>('default');
@@ -331,7 +334,7 @@ export const BgmiInventoryModal: React.FC<BgmiInventoryModalProps> = ({
     setPreviewXSuitLevel(Math.max(1, Math.min(5, xSuitLevels[curX] ?? 1)));
     const initVehKind: VehicleKind = 'coupe_rb';
     setActiveVehicleKind(initVehKind);
-    setPreviewVehicleSkinId(equippedVehicleSkins[initVehKind] ?? 'veh_azure_roadster');
+    setPreviewVehicleSkinId(equippedVehicleSkins[initVehKind] ?? 'veh_silver_spyder');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialTab]);
 

@@ -26,6 +26,16 @@ import {
   type WeaponVisualBundle,
 } from './characters.ts';
 import { loadFaceCanvasTexture, type ProceduralTextureSet } from './textures.ts';
+import {
+  getArchetypeFaceKey,
+  getArchetypeFacePbrMaps,
+  getBuzzCutCapTexture,
+  getNeutralPoreSkinTexture,
+  getStrandHairTexture,
+  isBuzzCutArchetype,
+  preloadArchetypeFaces,
+  type FaceArchetypeKey,
+} from './faceTextures.ts';
 
 export type GlbCharacterArchetype = 'soldier' | 'michelle' | 'xbot';
 export type GlbPetArchetype = 'fox' | 'parrot' | 'flamingo' | 'stork' | 'robot' | 'horse';
@@ -74,6 +84,8 @@ export interface GlbUpdateState {
   airborne?: boolean;
   landingImpact?: number;
   landingFlip?: number;
+  vaultProgress?: number;
+  vaultKind?: 'window' | 'wall';
   diveFactor?: number;
   steerBank?: number;
   activeEmote?: EmoteId | null;
@@ -203,11 +215,11 @@ export function shouldUseBuiltinRealisticRig(_creatureId: CreatureId, _xsuitId?:
 }
 
 export function getCreatureGlbArchetype(creatureId: CreatureId): GlbCharacterArchetype {
+  // Use real human-proportioned tactical Soldier.glb for males (no robotic ball joints)
+  // and real human female Michelle.glb for females so every character reads as a real human.
   const spec = CREATURE_CATALOG.find((c) => c.id === creatureId);
-  if (!spec) return 'soldier';
-  // Replace stylized cartoon Michelle.glb with sleek carbon-armored Xbot.glb for female/valkyrie/sci-fi rigs
-  if (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl' || creatureId === 'yeti') {
-    return 'xbot';
+  if (spec && (spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl')) {
+    return 'michelle';
   }
   return 'soldier';
 }
@@ -440,11 +452,10 @@ export function preloadAllGlbTemplates(
     ['horse', LOCAL_GLB_PATHS.horse],
   ];
 
-  // Eagerly preload ALL 3 realistic human GLB rigs so every hero, squadmate, X-Suit, and enemy uses real GLBs immediately
+  // Eagerly preload only active human GLB rigs (Soldier.glb + Michelle.glb) — drops unused 2.8MB Xbot.glb from startup!
   const primaryKeys = new Set<GlbCharacterArchetype | GlbPetArchetype>([
     'soldier',
     'michelle',
-    'xbot',
     preferredChar,
   ]);
   if (preferredPet) primaryKeys.add(preferredPet);
@@ -1014,6 +1025,67 @@ function getSharedArmorPbrMaps(): SharedArmorPbrMaps {
   return cachedArmorPbrMaps;
 }
 
+const gunmetalSoldierMapCache = new WeakMap<THREE.Texture, THREE.CanvasTexture>();
+
+function getGunmetalSoldierMap(srcTex: THREE.Texture): THREE.Texture {
+  const cached = gunmetalSoldierMapCache.get(srcTex);
+  if (cached) return cached;
+  const img = srcTex.image as HTMLImageElement | ImageBitmap | HTMLCanvasElement | undefined;
+  if (!img || !('width' in img) || !img.width || !img.height) return srcTex;
+  try {
+    const W = Math.min(1024, img.width);
+    const H = Math.min(1024, img.height);
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    if (!ctx) return srcTex;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, W, H);
+    const id = ctx.getImageData(0, 0, W, H);
+    const d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      // Convert all warm tan/brown armor plates (including darker brown ridges) into crisp satin gunmetal-charcoal
+      const isTanPlate = r > g * 1.06 && r > b * 1.15 && r > 42;
+      const isOliveWeave = g > r * 1.02 && g > b * 1.04 && r < 120;
+      if (isTanPlate) {
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        const v = Math.max(0, Math.min(255, Math.round(24 + Math.pow(lum, 1.08) * 58)));
+        d[i] = Math.round(v * 0.96);
+        d[i + 1] = Math.round(v * 0.99);
+        d[i + 2] = Math.min(255, Math.round(v * 1.04));
+      } else if (isOliveWeave) {
+        // Muted tactical olive-slate ballistic webbing (no bright neon green)
+        d[i] = Math.min(255, Math.round(r * 0.86));
+        d[i + 1] = Math.min(255, Math.round(g * 0.88));
+        d[i + 2] = Math.min(255, Math.round(b * 0.82));
+      } else {
+        // Lift deep black shadows slightly so buckles, straps, gloves & boots keep crisp contour
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (lum < 48) {
+          d[i] = Math.min(255, Math.round(r * 1.45 + 14));
+          d[i + 1] = Math.min(255, Math.round(g * 1.48 + 16));
+          d[i + 2] = Math.min(255, Math.round(b * 1.54 + 19));
+        }
+      }
+    }
+    ctx.putImageData(id, 0, 0);
+    const out = new THREE.CanvasTexture(c);
+    out.flipY = srcTex.flipY;
+    out.colorSpace = THREE.SRGBColorSpace;
+    out.wrapS = srcTex.wrapS;
+    out.wrapT = srcTex.wrapT;
+    out.anisotropy = 4;
+    out.userData.shared = true;
+    gunmetalSoldierMapCache.set(srcTex, out);
+    return out;
+  } catch {
+    return srcTex;
+  }
+}
+
 function cloneAndStyleMaterials(
   model: THREE.Object3D,
   archetype: GlbCharacterArchetype,
@@ -1043,14 +1115,113 @@ function cloneAndStyleMaterials(
     : spec.accentHex;
   void pantsSkin;
 
+  if (archetype === 'xbot') {
+    preloadArchetypeFaces();
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mName = mesh.name.toLowerCase();
+      if (mesh.userData.headStripped) return;
+      // Strip Xbot.glb's blank mannequin head triangles above the collar (y > 1.545m, |x| < 0.14m)
+      if (mName.includes('surface') || mName.includes('mesh.001')) {
+        const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+        if (!geo || !geo.attributes.position) return;
+        const pos = geo.attributes.position;
+        geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        if (!bb || bb.max.y < 1.65 || bb.max.y > 2.2) return;
+        const idx = geo.index;
+        if (idx) {
+          const kept: number[] = [];
+          for (let t = 0; t < idx.count; t += 3) {
+            const a = idx.getX(t);
+            const b = idx.getX(t + 1);
+            const c = idx.getX(t + 2);
+            const cy = (pos.getY(a) + pos.getY(b) + pos.getY(c)) / 3;
+            const cx = Math.abs((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3);
+            const maxY = Math.max(pos.getY(a), pos.getY(b), pos.getY(c));
+            if ((cy > 1.555 && cx < 0.145) || (maxY > 1.595 && cx < 0.135)) {
+              continue;
+            }
+            kept.push(a, b, c);
+          }
+          if (kept.length > 0 && kept.length < idx.count) {
+            const clonedGeo = geo.clone();
+            clonedGeo.userData = { ...clonedGeo.userData, shared: false };
+            clonedGeo.setIndex(kept);
+            clonedGeo.computeBoundingBox();
+            clonedGeo.computeBoundingSphere();
+            mesh.geometry = clonedGeo;
+          }
+        }
+        mesh.userData.headStripped = true;
+      }
+    });
+  } else if (archetype === 'soldier') {
+    model.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mName = mesh.name.toLowerCase();
+      if (!mName.includes('vanguard_mesh') || mesh.userData.hoodStripped) return;
+      const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+      if (!geo || !geo.attributes.position) return;
+      const pos = geo.attributes.position;
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (!bb) return;
+      const useZUp = bb.max.z > 140 && bb.max.z > bb.max.y * 2;
+      const maxH = useZUp ? bb.max.z : bb.max.y;
+      if (maxH < 140) return;
+      const hCut = maxH - 25.0; // removes hood/helmet above collar (~158 in Soldier.glb units)
+      const xHalf = 13.5; // preserves rounded shoulder pauldrons & outer collar ridge
+      const getH = (i: number) => (useZUp ? pos.getZ(i) : pos.getY(i));
+      const idx = geo.index;
+      if (idx) {
+        const kept: number[] = [];
+        for (let t = 0; t < idx.count; t += 3) {
+          const a = idx.getX(t);
+          const b = idx.getX(t + 1);
+          const c = idx.getX(t + 2);
+          const ch = (getH(a) + getH(b) + getH(c)) / 3;
+          const cx = Math.abs((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3);
+          const maxVertH = Math.max(getH(a), getH(b), getH(c));
+          // Drop hood volume AND tall spiky shoulder-collar flaps left at h=154..165, |x|=10..26
+          if ((ch > hCut && cx < xHalf) || (maxVertH > maxH - 29.5 && cx < 26.5)) {
+            continue;
+          }
+          kept.push(a, b, c);
+        }
+        if (kept.length > 0 && kept.length < idx.count) {
+          const clonedGeo = geo.clone();
+          clonedGeo.userData = { ...clonedGeo.userData, shared: false };
+          clonedGeo.setIndex(kept);
+          clonedGeo.computeBoundingBox();
+          clonedGeo.computeBoundingSphere();
+          mesh.geometry = clonedGeo;
+        }
+      }
+      mesh.userData.hoodStripped = true;
+    });
+  }
+
   model.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
+    let skip = false;
+    let cur: THREE.Object3D | null = mesh;
+    while (cur && cur !== model) {
+      if (cur.userData?.skipStyleOverride) {
+        skip = true;
+        break;
+      }
+      cur = cur.parent;
+    }
+    if (skip) return;
     const origMat = mesh.material;
     if (!origMat) return;
     const srcArr = Array.isArray(origMat) ? origMat : [origMat];
     const mats = srcArr.map((m) => {
-      if (m.userData?.clonedByStyle) return m;
+      if (m.userData?.clonedByStyle || m.userData?.skipStyleOverride) return m;
       const cloned = m.clone();
       cloned.userData = { ...cloned.userData, clonedByStyle: true };
       return cloned;
@@ -1080,59 +1251,119 @@ function cloneAndStyleMaterials(
         meshName.includes('pant');
 
       if (archetype === 'xbot') {
-        // Real machined carbon-weave & brushed dark metallic armor PBR maps (never flat plastic or white!)
+        const isBaseTactical =
+          !xSuitSpec &&
+          !hasCustomOutfit &&
+          (creatureId === 'commando' ||
+            creatureId === 'survivor_classic' ||
+            creatureId === 'man_white_tactical' ||
+            creatureId === 'alpine_wolf');
+        const isJoint = meshName.includes('joint') || (meshName.includes('mesh') && !meshName.includes('mesh.001') && !meshName.includes('surface'));
         std.bumpMap = pbrMaps.carbonBump;
-        std.bumpScale = 0.022;
-        std.roughnessMap = pbrMaps.carbonRoughness;
-        std.envMapIntensity = xSuitSpec ? 0.78 : 0.64;
-        if (meshName.includes('joint') && !isLowerLimbOrBoot) {
-          std.color.setHex(accentHex).lerp(new THREE.Color(0x1f2937), 0.28);
-          std.emissive.setHex(xSuitSpec ? xSuitSpec.auraHex : accentHex);
-          std.emissiveIntensity = xSuitSpec ? 0.14 : 0.02;
-          std.roughness = 0.36;
-          std.metalness = 0.74;
+        std.bumpScale = isBaseTactical ? 0.011 : 0.014;
+        std.roughnessMap = null;
+        std.envMapIntensity = xSuitSpec ? 0.62 : isBaseTactical ? 0.50 : 0.46;
+        if (isBaseTactical) {
+          // Iconic 2018 BGMI base operator: matte dark-charcoal chest/legs + olive-drab joints & webbing
+          if (isJoint && !isLowerLimbOrBoot) {
+            std.color.setHex(0x4c5440);
+            std.roughness = 0.68;
+            std.metalness = 0.14;
+          } else {
+            std.color.setHex(0x2e343a);
+            std.roughness = 0.58;
+            std.metalness = 0.28;
+          }
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0.0;
+        } else if (xSuitSpec) {
+          if (isJoint && !isLowerLimbOrBoot) {
+            std.color.setHex(accentHex).lerp(new THREE.Color(0x1f2937), 0.32);
+            std.emissive.setHex(xSuitSpec.auraHex);
+            std.emissiveIntensity = 0.08;
+            std.roughness = 0.38;
+            std.metalness = 0.68;
+          } else {
+            std.color.setHex(primaryHex).lerp(new THREE.Color(0x111827), 0.28);
+            std.emissive.setHex(!isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
+            std.emissiveIntensity = !isLowerLimbOrBoot ? 0.02 : 0.0;
+            std.roughness = 0.44;
+            std.metalness = 0.52;
+          }
         } else {
-          std.color.setHex(primaryHex).lerp(new THREE.Color(0x111827), xSuitSpec ? 0.34 : 0.28);
-          std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.02 : 0.0;
-          std.roughness = xSuitSpec ? 0.42 : 0.50;
-          std.metalness = xSuitSpec ? 0.62 : 0.48;
+          // Realistic matte streetwear fabric & tactical leather for boys/girls/men/women
+          if (isJoint && !isLowerLimbOrBoot) {
+            std.color.setHex(spec.secondaryHex ?? 0x262a30).lerp(new THREE.Color(0x1f242b), 0.20);
+            std.roughness = 0.72;
+            std.metalness = 0.08;
+          } else {
+            std.color.setHex(primaryHex).lerp(new THREE.Color(0x181c22), 0.16);
+            std.roughness = 0.62;
+            std.metalness = 0.16;
+          }
+          std.emissive.setHex(0x000000);
+          std.emissiveIntensity = 0.0;
         }
       } else if (archetype === 'soldier') {
         if (meshName.includes('visor')) {
-          // Hide opaque dark visor void so the sculpted realistic tactical face shows cleanly inside the hood
+          // Hide opaque dark visor void so the sculpted 3D soldier head shows cleanly
           mesh.visible = false;
           std.transparent = true;
           std.opacity = 0.0;
           std.depthWrite = false;
         } else {
-          // Rich high-contrast tactical armor shading so the hero pops crisply off warm sunlit backdrops
-          _cTmp.setHex(primaryHex);
-          if (xSuitSpec) {
-            // Deepen Pharaoh/Golden X-Suits toward sleek gunmetal-obsidian-bronze instead of muddy orange-tan
-            _cTmp.lerp(new THREE.Color(xSuitSpec.secondaryHex ?? 0x162033), 0.62);
-            _cTmp.lerp(new THREE.Color(0x1f2937), 0.28);
-          } else {
-            const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
-            if (luma < 0.30) {
-              _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.30 - luma) * 1.45, 0, 0.52));
-            }
-            _cTmp.lerp(_WHITE_COLOR, hasCustomOutfit ? 0.54 : 0.72);
+          // ALWAYS preserve Soldier.glb's original hand-painted armor diffuse & normal maps
+          // (olive hex-weave vest, buckles, chest plates, pouches, boots, knee pads & gloves!)
+          if (std.userData.origMap === undefined) {
+            std.userData.origMap = std.map ?? null;
           }
+          if (std.userData.origMap) {
+            std.map = std.userData.origMap as THREE.Texture;
+          }
+          const isBaseTactical =
+            !xSuitSpec &&
+            !hasCustomOutfit &&
+            (creatureId === 'commando' ||
+              creatureId === 'survivor_classic' ||
+              creatureId === 'man_white_tactical' ||
+              creatureId === 'alpine_wolf');
+          const neutralArmorMap = std.userData.origMap
+            ? getGunmetalSoldierMap(std.userData.origMap as THREE.Texture)
+            : null;
+          if (neutralArmorMap) {
+            std.map = neutralArmorMap;
+          }
+          if (isBaseTactical) {
+            // Iconic crisp daylight tactical charcoal + olive-drab ballistic weave
+            _cTmp.setHex(0xffffff);
+          } else if (xSuitSpec) {
+            // Tint cleanly over neutral armor map so buckles & plates never turn muddy brown
+            _cTmp.setHex(0xb8c0cc).lerp(new THREE.Color(xSuitSpec.primaryHex), 0.62);
+          } else if (hasCustomOutfit) {
+            _cTmp.setHex(primaryHex);
+            const luma = _cTmp.r * 0.2126 + _cTmp.g * 0.7152 + _cTmp.b * 0.0722;
+            if (luma < 0.54) {
+              _cTmp.lerp(_WHITE_COLOR, THREE.MathUtils.clamp((0.54 - luma) * 1.1, 0, 0.52));
+            }
+          } else {
+            _cTmp.setHex(primaryHex).lerp(_WHITE_COLOR, 0.38);
+          }
+          std.bumpMap = null;
+          std.roughnessMap = null;
           std.color.copy(_cTmp);
           std.emissive.setHex(xSuitSpec && !isLowerLimbOrBoot ? xSuitSpec.auraHex : 0x000000);
-          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.015 : 0;
-          std.roughness = xSuitSpec ? 0.44 : 0.74;
-          std.metalness = xSuitSpec ? 0.52 : 0.16;
-          std.envMapIntensity = xSuitSpec ? 0.78 : 0.58;
+          std.emissiveIntensity = xSuitSpec && !isLowerLimbOrBoot ? 0.03 : 0.0;
+          std.roughness = xSuitSpec ? 0.50 : isBaseTactical ? 0.56 : 0.64;
+          std.metalness = xSuitSpec ? 0.30 : isBaseTactical ? 0.24 : 0.14;
+          std.envMapIntensity = xSuitSpec ? 0.68 : isBaseTactical ? 0.70 : 0.58;
         }
       } else if (archetype === 'michelle') {
         std.color.setHex(0xffffff);
         std.emissive.setHex(0x000000);
         std.emissiveIntensity = 0;
-        std.roughness = xSuitSpec ? 0.80 : 0.86;
-        std.metalness = xSuitSpec ? 0.08 : 0.04;
-        std.envMapIntensity = xSuitSpec ? 0.54 : 0.46;
+        std.roughness = xSuitSpec ? 0.68 : 0.72;
+        std.metalness = xSuitSpec ? 0.08 : 0.03;
+        std.envMapIntensity = xSuitSpec ? 0.68 : 0.62;
       }
       std.needsUpdate = true;
     }
@@ -1470,9 +1701,701 @@ function getDefaultRealisticFaceTexture(isFemale = false): THREE.CanvasTexture {
   return tex;
 }
 
+const cachedHeadSkinTex: Record<string, THREE.CanvasTexture> = {};
+let cachedBuzzHairTex: THREE.CanvasTexture | null = null;
+let cachedEyeBallTex: THREE.CanvasTexture | null = null;
+
+function deformCraniumPoint(nx: number, ny: number, nz: number, baseR: number): [number, number, number] {
+  // Natural athletic human head ratio (0.82 width : 1.16 height — zero fat balloon cheeks!)
+  let x = nx * baseR * 0.82;
+  let y = ny * baseR * 1.16;
+  let z = nz * baseR * 0.96;
+  if (nz < 0) z *= 1.06;
+
+  if (ny < -0.10) {
+    const jawT = Math.min(1, (-ny - 0.10) / 0.90);
+    if (nz > -0.12) {
+      // Clean angular masculine jawline tapering smoothly to a defined chin
+      const jawCorner = Math.exp(-Math.pow((Math.abs(nx) - 0.64) / 0.22, 2));
+      const jawCurve = Math.sin(Math.min(1, jawT * 1.15) * Math.PI * 0.72);
+      x *= 1.0 - Math.pow(jawT, 1.48) * 0.28 + jawCorner * jawCurve * 0.08;
+      z += jawT * Math.max(0, nz) * 0.010;
+    } else {
+      x *= 1.0 - jawT * 0.26;
+    }
+    const chinBump = Math.exp(-Math.pow(nx / 0.30, 2) - Math.pow((ny + 0.80) / 0.16, 2));
+    if (nz > 0.20) z += chinBump * 0.011;
+  }
+
+  if (nz > 0.20) {
+    // Subtle anatomical brow ridge, eye sockets, nose & lips (keeps painted portrait normals clean!)
+    const brow = Math.exp(-Math.pow((ny - 0.23) / 0.10, 2)) * Math.exp(-Math.pow(nx / 0.66, 2));
+    z += brow * 0.0075;
+    for (const s of [-1, 1]) {
+      const socket = Math.exp(-Math.pow((nx - s * 0.33) / 0.18, 2) - Math.pow((ny - 0.07) / 0.12, 2));
+      z -= socket * 0.0072;
+      const cheek = Math.exp(-Math.pow((nx - s * 0.50) / 0.20, 2) - Math.pow((ny + 0.12) / 0.15, 2));
+      z += cheek * 0.0052;
+      x += s * cheek * 0.0022;
+    }
+    // Crisp 3D human nasal bridge + projecting nose tip for authentic side & 3/4 profile
+    const bridge = Math.exp(-Math.pow(nx / 0.11, 2) - Math.pow((ny - 0.02) / 0.24, 2));
+    const tip = Math.exp(-Math.pow(nx / 0.14, 2) - Math.pow((ny + 0.19) / 0.12, 2));
+    const nostrils = Math.exp(-Math.pow((Math.abs(nx) - 0.11) / 0.06, 2) - Math.pow((ny + 0.24) / 0.06, 2));
+    z += bridge * 0.0125 + tip * 0.0115 + nostrils * 0.0032;
+    // Natural subtle lip projection
+    const upperLip = Math.exp(-Math.pow(nx / 0.24, 2) - Math.pow((ny + 0.41) / 0.08, 2));
+    const lowerLip = Math.exp(-Math.pow(nx / 0.20, 2) - Math.pow((ny + 0.51) / 0.08, 2));
+    z += upperLip * 0.0052 + lowerLip * 0.0058;
+    const chinCrease = Math.exp(-Math.pow(nx / 0.26, 2) - Math.pow((ny + 0.63) / 0.06, 2));
+    z -= chinCrease * 0.0028;
+    const fore = Math.exp(-Math.pow(nx / 0.54, 2) - Math.pow((ny - 0.50) / 0.22, 2));
+    z += fore * 0.0028;
+  }
+
+  if (ny > 0.12 && ny < 0.65 && Math.abs(nx) > 0.52) {
+    x *= 0.95;
+  }
+  return [x, y, z];
+}
+
+function buildOperatorHairShellGeometry(style: 'buzz' | 'swept' | 'ponytail' | 'bob' = 'swept'): THREE.BufferGeometry {
+  // Continuous skull-hugging sculpted hairstyle supporting buzz-cut, swept-back male, sleek ponytail, and wavy bob
+  const segU = 56;
+  const segV = 36;
+  const baseR = 0.098;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const isBuzz = style === 'buzz';
+  const isFem = style === 'ponytail' || style === 'bob';
+
+  const hairSignedDist = (nx: number, ny: number, nz: number): number => {
+    const ax = Math.abs(nx);
+    // Natural realistic forehead hairline with subtle side-part dip matching reference portrait
+    let minY = isBuzz
+      ? 0.45 - 0.042 * Math.pow(ax, 1.8)
+      : isFem
+      ? 0.50 - 0.04 * Math.exp(-Math.pow(ax / 0.45, 2))
+      : 0.375 - 0.026 * Math.exp(-Math.pow((nx + 0.22) / 0.34, 2)) + 0.018 * Math.exp(-Math.pow((nx - 0.26) / 0.24, 2));
+    // Temple corners & neat tapered sideburns framing face cleanly in front of ears
+    if (nz < 0.62 && nz > -0.20) {
+      const sideT = 1.0 - THREE.MathUtils.smoothstep(nz, 0.06, 0.62);
+      const earArch = Math.exp(-Math.pow((nz + 0.05) / 0.14, 2)) * (isBuzz ? 0.15 : 0.16);
+      const sideLine = THREE.MathUtils.lerp(isBuzz ? 0.45 : 0.375, isBuzz ? -0.02 : -0.10, sideT) + earArch;
+      minY = Math.min(minY, sideLine);
+    }
+    // Full rounded back of skull down to nape behind ears
+    if (nz <= -0.08) {
+      const backT = 1.0 - THREE.MathUtils.smoothstep(nz, -0.58, -0.08);
+      const napeY = THREE.MathUtils.lerp(0.14, isBuzz ? -0.44 : -0.56, backT);
+      minY = Math.min(minY, napeY);
+    }
+    if (nz < 0.04 && nz > -0.28 && ax > 0.56) {
+      const behindEarT = 1.0 - THREE.MathUtils.smoothstep(nz, -0.26, 0.04);
+      minY = Math.min(minY, THREE.MathUtils.lerp(0.20, -0.34, behindEarT));
+    }
+    return ny - minY;
+  };
+
+  const vertInHair = new Uint8Array((segV + 1) * (segU + 1));
+
+  for (let iv = 0; iv <= segV; iv++) {
+    const v = iv / segV;
+    const theta = v * Math.PI * 0.78;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    for (let iu = 0; iu <= segU; iu++) {
+      const u = iu / segU;
+      const phi = u * Math.PI * 2;
+      const nx = sinT * Math.sin(phi);
+      const ny = cosT;
+      const nz = sinT * Math.cos(phi);
+
+      const d = hairSignedDist(nx, ny, nz);
+      vertInHair[iv * (segU + 1) + iu] = d > -0.02 ? 1 : 0;
+      const [bx, by, bz] = deformCraniumPoint(nx, ny, nz, baseR);
+
+      const edgeT = THREE.MathUtils.smoothstep(d, -0.04, 0.14);
+      let offset: number;
+      if (isBuzz) {
+        // Ultra-tight clipped military buzz-cut hugging skull (2–3mm thickness)
+        offset = (d < 0 ? -0.0006 : 0.0028 + (ny > 0.35 ? 0.0012 : 0.0)) * edgeT - (1 - edgeT) * 0.0012;
+      } else {
+        // Sleek sculpted side-parted swept-back volume built directly into continuous shell (no lumpy tubes!)
+        const crownSweep =
+          ny > 0.22
+            ? (style === 'ponytail'
+                ? 0.007
+                : 0.011 +
+                  0.016 * Math.exp(-Math.pow((nx - 0.10) / 0.56, 2) - Math.pow((nz - 0.22) / 0.52, 2)) +
+                  0.008 * Math.exp(-Math.pow((nx + 0.36) / 0.30, 2) - Math.pow((nz - 0.12) / 0.42, 2))) *
+              THREE.MathUtils.smoothstep(ny, 0.22, 0.80)
+            : 0.004;
+        const partGroove =
+          style === 'swept' && ny > 0.34 && nz > 0.0
+            ? -0.0055 * Math.exp(-Math.pow((nx + 0.28) / 0.09, 2)) * THREE.MathUtils.smoothstep(nz, 0.0, 0.48)
+            : 0;
+        const waves = 0.0014 * Math.sin(nx * 26.0 + nz * 10.0) * THREE.MathUtils.smoothstep(ny, 0.28, 0.88);
+        offset = (d < 0 ? -0.0008 : 0.0045 + crownSweep + partGroove + waves) * edgeT - (1 - edgeT) * 0.0018;
+      }
+
+      const len = Math.hypot(bx, by, bz) || 1;
+      const ox = bx + (bx / len) * offset;
+      const oy = by + (by / len) * offset;
+      const oz = bz + (bz / len) * offset;
+
+      positions.push(ox, oy, oz);
+      uvs.push(u, v);
+    }
+  }
+
+  const row = segU + 1;
+  for (let iv = 0; iv < segV; iv++) {
+    for (let iu = 0; iu < segU; iu++) {
+      const a = iv * row + iu;
+      const b = a + 1;
+      const c = a + row;
+      const dIdx = c + 1;
+      if (vertInHair[a] || vertInHair[b] || vertInHair[c] || vertInHair[dIdx]) {
+        indices.push(a, c, b);
+        indices.push(b, c, dIdx);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function seededRand(initialSeed: number): () => number {
+  let seed = initialSeed >>> 0;
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function getSoldierHeadSkinTexture(isFemale: boolean): THREE.CanvasTexture {
+  const key = isFemale ? 'female' : 'male';
+  if (cachedHeadSkinTex[key]) return cachedHeadSkinTex[key];
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const rand = seededRand(isFemale ? 2029 : 4177);
+
+  // Warm realistic human skin base wrapping full sphere UV (u=0.25/0.5 front?)
+  // On SphereGeometry rotated Y by -PI/2 so phi=0 faces +Z, u=0.5 faces +Z!
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, S);
+  baseGrad.addColorStop(0, '#e5bfa4');
+  baseGrad.addColorStop(0.32, isFemale ? '#f0ccb2' : '#ebc4a8');
+  baseGrad.addColorStop(0.58, isFemale ? '#e6bfa2' : '#dfb394');
+  baseGrad.addColorStop(0.85, '#c99b7b');
+  baseGrad.addColorStop(1, '#aa7d5f');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, S, S);
+
+  // Subtle pore & skin micro-grain across entire head
+  for (let i = 0; i < 3600; i++) {
+    const px = rand() * S;
+    const py = rand() * S;
+    const dark = rand() > 0.48;
+    ctx.fillStyle = dark ? 'rgba(84,46,26,0.048)' : 'rgba(255,240,224,0.065)';
+    ctx.fillRect(px, py, 2, 2);
+  }
+
+  // Soft cheekbone warmth & forehead/nose bridge highlights around u=0.5 (x=256)
+  for (const s of [-1, 1]) {
+    const cheek = ctx.createRadialGradient(256 + s * 46, 272, 6, 256 + s * 46, 272, 48);
+    cheek.addColorStop(0, isFemale ? 'rgba(218,112,102,0.22)' : 'rgba(196,112,92,0.16)');
+    cheek.addColorStop(1, 'rgba(196,112,92,0)');
+    ctx.fillStyle = cheek;
+    ctx.fillRect(0, 0, S, S);
+
+    // Subtle eye socket shadow depth
+    const sock = ctx.createRadialGradient(256 + s * 28, 232, 4, 256 + s * 28, 232, 24);
+    sock.addColorStop(0, 'rgba(64,34,20,0.24)');
+    sock.addColorStop(1, 'rgba(64,34,20,0)');
+    ctx.fillStyle = sock;
+    ctx.fillRect(200, 196, 112, 74);
+  }
+
+  const fore = ctx.createRadialGradient(256, 186, 8, 256, 186, 64);
+  fore.addColorStop(0, 'rgba(255,242,228,0.32)');
+  fore.addColorStop(1, 'rgba(255,242,228,0)');
+  ctx.fillStyle = fore;
+  ctx.fillRect(150, 118, 212, 130);
+
+  // Realistic short military beard stubble & jaw shadow (male soldier matching reference #2)
+  if (!isFemale) {
+    const jawShade = ctx.createRadialGradient(256, 336, 18, 256, 336, 98);
+    jawShade.addColorStop(0, 'rgba(46,36,30,0.30)');
+    jawShade.addColorStop(0.65, 'rgba(48,36,30,0.16)');
+    jawShade.addColorStop(1, 'rgba(48,36,30,0)');
+    ctx.fillStyle = jawShade;
+    ctx.fillRect(140, 268, 232, 148);
+
+    ctx.fillStyle = 'rgba(34,26,21,0.30)';
+    for (let i = 0; i < 2800; i++) {
+      const px = 178 + rand() * 156;
+      const py = 286 + rand() * 98;
+      const dx = (px - 256) / 74;
+      const dy = (py - 332) / 56;
+      if (dx * dx + dy * dy < 1.0 && !(py > 296 && py < 316 && Math.abs(px - 256) < 22)) {
+        ctx.fillRect(px, py, 1.1, 2.2);
+      }
+    }
+    ctx.fillStyle = 'rgba(34,25,20,0.36)';
+    for (let i = 0; i < 280; i++) {
+      const px = 228 + rand() * 56;
+      const py = 286 + rand() * 11;
+      ctx.fillRect(px, py, 1.1, 2.0);
+    }
+  }
+
+  // Natural military hairline shadow right above the forehead (no high balding gap)
+  const scalpGrad = ctx.createLinearGradient(0, 0, 0, 152);
+  scalpGrad.addColorStop(0, 'rgba(42,32,26,0.92)');
+  scalpGrad.addColorStop(0.68, 'rgba(54,41,33,0.62)');
+  scalpGrad.addColorStop(1, 'rgba(54,41,33,0)');
+  ctx.fillStyle = scalpGrad;
+  ctx.fillRect(0, 0, S, 152);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.userData.shared = true;
+  cachedHeadSkinTex[key] = tex;
+  return tex;
+}
+
+function getSoldierBuzzHairTexture(): THREE.CanvasTexture {
+  if (cachedBuzzHairTex) return cachedBuzzHairTex;
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const rand = seededRand(8831);
+  ctx.fillStyle = '#3b2d24';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 6500; i++) {
+    const x = rand() * S;
+    const y = rand() * S;
+    const v = 32 + Math.floor(rand() * 44);
+    ctx.fillStyle = `rgb(${v + 12},${v + 2},${Math.max(12, v - 6)})`;
+    ctx.fillRect(x, y, 1.4, 2.4);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.userData.shared = true;
+  cachedBuzzHairTex = tex;
+  return tex;
+}
+
+function getSoldierEyeballTexture(): THREE.CanvasTexture {
+  if (cachedEyeBallTex) return cachedEyeBallTex;
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#ece6de';
+  ctx.fillRect(0, 0, S, S);
+  // Subtle sclera shading around iris
+  const cx = 128;
+  const cy = 128;
+  const iris = ctx.createRadialGradient(cx, cy, 4, cx, cy, 52);
+  iris.addColorStop(0, '#090605');
+  iris.addColorStop(0.32, '#090605');
+  iris.addColorStop(0.38, '#5f3b22');
+  iris.addColorStop(0.76, '#382012');
+  iris.addColorStop(1, '#150c07');
+  ctx.fillStyle = iris;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(168,118,74,0.34)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 22, cy + Math.sin(a) * 22);
+    ctx.lineTo(cx + Math.cos(a) * 48, cy + Math.sin(a) * 48);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath();
+  ctx.arc(cx - 16, cy - 16, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(215,235,255,0.68)';
+  ctx.beginPath();
+  ctx.arc(cx + 15, cy + 12, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  cachedEyeBallTex = tex;
+  return tex;
+}
+
+function buildSculptedCraniumGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.098, 40, 32);
+  // Rotate so UV u=0.5 faces +Z (front of face!)
+  geo.rotateY(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = pos.getX(i) / 0.098;
+    const ny = pos.getY(i) / 0.098;
+    const nz = pos.getZ(i) / 0.098;
+    const [x, y, z] = deformCraniumPoint(nx, ny, nz, 0.098);
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createRealisticSoldierHeadGroup(castShadow: boolean): {
+  group: THREE.Group;
+  skinMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
+  neckMat: THREE.MeshStandardMaterial;
+  materials: THREE.Material[];
+  setArchetype: (creatureId: CreatureId, xsuitId?: string) => void;
+} {
+  const group = new THREE.Group();
+  group.userData.skipStyleOverride = true;
+  const poreTex = getNeutralPoreSkinTexture();
+  const skinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc59a7b,
+    emissive: 0x000000,
+    emissiveIntensity: 0.0,
+    roughness: 0.86,
+    metalness: 0.0,
+    bumpScale: 0.0018,
+    sheen: 0.0,
+    envMapIntensity: 0.12,
+  });
+  const plainSkinMat = new THREE.MeshPhysicalMaterial({
+    color: 0xbc9172,
+    map: poreTex,
+    emissive: 0x000000,
+    emissiveIntensity: 0.0,
+    roughness: 0.86,
+    metalness: 0.0,
+    sheen: 0.0,
+    envMapIntensity: 0.12,
+  });
+  const neckMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb18769,
+    map: poreTex,
+    emissive: 0x000000,
+    emissiveIntensity: 0.0,
+    roughness: 0.88,
+    metalness: 0.0,
+    sheen: 0.0,
+    envMapIntensity: 0.12,
+  });
+  const lipMat = new THREE.MeshStandardMaterial({
+    color: 0x9e6c5e,
+    emissive: 0x1c100c,
+    emissiveIntensity: 0.04,
+    roughness: 0.64,
+    metalness: 0.0,
+    envMapIntensity: 0.28,
+  });
+  const buzzHairTex = getBuzzCutCapTexture();
+  const hairMat = new THREE.MeshStandardMaterial({
+    map: buzzHairTex,
+    color: 0x4b382b,
+    emissive: 0x090706,
+    emissiveIntensity: 0.02,
+    roughness: 0.80,
+    metalness: 0.04,
+    envMapIntensity: 0.36,
+    side: THREE.DoubleSide,
+  });
+  const browMat = new THREE.MeshStandardMaterial({
+    color: 0x2a1f18,
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+  const eyeMat = new THREE.MeshPhysicalMaterial({
+    map: getSoldierEyeballTexture(),
+    color: 0xffffff,
+    emissive: 0x4b423c,
+    emissiveIntensity: 0.20,
+    roughness: 0.04,
+    metalness: 0.0,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 1.35,
+  });
+  const collarMat = new THREE.MeshStandardMaterial({
+    color: 0x2f353b,
+    emissive: 0x0d0f12,
+    emissiveIntensity: 0.04,
+    roughness: 0.58,
+    metalness: 0.28,
+    envMapIntensity: 0.58,
+  });
+  const collarTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x566048,
+    roughness: 0.62,
+    metalness: 0.16,
+    envMapIntensity: 0.48,
+  });
+
+  // 1. Single continuous opaque sculpted 3D human head (NO separate floating oval face sticker!)
+  const cranium = new THREE.Mesh(buildSculptedCraniumGeometry(), skinMat);
+  cranium.position.set(0, 0.095, 0.0);
+  cranium.castShadow = castShadow;
+  cranium.receiveShadow = true;
+  group.add(cranium);
+
+  // Fallback geometric facial features (only shown while the 360° head skin map decodes)
+  const fallbackFaceFeatures = new THREE.Group();
+  fallbackFaceFeatures.visible = true;
+  group.add(fallbackFaceFeatures);
+
+  // 2. Per-archetype sculpted 3D hairstyles (tight military buzz-cut, layered swept male, sleek ponytail, wavy bob)
+  const hairBuzz = new THREE.Mesh(buildOperatorHairShellGeometry('buzz'), hairMat);
+  hairBuzz.position.set(0, 0.095, 0.0);
+  hairBuzz.castShadow = castShadow;
+  hairBuzz.receiveShadow = true;
+
+  const hairSwept = new THREE.Group();
+  const hairSweptShell = new THREE.Mesh(buildOperatorHairShellGeometry('swept'), hairMat);
+  hairSweptShell.position.set(0, 0.095, 0.0);
+  hairSweptShell.castShadow = castShadow;
+  hairSweptShell.receiveShadow = true;
+  hairSwept.add(hairSweptShell);
+  // Subtle sculpted low-profile front sweep wave (replaces bulky floating tube worms)
+  const frontCrest = new THREE.Mesh(new THREE.SphereGeometry(0.068, 22, 16), hairMat);
+  frontCrest.position.set(0.012, 0.186, 0.022);
+  frontCrest.scale.set(1.06, 0.44, 0.96);
+  frontCrest.rotation.set(-0.22, -0.08, -0.16);
+  frontCrest.castShadow = castShadow;
+  frontCrest.receiveShadow = true;
+  hairSwept.add(frontCrest);
+  hairSwept.visible = false;
+
+  const hairPonytailGrp = new THREE.Group();
+  const hairPonyCap = new THREE.Mesh(buildOperatorHairShellGeometry('ponytail'), hairMat);
+  hairPonyCap.position.set(0, 0.095, 0.0);
+  const ponyTailTie = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.005, 6, 16), collarMat);
+  ponyTailTie.position.set(0, 0.095, -0.105);
+  ponyTailTie.rotation.x = 0.25;
+  const ponyCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.095, -0.106),
+    new THREE.Vector3(0, 0.055, -0.132),
+    new THREE.Vector3(0, -0.025, -0.138),
+    new THREE.Vector3(0, -0.105, -0.125),
+  ]);
+  const ponyTube = new THREE.Mesh(new THREE.TubeGeometry(ponyCurve, 14, 0.024, 10, false), hairMat);
+  hairPonytailGrp.add(hairPonyCap, ponyTailTie, ponyTube);
+  hairPonytailGrp.visible = false;
+
+  const hairBobGrp = new THREE.Group();
+  const hairBobCap = new THREE.Mesh(buildOperatorHairShellGeometry('bob'), hairMat);
+  hairBobCap.position.set(0, 0.095, 0.0);
+  hairBobGrp.add(hairBobCap);
+  for (const s of [-1, 1]) {
+    const bobSide = new THREE.Mesh(new THREE.SphereGeometry(0.044, 16, 14), hairMat);
+    bobSide.position.set(s * 0.088, 0.068, -0.012);
+    bobSide.scale.set(0.56, 1.85, 1.48);
+    bobSide.rotation.z = s * -0.12;
+    hairBobGrp.add(bobSide);
+  }
+  const bobBack = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 14), hairMat);
+  bobBack.position.set(0, 0.058, -0.078);
+  bobBack.scale.set(1.24, 1.32, 0.72);
+  hairBobGrp.add(bobBack);
+  hairBobGrp.visible = false;
+
+  group.add(hairBuzz, hairSwept, hairPonytailGrp, hairBobGrp);
+
+  // 3. Fallback geometric facial features (only visible while portrait PBR texture decodes)
+  const noseBridge = new THREE.Mesh(new THREE.CylinderGeometry(0.0078, 0.0118, 0.046, 10), plainSkinMat);
+  noseBridge.position.set(0, 0.092, 0.096);
+  noseBridge.rotation.x = -0.22;
+  noseBridge.scale.set(0.92, 1.0, 1.22);
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0132, 14, 12), plainSkinMat);
+  noseTip.position.set(0, 0.074, 0.105);
+  noseTip.scale.set(1.08, 0.80, 0.98);
+  fallbackFaceFeatures.add(noseBridge, noseTip);
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), plainSkinMat);
+    wing.position.set(s * 0.0125, 0.071, 0.097);
+    wing.scale.set(0.92, 0.68, 0.88);
+    fallbackFaceFeatures.add(wing);
+  }
+
+  const eyeGeo = new THREE.SphereGeometry(0.0125, 16, 12);
+  eyeGeo.rotateY(-Math.PI / 2);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(eyeGeo, eyeMat);
+    eye.position.set(s * 0.032, 0.108, 0.080);
+    eye.rotation.y = s * -0.05;
+    const upperLid = new THREE.Mesh(new THREE.TorusGeometry(0.0132, 0.0042, 6, 14, Math.PI), plainSkinMat);
+    upperLid.position.set(s * 0.032, 0.111, 0.083);
+    upperLid.rotation.set(0.24, s * -0.05, s * 0.06);
+    const lashLine = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.0032, 0.006), browMat);
+    lashLine.position.set(s * 0.032, 0.113, 0.089);
+    lashLine.rotation.z = s * -0.06;
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.0082, 0.012), browMat);
+    brow.position.set(s * 0.032, 0.121, 0.092);
+    brow.rotation.set(0.10, s * -0.16, s * -0.09);
+    fallbackFaceFeatures.add(eye, upperLid, lashLine, brow);
+  }
+
+  const upperLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0038, 0.026, 6, 10), lipMat);
+  upperLip.rotation.z = Math.PI / 2;
+  upperLip.position.set(0, 0.048, 0.089);
+  upperLip.scale.set(1.0, 1.0, 0.42);
+  const mouthLine = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.0022, 0.006), browMat);
+  mouthLine.position.set(0, 0.0445, 0.090);
+  const lowerLip = new THREE.Mesh(new THREE.CapsuleGeometry(0.0042, 0.024, 6, 10), lipMat);
+  lowerLip.rotation.z = Math.PI / 2;
+  lowerLip.position.set(0, 0.041, 0.0885);
+  lowerLip.scale.set(1.0, 1.0, 0.48);
+  fallbackFaceFeatures.add(upperLip, mouthLine, lowerLip);
+
+  // 4. Sculpted 3D Ears neatly tucked beside slimmer cheekbones (clearly visible human silhouette!)
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.0175, 12, 10), plainSkinMat);
+    ear.position.set(s * 0.077, 0.094, -0.008);
+    ear.scale.set(0.36, 1.28, 0.78);
+    ear.rotation.z = s * -0.10;
+    ear.rotation.y = s * -0.16;
+    const earRim = new THREE.Mesh(new THREE.TorusGeometry(0.015, 0.0034, 6, 12, Math.PI * 1.35), plainSkinMat);
+    earRim.position.set(s * 0.080, 0.095, -0.009);
+    earRim.rotation.y = s * (Math.PI * 0.44);
+    earRim.rotation.z = -0.32;
+    group.add(ear, earRim);
+  }
+
+  // 5. Anatomical Flared Neck + Trapezius Blend + Flush Tactical Collar (no straight robotic pipe!)
+  const neckProfile = [
+    new THREE.Vector2(0.056, 0.068),
+    new THREE.Vector2(0.054, 0.036),
+    new THREE.Vector2(0.056, 0.006),
+    new THREE.Vector2(0.064, -0.022),
+    new THREE.Vector2(0.082, -0.050),
+    new THREE.Vector2(0.102, -0.072),
+  ];
+  const neck = new THREE.Mesh(new THREE.LatheGeometry(neckProfile, 26), neckMat);
+  neck.position.set(0, -0.012, -0.008);
+  neck.scale.set(1.06, 1.0, 0.94);
+  neck.castShadow = castShadow;
+  neck.receiveShadow = true;
+  const collarBase = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.124, 0.064, 26), collarMat);
+  collarBase.position.set(0, -0.068, -0.010);
+  collarBase.castShadow = castShadow;
+  const collarRim = new THREE.Mesh(new THREE.TorusGeometry(0.081, 0.0085, 8, 28), collarTrimMat);
+  collarRim.rotation.x = Math.PI / 2;
+  collarRim.position.set(0, -0.038, -0.010);
+  group.add(neck, collarBase, collarRim);
+
+  let activeFaceKey: FaceArchetypeKey | null = null;
+  const applyFaceMaps = (maps: ReturnType<typeof getArchetypeFacePbrMaps>) => {
+    // Baked 360° opaque head texture goes DIRECTLY onto cranium with roughness=1.0
+    // so the roughnessMap drives true physical matte skin without any glossy sticker mismatch!
+    skinMat.color.setHex(0xffffff);
+    skinMat.map = maps.map;
+    skinMat.bumpMap = maps.bumpMap;
+    skinMat.roughnessMap = maps.roughnessMap;
+    skinMat.roughness = 1.0;
+    skinMat.needsUpdate = true;
+    fallbackFaceFeatures.visible = false;
+    plainSkinMat.color.setHex(maps.edgeSkinHex).multiplyScalar(0.98);
+    neckMat.color.setHex(maps.edgeSkinHex).multiplyScalar(0.93);
+  };
+
+  const setArchetype = (creatureId: CreatureId, xsuitId?: string) => {
+    const faceKey = getArchetypeFaceKey(creatureId, xsuitId);
+    const spec = CREATURE_CATALOG.find((c) => c.id === creatureId) ?? CREATURE_CATALOG[0];
+    const buzz = isBuzzCutArchetype(creatureId) && xsuitId !== 'xsuit_verdant';
+    const isFemale = Boolean(spec.isFemale || spec.gender === 'woman' || spec.gender === 'girl' || faceKey === 'sara' || faceKey === 'emilia' || faceKey === 'verdant');
+    const useBob = isFemale && (spec.hairStyle === 'wavy_bob' || faceKey === 'emilia');
+    const usePony = isFemale && !useBob;
+
+    hairBuzz.visible = buzz;
+    hairSwept.visible = !buzz && !isFemale;
+    hairPonytailGrp.visible = usePony;
+    hairBobGrp.visible = useBob;
+
+    // Authentic natural hair tints matching each photorealistic portrait
+    const hairColorHex =
+      faceKey === 'verdant'
+        ? 0x162d20
+        : faceKey === 'victor'
+        ? 0x181615
+        : faceKey === 'carlo'
+        ? 0x221b17
+        : faceKey === 'sara'
+        ? 0x1f1916
+        : faceKey === 'emilia'
+        ? spec.hairHex ?? 0x4c3c31
+        : 0x1c1714;
+    hairMat.color.setHex(hairColorHex);
+    hairMat.map = buzz ? buzzHairTex : getStrandHairTexture();
+    hairMat.roughness = buzz ? 0.86 : 0.56;
+    hairMat.metalness = buzz ? 0.02 : 0.04;
+    hairMat.envMapIntensity = buzz ? 0.24 : 0.34;
+    hairMat.needsUpdate = true;
+
+    if (activeFaceKey !== faceKey) {
+      activeFaceKey = faceKey;
+      const maps = getArchetypeFacePbrMaps(faceKey, (readyMaps) => {
+        if (activeFaceKey !== faceKey) return;
+        applyFaceMaps(readyMaps);
+      });
+      if (maps.ready) {
+        applyFaceMaps(maps);
+      } else {
+        skinMat.map = null;
+        skinMat.bumpMap = null;
+        skinMat.roughnessMap = null;
+        skinMat.roughness = 0.74;
+        skinMat.color.setHex(maps.edgeSkinHex);
+        skinMat.needsUpdate = true;
+        fallbackFaceFeatures.visible = true;
+        plainSkinMat.color.setHex(maps.edgeSkinHex).multiplyScalar(0.98);
+        neckMat.color.setHex(maps.edgeSkinHex).multiplyScalar(0.93);
+      }
+    }
+  };
+
+  // Pre-seed default 2018 BGMI base operator (Victor)
+  setArchetype('commando');
+
+  const materials = [skinMat, plainSkinMat, neckMat, lipMat, hairMat, browMat, eyeMat, collarMat, collarTrimMat];
+  for (const m of materials) m.userData.skipStyleOverride = true;
+  return {
+    group,
+    skinMat,
+    hairMat,
+    neckMat,
+    materials,
+    setArchetype,
+  };
+}
+
 function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   const headMount = new THREE.Group();
+  headMount.userData.skipStyleOverride = true;
   const spineMount = new THREE.Group();
+  spineMount.userData.skipStyleOverride = true;
   const pbrMaps = getSharedArmorPbrMaps();
 
   const crownGoldMat = new THREE.MeshStandardMaterial({
@@ -1610,19 +2533,20 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
   topiLip.position.set(0, 0.146, -0.004);
   pahadiCrownGrp.add(topiCrown, topiBand, topiRim, topiLip);
 
-  // 3. Sculpted Lifelike Human Tactical Face (or Uploaded Player Face Photo) inside helmet/hood opening
+  // 3. Sculpted 3D Realistic Human Military Head (for player, squadmates & enemy bots!)
+  const sculptedHead = createRealisticSoldierHeadGroup(castShadow);
   const faceGroup = new THREE.Group();
   const faceGeo = new THREE.SphereGeometry(0.072, 24, 20, -Math.PI * 0.46, Math.PI * 0.92, Math.PI * 0.14, Math.PI * 0.72);
-  faceGeo.rotateY(Math.PI / 2); // +PI/2 points SphereGeometry phi=0 dome straight forward along +Z!
+  faceGeo.rotateY(Math.PI / 2);
   const facePhotoDisc = new THREE.Mesh(faceGeo, facePhotoMat);
   facePhotoDisc.scale.set(0.86, 0.98, 0.56);
-  facePhotoDisc.position.set(0, 0.110, 0.142);
+  facePhotoDisc.position.set(0, 0.095, 0.088);
   facePhotoDisc.castShadow = false;
   facePhotoDisc.receiveShadow = false;
   facePhotoDisc.renderOrder = 2;
   facePhotoDisc.visible = false;
   faceGroup.add(facePhotoDisc);
-  headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, faceGroup);
+  headMount.add(haloCrownGrp, sunburstCrownGrp, pahadiCrownGrp, sculptedHead.group, faceGroup);
 
   // 4. Sculpted X-Suit Armor Plates, Gold Wing-Brooch Chest Filigree & Swept Beveled Feathered Wings
   const xSuitGroup = new THREE.Group();
@@ -1836,30 +2760,34 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         xSuitGroup.scale.set(1, 1, 1);
       }
 
-      // Render crisp lifelike tactical human face inside helmet hood (or player's uploaded face photo)
+      // Render genuine sculpted 3D human head with matched faceTextures.ts PBR face & hairstyle
+      // (Michelle.glb already has her own realistic human head & hair texture!)
       const isHumanGlb = archetype === 'soldier' || archetype === 'xbot' || !archetype;
-      faceGroup.visible = Boolean(faceDataUrl) || isHumanGlb;
-      if (archetype === 'soldier') {
-        facePhotoDisc.position.set(0, 0.110, 0.142);
-        facePhotoDisc.scale.set(0.86, 0.98, 0.56);
-      } else if (archetype === 'xbot') {
-        facePhotoDisc.position.set(0, 0.082, 0.094);
-        facePhotoDisc.scale.set(0.86, 1.02, 0.44);
-      } else {
-        facePhotoDisc.position.set(0, 0.082, 0.092);
-        facePhotoDisc.scale.set(0.86, 1.0, 0.44);
+      sculptedHead.group.visible = isHumanGlb;
+      if (isHumanGlb) {
+        sculptedHead.setArchetype(creatureId, xSpec?.id);
       }
+      if (archetype === 'soldier') {
+        sculptedHead.group.position.set(0, 0.002, 0.010);
+        sculptedHead.group.scale.set(0.99, 1.00, 1.00);
+      } else if (archetype === 'xbot') {
+        sculptedHead.group.position.set(0, 0.002, 0.008);
+        sculptedHead.group.scale.set(1.00, 1.00, 1.00);
+      }
+      faceGroup.visible = Boolean(faceDataUrl);
+      facePhotoDisc.position.set(0, 0.110, 0.078);
+      facePhotoDisc.scale.set(0.86, 0.98, 0.50);
 
-      if (faceDataUrl !== lastFaceDataUrl || !facePhotoMat.map) {
+      if (faceDataUrl !== lastFaceDataUrl) {
         lastFaceDataUrl = faceDataUrl;
         if (!faceDataUrl) {
           if (activeFaceTex) {
             activeFaceTex.dispose();
             activeFaceTex = null;
           }
-          facePhotoMat.map = getDefaultRealisticFaceTexture(archetype === 'xbot');
+          facePhotoMat.map = null;
           facePhotoMat.needsUpdate = true;
-          facePhotoDisc.visible = isHumanGlb;
+          facePhotoDisc.visible = false;
         } else {
           loadFaceCanvasTexture(faceDataUrl)
             .then((tex) => {
@@ -1949,6 +2877,7 @@ function createGlbCosmeticRig(castShadow: boolean): GlbCosmeticRig {
         flameMat,
         flameBronzeMat,
         facePhotoMat,
+        ...sculptedHead.materials,
       ]) {
         m.dispose();
       }
@@ -2197,6 +3126,8 @@ function applyBoneEmoteAndWeaponPose(
     airborne?: boolean;
     landingImpact?: number;
     landingFlip?: number;
+    vaultProgress?: number;
+    vaultKind?: 'window' | 'wall';
     knocked: boolean;
     dead?: boolean;
     deathProgress?: number;
@@ -2514,6 +3445,32 @@ function applyBoneEmoteAndWeaponPose(
     return;
   }
 
+  // Realistic human parkour window/wall vault pose (hand plant -> tucked leg swing -> smooth land)
+  const vp = opts.vaultProgress ?? -1;
+  if (vp >= 0 && vp <= 1) {
+    const isWindow = opts.vaultKind !== 'wall';
+    const plantEnv = Math.sin(THREE.MathUtils.clamp(vp / 0.45, 0, 1) * Math.PI);
+    const tuckEnv = Math.sin(THREE.MathUtils.clamp((vp - 0.14) / 0.72, 0, 1) * Math.PI);
+    const sideTwist = isWindow ? Math.sin(THREE.MathUtils.clamp((vp - 0.22) / 0.56, 0, 1) * Math.PI) : 0;
+    // Torso leans forward decisively over the window sill, then levels and recovers
+    tiltSpineInRootSpace(root, bones.spine, 0.34 * tuckEnv + 0.18 * plantEnv, sideTwist * 0.26, sideTwist * 0.14);
+    tiltSpineInRootSpace(root, bones.spine2, 0.16 * tuckEnv, -sideTwist * 0.12, 0);
+    tiltSpineInRootSpace(root, bones.head, -0.26 * tuckEnv, 0, 0);
+    // Lead knee drives high first, trailing leg follows cleanly over the wooden sill
+    const leadTuck = Math.sin(THREE.MathUtils.clamp(vp / 0.78, 0, 1) * Math.PI);
+    const trailTuck = Math.sin(THREE.MathUtils.clamp((vp - 0.14) / 0.78, 0, 1) * Math.PI);
+    aimBoneSegmentInRootSpace(root, bones.leftUpLeg, bones.leftLeg, 0.10 + sideTwist * 0.14, -0.52 + 0.34 * leadTuck, 0.88 * leadTuck, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.04, -0.78, -0.82 * leadTuck, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.10 + sideTwist * 0.12, -0.60 + 0.30 * trailTuck, 0.76 * trailTuck, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.04, -0.82, -0.76 * trailTuck, 0.96);
+    // Left arm plants down onto the window sill while right keeps weapon close/ready
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.28, -0.72 * plantEnv - 0.22 * (1 - plantEnv), 0.72, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, 0.04, -0.58 * plantEnv, 0.82, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.26, -0.52 * plantEnv - 0.18 * (1 - plantEnv), 0.76, 0.94);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.08, -0.24 * plantEnv, 0.88, 0.94);
+    return;
+  }
+
   // Mid-air Jump Tuck, Touchdown Combat Flip & Knee-Compression Landing poses
   const lf = THREE.MathUtils.clamp(opts.landingFlip ?? 0, 0, 1);
   if (lf > 0.01 && lf < 0.99) {
@@ -2554,11 +3511,11 @@ function applyBoneEmoteAndWeaponPose(
     aimBoneSegmentInRootSpace(root, bones.leftLeg, bones.leftFoot, 0.02, -0.99, -0.04, 0.78);
     aimBoneSegmentInRootSpace(root, bones.rightUpLeg, bones.rightLeg, -0.09, -0.99, 0.05, 0.88);
     aimBoneSegmentInRootSpace(root, bones.rightLeg, bones.rightFoot, -0.02, -0.99, -0.02, 0.88);
-    // BGMI Tactical Ready Hold: right palm tucked snug near ribcage, left hand cradling forward along barrel
-    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.24, -0.78, 0.14, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.08, -0.02, 0.94, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.26, -0.68, 0.56, 0.96);
-    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.46, -0.10, 0.84, 0.96);
+    // BGMI Tactical Ready Hold: right palm snug on pistol grip, left palm cradling UP under rail/handguard
+    aimBoneSegmentInRootSpace(root, bones.rightArm, bones.rightForeArm, -0.22, -0.80, 0.18, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.rightForeArm, bones.rightHand, 0.06, 0.02, 0.96, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftArm, bones.leftForeArm, 0.24, -0.74, 0.48, 0.96);
+    aimBoneSegmentInRootSpace(root, bones.leftForeArm, bones.leftHand, -0.56, 0.06, 0.78, 0.96);
   } else {
     // Combat Forward Aim Hold: Right shoulder & hand aiming +Z forward, Left hand tucked forward under handguard
     const recoilLift = opts.shootBlend * (0.14 + (opts.isShooting ? Math.sin(opts.timeSec * 44) * 0.06 : 0));
@@ -2571,29 +3528,29 @@ function applyBoneEmoteAndWeaponPose(
 
   // Mixamo finger bones extend along +Y and palm faces -X -> positive Z rotation curls fingers cleanly INTO the palm!
   for (const f of bones.rightFingers) {
-    _tmpEuler.set(0, 0, 0.86, 'XYZ');
+    _tmpEuler.set(0, 0, 0.98, 'XYZ');
     _tmpQuat.setFromEuler(_tmpEuler);
     f.quaternion.multiply(_tmpQuat);
   }
   for (const f of bones.leftFingers) {
-    _tmpEuler.set(0, 0, 0.62, 'XYZ');
+    _tmpEuler.set(0, 0, 0.96, 'XYZ');
     _tmpQuat.setFromEuler(_tmpEuler);
     f.quaternion.multiply(_tmpQuat);
   }
   if (bones.rightThumb) {
-    _tmpEuler.set(-0.22, 0, 0.42, 'XYZ');
+    _tmpEuler.set(-0.22, 0, 0.48, 'XYZ');
     _tmpQuat.setFromEuler(_tmpEuler);
     bones.rightThumb.quaternion.multiply(_tmpQuat);
   }
   if (bones.leftThumb) {
-    _tmpEuler.set(0.22, 0, 0.38, 'XYZ');
+    _tmpEuler.set(0.22, 0, 0.46, 'XYZ');
     _tmpQuat.setFromEuler(_tmpEuler);
     bones.leftThumb.quaternion.multiply(_tmpQuat);
   }
 }
 
 // Local grip anchor aligned directly onto pistol grip behind magwell (right palm hugs grip, not receiver side)
-const _WEAPON_GRIP_LOCAL = new THREE.Vector3(-0.010, -0.052, -0.072);
+const _WEAPON_GRIP_LOCAL = new THREE.Vector3(-0.008, -0.042, -0.062);
 const _gripOffsetWorld = new THREE.Vector3();
 const _basisRight = new THREE.Vector3();
 const _basisUp = new THREE.Vector3();
@@ -3237,7 +4194,7 @@ export class GlbBotAnimator {
     const hasXSuit = Boolean(eq.xsuit && eq.xsuit !== 'xsuit_none');
     const bagSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.bag);
     this.gearBundle.setGear({
-      helmetLevel: this.archetype === 'soldier' ? 0 : helmetLevel,
+      helmetLevel,
       bagLevel,
       helmetHex: resolveSkinTint(eq.helmet, 0x374151),
       capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
@@ -3247,6 +4204,7 @@ export class GlbBotAnimator {
       spetsnaz: helmetLevel >= 3,
       strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0c5b91,
       showStraps: bagLevel > 0 || hasXSuit,
+      fitHumanGlb: this.archetype === 'soldier' || this.archetype === 'xbot',
     });
     cloneAndStyleMaterials(this.model, this.archetype, creatureId, equippedSkins);
     this.cosmeticRig.updateLook(creatureId, equippedSkins, xSuitLevel, undefined, this.archetype);
@@ -3593,7 +4551,7 @@ export class GlbCharacterController {
     const hasXSuit = Boolean(eq.xsuit && eq.xsuit !== 'xsuit_none');
     const bagSkin = ALL_SKIN_CATALOG.find((s) => s.id === eq.bag);
     this.gearBundle.setGear({
-      helmetLevel: effectiveArch === 'soldier' ? 0 : this.loadout.helmetLevel ?? 0,
+      helmetLevel: this.loadout.helmetLevel ?? 0,
       bagLevel: this.loadout.bagLevel ?? 0,
       helmetHex: resolveSkinTint(eq.helmet, 0x374151),
       capHex: resolveSkinTint(eq.cap, cSpec.primaryHex),
@@ -3603,6 +4561,7 @@ export class GlbCharacterController {
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
       strapHex: bagSkin && eq.bag !== 'bag_ranger' ? bagSkin.primaryHex : 0x0c5b91,
       showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuit,
+      fitHumanGlb: effectiveArch === 'soldier' || effectiveArch === 'xbot',
     });
 
     this.cosmeticRig.updateLook(
@@ -3925,7 +4884,7 @@ export class GlbCharacterController {
       eqSync.gun
     );
     this.gearBundle.setGear({
-      helmetLevel: archetype === 'soldier' ? 0 : this.loadout.helmetLevel ?? 0,
+      helmetLevel: this.loadout.helmetLevel ?? 0,
       bagLevel: this.loadout.bagLevel ?? 0,
       helmetHex: resolveSkinTint(eqSync.helmet, 0x374151),
       capHex: resolveSkinTint(eqSync.cap, cSpecSync.primaryHex),
@@ -3935,6 +4894,7 @@ export class GlbCharacterController {
       spetsnaz: (this.loadout.helmetLevel ?? 0) >= 3,
       strapHex: bagSkinSync && eqSync.bag !== 'bag_ranger' ? bagSkinSync.primaryHex : 0x0c5b91,
       showStraps: (this.loadout.bagLevel ?? 0) > 0 || hasXSuitSync,
+      fitHumanGlb: archetype === 'soldier' || archetype === 'xbot',
     });
     this.cosmeticRig.updateLook(
       this.loadout.creatureId,
@@ -4038,6 +4998,10 @@ export class GlbCharacterController {
     } else if (u.activeEmote === 'victory_dance' && this.actions.dance) {
       desiredRole = 'dance';
       targetScale = 1.08;
+    } else if ((u.vaultProgress ?? -1) >= 0 && (u.vaultProgress ?? -1) <= 1) {
+      // Smooth athletic idle/drive transition while custom vault bones animate the sill climb
+      desiredRole = this.actions.idle ? 'idle' : 'walk';
+      targetScale = 0.25;
     } else if (u.airborne || u.freefalling || u.parachuting) {
       // Never run mid-air! Hold quiet idle stance while jump-tuck / skydiving bones control legs
       desiredRole = this.actions.idle ? 'idle' : 'walk';
@@ -4117,6 +5081,15 @@ export class GlbCharacterController {
       this.leanPivot.rotation.set(ease * Math.PI * 2, 0, 0);
       this.leanPivot.position.set(0, 0.65 * tuckArc, 0);
       this.leanPivot.scale.set(1, 1, 1);
+    } else if ((u.vaultProgress ?? -1) >= 0 && (u.vaultProgress ?? -1) <= 1) {
+      // Smooth human parkour vault lean & side hip twist through the open window frame (no clipping into header!)
+      const vp = THREE.MathUtils.clamp(u.vaultProgress ?? 0, 0, 1);
+      const isWin = u.vaultKind !== 'wall';
+      const arc = Math.sin(vp * Math.PI);
+      const twist = isWin ? Math.sin(THREE.MathUtils.clamp((vp - 0.18) / 0.64, 0, 1) * Math.PI) : 0;
+      this.leanPivot.rotation.set(arc * (isWin ? 0.56 : 0.44), twist * 0.28, twist * 0.18);
+      this.leanPivot.position.set(0, -arc * (isWin ? 0.24 : 0.12), arc * 0.08);
+      this.leanPivot.scale.set(1, 1 - arc * (isWin ? 0.14 : 0.08), 1);
     } else if (u.airborne) {
       this.leanPivot.rotation.set(0.08, 0, u.peekLean * 0.14);
       this.leanPivot.position.set(-u.peekLean * 0.06, 0.08, 0);
@@ -4146,6 +5119,8 @@ export class GlbCharacterController {
       airborne: Boolean(u.airborne),
       landingImpact: u.landingImpact ?? 0,
       landingFlip: u.landingFlip ?? 0,
+      vaultProgress: u.vaultProgress,
+      vaultKind: u.vaultKind,
       diveFactor: u.diveFactor ?? 0,
       steerBank: u.steerBank ?? 0,
       knocked: u.knocked,

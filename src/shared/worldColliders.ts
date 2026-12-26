@@ -2618,13 +2618,13 @@ export function findVaultableWindowAhead(
 
         const spanX = b.halfD < b.halfW;
         const sideSign = spanX ? (plz >= 0 ? 1 : -1) : plx >= 0 ? 1 : -1;
-        // Require actively facing INTO the window opening (prevents backward vault pulls)
+        // Require facing generally INTO the window opening (forgiving diagonal entry, prevents backward pulls)
         if (spanX) {
-          if (dirLz * sideSign > -0.24 || Math.abs(plx) > Math.max(0.45, b.halfW + 0.24)) continue;
-          if (Math.abs(plz) > b.halfD + 2.05) continue;
+          if (dirLz * sideSign > -0.12 || Math.abs(plx) > Math.max(0.55, b.halfW + 0.34)) continue;
+          if (Math.abs(plz) > b.halfD + 2.15) continue;
         } else {
-          if (dirLx * sideSign > -0.24 || Math.abs(plz) > Math.max(0.45, b.halfD + 0.24)) continue;
-          if (Math.abs(plx) > b.halfW + 2.05) continue;
+          if (dirLx * sideSign > -0.12 || Math.abs(plz) > Math.max(0.55, b.halfD + 0.34)) continue;
+          if (Math.abs(plx) > b.halfW + 2.15) continue;
         }
 
         let hit = false;
@@ -2635,7 +2635,7 @@ export function findVaultableWindowAhead(
           const rZ = tz - b.cz;
           const lx = rX * b.cos - rZ * b.sin;
           const lz = rX * b.sin + rZ * b.cos;
-          if (Math.abs(lx) <= b.halfW + 0.24 && Math.abs(lz) <= b.halfD + 0.65) {
+          if (Math.abs(lx) <= b.halfW + 0.32 && Math.abs(lz) <= b.halfD + 0.72) {
             hit = true;
             break;
           }

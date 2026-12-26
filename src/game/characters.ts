@@ -7678,6 +7678,7 @@ export interface TacticalGearBundle {
     spetsnaz: boolean;
     strapHex?: number;
     showStraps?: boolean;
+    fitHumanGlb?: boolean;
   }) => void;
   dispose: () => void;
 }
@@ -8019,7 +8020,13 @@ export function createTacticalGearBundle(castShadow = false): TacticalGearBundle
       helmLv2Bundle.visible = opts.helmetLevel >= 2;
       helmLv3Bundle.visible = opts.helmetLevel >= 3 || opts.spetsnaz;
       const hs = 0.94 + opts.helmetLevel * 0.04;
-      helmetGroup.scale.setScalar(hs);
+      if (opts.fitHumanGlb) {
+        helmetGroup.position.set(0, 0.080, 0.01);
+        helmetGroup.scale.set(0.86 * hs, 0.84 * hs, 0.95 * hs);
+      } else {
+        helmetGroup.position.set(0, 0, 0);
+        helmetGroup.scale.setScalar(hs);
+      }
       visorCurve.visible = opts.helmetLevel >= 3 || opts.spetsnaz;
 
       capGroup.visible = opts.helmetLevel === 0 && opts.showCap;

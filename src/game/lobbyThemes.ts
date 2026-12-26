@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import stageGarageUrl from '../assets/images/stage_garage_1797585497757.jpg';
 import stageGoldenUrl from '../assets/images/stage_golden_waterfall_1797585463891.jpg';
-import stageTwilightUrl from '../assets/images/stage_twilight_citadel_1797585495907.jpg';
-import stageVerdantUrl from '../assets/images/stage_verdant_shrine_1797585464152.jpg';
 
 export type LobbyStageThemeId =
   | 'golden_waterfall'
@@ -133,55 +131,53 @@ function createSkyPanoramaTexture(theme: Exclude<LobbyStageThemeId, 'himachal_ri
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, 512);
     if (theme === 'golden_waterfall') {
-      grad.addColorStop(0.0, '#c87324');
-      grad.addColorStop(0.26, '#e29e47');
-      grad.addColorStop(0.48, '#f5cc82');
-      grad.addColorStop(0.66, '#b8743a');
-      grad.addColorStop(1.0, '#542f15');
+      grad.addColorStop(0.0, '#4f8ed1');
+      grad.addColorStop(0.28, '#8ec2ec');
+      grad.addColorStop(0.52, '#f3d79e');
+      grad.addColorStop(0.72, '#d4a36a');
+      grad.addColorStop(1.0, '#8c6239');
     } else if (theme === 'twilight_citadel') {
-      grad.addColorStop(0.0, '#12192e');
-      grad.addColorStop(0.32, '#222f4d');
-      grad.addColorStop(0.52, '#3d4c6b');
-      grad.addColorStop(0.70, '#2a2233');
-      grad.addColorStop(1.0, '#111018');
+      grad.addColorStop(0.0, '#3e7ec9');
+      grad.addColorStop(0.32, '#7bb3ea');
+      grad.addColorStop(0.55, '#d8e9fa');
+      grad.addColorStop(0.76, '#b8a59b');
+      grad.addColorStop(1.0, '#78685f');
     } else if (theme === 'verdant_shrine') {
-      grad.addColorStop(0.0, '#0f283b');
-      grad.addColorStop(0.30, '#1f4f66');
-      grad.addColorStop(0.52, '#5c919e');
-      grad.addColorStop(0.68, '#8dbab5');
-      grad.addColorStop(1.0, '#243d3d');
+      grad.addColorStop(0.0, '#3f8ec4');
+      grad.addColorStop(0.30, '#7dc2e8');
+      grad.addColorStop(0.54, '#cbeaf4');
+      grad.addColorStop(0.74, '#8dbda8');
+      grad.addColorStop(1.0, '#4f7a62');
     } else {
       // alpine_station daylight crisp sky
-      grad.addColorStop(0.0, '#4a8fd6');
-      grad.addColorStop(0.35, '#8ec2f0');
-      grad.addColorStop(0.55, '#dceeff');
-      grad.addColorStop(0.72, '#a8b7c4');
-      grad.addColorStop(1.0, '#5d6670');
+      grad.addColorStop(0.0, '#3b82d4');
+      grad.addColorStop(0.34, '#84bcf0');
+      grad.addColorStop(0.56, '#dceeff');
+      grad.addColorStop(0.76, '#a9bccd');
+      grad.addColorStop(1.0, '#6c7c8a');
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 1024, 512);
 
-    // Soft clouds / sun glow
-    if (theme === 'golden_waterfall' || theme === 'alpine_station') {
-      const sunX = theme === 'golden_waterfall' ? 260 : 720;
-      const sunY = theme === 'golden_waterfall' ? 195 : 145;
-      const sg = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 220);
-      sg.addColorStop(0, 'rgba(255,250,230,0.95)');
-      sg.addColorStop(0.35, 'rgba(255,220,150,0.42)');
-      sg.addColorStop(1, 'rgba(255,210,140,0)');
-      ctx.fillStyle = sg;
-      ctx.fillRect(0, 0, 1024, 512);
-    }
+    // Bright daytime sun glow on every theme
+    const sunX = theme === 'golden_waterfall' ? 280 : theme === 'verdant_shrine' ? 620 : theme === 'twilight_citadel' ? 420 : 720;
+    const sunY = theme === 'golden_waterfall' ? 175 : 130;
+    const sg = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 240);
+    sg.addColorStop(0, 'rgba(255,252,238,0.96)');
+    sg.addColorStop(0.35, 'rgba(255,232,175,0.45)');
+    sg.addColorStop(1, 'rgba(255,220,150,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, 1024, 512);
 
-    // Distant layered mountain ridges across horizon (y ~ 260..360)
+    // Distant layered sunlit mountain ridges across horizon (y ~ 260..360)
     const ridgeColors =
       theme === 'golden_waterfall'
-        ? ['#c78a52', '#a86b3a', '#875029']
+        ? ['#cfa070', '#b58152', '#946338']
         : theme === 'twilight_citadel'
-          ? ['#2a3652', '#1d253b', '#141926']
+          ? ['#8ea6c2', '#6f87a3', '#526882']
           : theme === 'verdant_shrine'
-            ? ['#4d7c85', '#345e66', '#214247']
-            : ['#89a6bf', '#69859e', '#4f6578'];
+            ? ['#78a8a3', '#598c84', '#3f6e64']
+            : ['#90adc7', '#6f8da8', '#546e84'];
     ridgeColors.forEach((col, layer) => {
       ctx.fillStyle = col;
       ctx.beginPath();
@@ -200,29 +196,6 @@ function createSkyPanoramaTexture(theme: Exclude<LobbyStageThemeId, 'himachal_ri
       ctx.closePath();
       ctx.fill();
     });
-
-    // Subtle crimson horizon glow in twilight_citadel
-    if (theme === 'twilight_citadel') {
-      const cg = ctx.createRadialGradient(256, 210, 12, 256, 210, 190);
-      cg.addColorStop(0, 'rgba(255,60,82,0.72)');
-      cg.addColorStop(0.5, 'rgba(180,25,45,0.24)');
-      cg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = cg;
-      ctx.fillRect(0, 0, 1024, 512);
-    }
-
-    // Subtle twinkling stars on dark themes
-    if (theme === 'twilight_citadel' || theme === 'verdant_shrine') {
-      ctx.fillStyle = 'rgba(235,250,255,0.68)';
-      for (let i = 0; i < 120; i++) {
-        const sx = (i * 197) % 1024;
-        const sy = (i * 83) % 185;
-        const sr = (i % 3 === 0 ? 1.8 : 1.0);
-        ctx.beginPath();
-        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -679,12 +652,13 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   bounceLight.position.set(0.4, 0.9, -2.6);
   group.add(keyLight, fillLight, rimLight, bounceLight);
 
-  // --- Photorealistic UE5-quality stage backdrop plates (bundled via Vite static ES imports) ---
-  type PlateKey = 'golden_waterfall' | 'twilight_citadel' | 'verdant_shrine' | 'garage';
+  // --- Photorealistic UE5-quality stage backdrop plates (bundled via Vite static ES imports / local public asset) ---
+  type PlateKey = 'golden_waterfall' | 'twilight_citadel' | 'verdant_shrine' | 'alpine_station' | 'garage';
   const plateLoaded: Record<PlateKey, boolean> = {
     golden_waterfall: false,
     twilight_citadel: false,
     verdant_shrine: false,
+    alpine_station: false,
     garage: false,
   };
   const texLoader = new THREE.TextureLoader();
@@ -715,8 +689,10 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   };
   const plateTexMap: Record<PlateKey, THREE.Texture> = {
     golden_waterfall: loadPlate('golden_waterfall', stageGoldenUrl),
-    twilight_citadel: loadPlate('twilight_citadel', stageTwilightUrl),
-    verdant_shrine: loadPlate('verdant_shrine', stageVerdantUrl),
+    // Use bright sunlit mountain fortress & golden daylight temple plates (never dark night backdrops!)
+    twilight_citadel: loadPlate('twilight_citadel', '/assets/aistudio/media_1796719322106_125d5cbe_bcafd943.jpg'),
+    verdant_shrine: loadPlate('verdant_shrine', stageGoldenUrl),
+    alpine_station: loadPlate('alpine_station', '/assets/aistudio/media_1796719322106_125d5cbe_bcafd943.jpg'),
     garage: loadPlate('garage', stageGarageUrl),
   };
 
@@ -724,7 +700,7 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
   const plateOverlayGroup = new THREE.Group();
   const shadowCatcher = new THREE.Mesh(
     new THREE.PlaneGeometry(24, 24),
-    new THREE.ShadowMaterial({ opacity: 0.44 }),
+    new THREE.ShadowMaterial({ opacity: 0.62 }),
   );
   shadowCatcher.rotation.x = -Math.PI / 2;
   shadowCatcher.position.y = 0.004;
@@ -1570,7 +1546,8 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
     if (
       effectiveTheme === 'golden_waterfall' ||
       effectiveTheme === 'twilight_citadel' ||
-      effectiveTheme === 'verdant_shrine'
+      effectiveTheme === 'verdant_shrine' ||
+      effectiveTheme === 'alpine_station'
     ) {
       return effectiveTheme;
     }
@@ -1594,7 +1571,7 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
     waterfallGroup.visible = showTheme && effectiveTheme === 'golden_waterfall' && !usePlate;
     citadelGroup.visible = showTheme && effectiveTheme === 'twilight_citadel' && !usePlate;
     shrineGroup.visible = showTheme && effectiveTheme === 'verdant_shrine' && !usePlate;
-    stationGroup.visible = showTheme && effectiveTheme === 'alpine_station';
+    stationGroup.visible = showTheme && effectiveTheme === 'alpine_station' && !usePlate;
     ridgePad.visible = showTheme && effectiveTheme === 'himachal_ridge';
     plateOverlayGroup.visible = usePlate;
 
@@ -1614,6 +1591,11 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
         moteMat.size = 0.105;
         moteMat.opacity = 0.78;
         plateMotes.visible = true;
+      } else if (activePlateKey === 'alpine_station') {
+        moteMat.color.setHex(0xe2f2ff);
+        moteMat.size = 0.075;
+        moteMat.opacity = 0.80;
+        plateMotes.visible = true;
       } else {
         plateMotes.visible = false;
       }
@@ -1629,57 +1611,59 @@ export function createLobbyEnvironment(isSoftwareGl = false): LobbyEnvironmentRi
 
     if (isGarage) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 1.05;
-      fillLight.color.setHex(0x9ed8ff);
-      fillLight.intensity = 0.54;
-      rimLight.color.setHex(0xffe0a3);
-      rimLight.intensity = 0.82;
-      bounceLight.color.setHex(0xd6f0ff);
-      bounceLight.intensity = 0.20;
+      keyLight.intensity = 1.32;
+      fillLight.color.setHex(0xcbe8ff);
+      fillLight.intensity = 0.78;
+      rimLight.color.setHex(0xffe7b8);
+      rimLight.intensity = 0.88;
+      bounceLight.color.setHex(0xe6f4ff);
+      bounceLight.intensity = 0.34;
     } else if (isHangar) {
       keyLight.color.setHex(0xffffff);
-      keyLight.intensity = 1.18;
-      fillLight.color.setHex(0x90b8e8);
-      fillLight.intensity = 0.48;
-      rimLight.color.setHex(0xffe49e);
+      keyLight.intensity = 1.38;
+      fillLight.color.setHex(0xc4dfff);
+      fillLight.intensity = 0.74;
+      rimLight.color.setHex(0xffe6ad);
+      rimLight.intensity = 0.94;
+      bounceLight.color.setHex(0xdcebff);
+      bounceLight.intensity = 0.32;
+    } else if (effectiveTheme === 'golden_waterfall' || effectiveTheme === 'verdant_shrine') {
+      keyLight.color.setHex(0xfff0d4);
+      keyLight.intensity = 1.56;
+      fillLight.color.setHex(0xcbe0f7);
+      fillLight.intensity = 0.84;
+      rimLight.color.setHex(0xffcb78);
       rimLight.intensity = 0.92;
-      bounceLight.intensity = 0.24;
-    } else if (effectiveTheme === 'golden_waterfall') {
-      keyLight.color.setHex(0xffe4b5);
-      keyLight.intensity = 1.24;
-      fillLight.color.setHex(0x93bce8);
-      fillLight.intensity = 0.44;
-      rimLight.color.setHex(0xffb454);
-      rimLight.intensity = 0.88;
-      bounceLight.color.setHex(0xffc982);
-      bounceLight.intensity = 0.22;
+      bounceLight.color.setHex(0xffe2b5);
+      bounceLight.intensity = 0.38;
     } else if (effectiveTheme === 'twilight_citadel') {
-      keyLight.color.setHex(0xd8e4ff);
-      keyLight.intensity = 1.16;
-      fillLight.color.setHex(0x6f99e0);
-      fillLight.intensity = 0.48;
-      rimLight.color.setHex(0xff5270);
-      rimLight.intensity = 1.02;
-      bounceLight.color.setHex(0xff9e8f);
-      bounceLight.intensity = 0.24;
-    } else if (effectiveTheme === 'verdant_shrine') {
-      keyLight.color.setHex(0xe8f5ee);
-      keyLight.intensity = 1.18;
-      fillLight.color.setHex(0x8bc4db);
-      fillLight.intensity = 0.48;
-      rimLight.color.setHex(0x90e864);
-      rimLight.intensity = 0.86;
-      bounceLight.color.setHex(0x9ee088);
-      bounceLight.intensity = 0.22;
+      keyLight.color.setHex(0xfff2db);
+      keyLight.intensity = 1.54;
+      fillLight.color.setHex(0xc6e0fa);
+      fillLight.intensity = 0.86;
+      rimLight.color.setHex(0xffd28e);
+      rimLight.intensity = 0.90;
+      bounceLight.color.setHex(0xffe4bc);
+      bounceLight.intensity = 0.38;
+    } else if (effectiveTheme === 'alpine_station') {
+      // Bright sunlit mountain fortress daylight key + clean cool sky fill so face, skin, clothes, car & pet read razor-sharp
+      keyLight.color.setHex(0xfff6e8);
+      keyLight.intensity = 1.60;
+      fillLight.color.setHex(0xcce2fb);
+      fillLight.intensity = 0.90;
+      rimLight.color.setHex(0xffdc9c);
+      rimLight.intensity = 0.92;
+      bounceLight.color.setHex(0xe4effc);
+      bounceLight.intensity = 0.40;
     } else {
-      keyLight.color.setHex(0xfff0d6);
-      keyLight.intensity = 1.18;
-      fillLight.color.setHex(0xa8c8eb);
-      fillLight.intensity = 0.48;
-      rimLight.color.setHex(0xffd896);
-      rimLight.intensity = 0.72;
-      bounceLight.color.setHex(0xffe4b8);
-      bounceLight.intensity = 0.22;
+      keyLight.color.setHex(0xfff5e2);
+      keyLight.intensity = 1.54;
+      fillLight.color.setHex(0xc8dff8);
+      fillLight.intensity = 0.84;
+      rimLight.color.setHex(0xffdfa8);
+      rimLight.intensity = 0.86;
+      bounceLight.color.setHex(0xffebd0);
+      bounceLight.intensity = 0.36;
     }
   };
 

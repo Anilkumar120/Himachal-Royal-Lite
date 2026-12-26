@@ -5,9 +5,6 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getApp as getAdminApp, getApps as getAdminApps, initializeApp as initAdminApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
-import { createServer as createViteServer } from 'vite';
 import {
   ALL_SKIN_CATALOG,
   CLASSIC_CRATE_COST,
@@ -165,6 +162,103 @@ function getFirebaseProjectId(): string | null {
   }
 }
 
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && cachedFirebaseCerts.expiresAt > now) {
+    return cachedFirebaseCerts.certs;
+  }
+  const resp = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(5000) });
+  if (!resp.ok) {
+    throw new Error('Failed to fetch Firebase signing certificates.');
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Math.min(86400, Number(maxAgeMatch[1]))) : 3600;
+  cachedFirebaseCerts = { certs, expiresAt: now + maxAgeSec * 1000 };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const parsed: unknown = JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid JWT JSON segment.');
+  }
+  return parsed as T;
+}
+
+async function verifyFirebaseIdToken(
+  idToken: string,
+  projectId: string
+): Promise<{ uid: string; email?: string; name?: string }> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    throw new Error('Malformed Firebase ID token.');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: unknown; kid?: unknown }>(headerB64);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Unsupported Firebase token header.');
+  }
+  let certs = await getFirebasePublicCerts();
+  let certPem = certs[header.kid];
+  if (typeof certPem !== 'string') {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (typeof certPem !== 'string' || !certPem.includes('BEGIN CERTIFICATE')) {
+    throw new Error('Unknown Firebase signing key.');
+  }
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = Buffer.from(signatureB64, 'base64url');
+  if (!verifier.verify(certPem, sigBuf)) {
+    throw new Error('Invalid Firebase token signature.');
+  }
+  const payload = decodeBase64UrlJson<{
+    aud?: unknown;
+    iss?: unknown;
+    sub?: unknown;
+    exp?: unknown;
+    iat?: unknown;
+    auth_time?: unknown;
+    email?: unknown;
+    name?: unknown;
+  }>(payloadB64);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== projectId) {
+    throw new Error('Invalid Firebase token audience.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new Error('Invalid Firebase token issuer.');
+  }
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec) {
+    throw new Error('Expired Firebase token.');
+  }
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSec + 300) {
+    throw new Error('Invalid Firebase token issued-at time.');
+  }
+  if (
+    payload.auth_time !== undefined &&
+    (typeof payload.auth_time !== 'number' || !Number.isFinite(payload.auth_time) || payload.auth_time > nowSec + 300)
+  ) {
+    throw new Error('Invalid Firebase token auth time.');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('Invalid Firebase token subject.');
+  }
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    name: typeof payload.name === 'string' ? payload.name : undefined,
+  };
+}
+
 function getBearerUser(req: Request) {
   const auth = req.headers.authorization;
   if (!auth || !auth.startsWith('Bearer ')) return null;
@@ -280,8 +374,7 @@ async function startServer() {
       return;
     }
     try {
-      const adminApp = getAdminApps().length ? getAdminApp() : initAdminApp({ projectId });
-      const decoded = await getAdminAuth(adminApp).verifyIdToken(idToken);
+      const decoded = await verifyFirebaseIdToken(idToken, projectId);
       const safeUid = decoded.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28);
       const fallbackName =
         typeof decoded.email === 'string' && decoded.email.includes('@')
@@ -868,6 +961,7 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {

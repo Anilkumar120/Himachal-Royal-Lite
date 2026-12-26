@@ -165,6 +165,8 @@ const INITIAL_HUD: HudSnapshot = {
   molotovCount: 0,
   activeEmote: null,
   reloading: false,
+  fireMode: 'auto',
+  canSwitchFireMode: true,
   scoped: false,
   peekLean: 0,
   knocked: false,
@@ -319,7 +321,7 @@ export default function App() {
     normalizeEquippedSkins(user?.equippedSkins)
   );
   const [equippedVehicleSkins, setEquippedVehicleSkins] = useState<Record<string, string>>(() => {
-    const base: Record<string, string> = { coupe_rb: 'veh_azure_roadster' };
+    const base: Record<string, string> = { coupe_rb: 'veh_silver_spyder' };
     if (user?.equippedVehicleSkins && Object.keys(user.equippedVehicleSkins).length > 0) {
       return { ...base, ...user.equippedVehicleSkins };
     }
@@ -1533,7 +1535,7 @@ export default function App() {
         engine.resetMovementInputs(true);
         setScreenMode('playing');
         setMatchLoadingConfig(null);
-      }, 4500);
+      }, 2800);
 
       ws.onopen = () => {
         ws.send(
@@ -2990,6 +2992,7 @@ export default function App() {
             onToggleCrouch={() => engineRef.current?.toggleCrouch()}
             onToggleProne={() => engineRef.current?.toggleProne()}
             onReload={() => engineRef.current?.triggerReload()}
+            onCycleFireMode={() => engineRef.current?.cycleFireMode()}
             onMedkit={() => engineRef.current?.triggerMedkit()}
             onUseConsumable={(kind) => engineRef.current?.useConsumable(kind)}
             onThrowGrenade={(kind) => engineRef.current?.throwGrenade(kind)}

@@ -2230,6 +2230,7 @@ export interface VehicleSkinItem {
 
 export const VEHICLE_SKIN_CATALOG: VehicleSkinItem[] = [
   { id: 'veh_factory', name: 'Factory Matte Paint', rarity: 'Common', primaryHex: 0x0, accentHex: 0x0, cssColor: '#64748b', metalness: 0.35, roughness: 0.45, clearcoat: 0.45, unlockSource: 'starter', preferredVehicleKind: 'thar' },
+  { id: 'veh_silver_spyder', name: 'Platinum Spyder 918 Silver', rarity: 'Mythic', primaryHex: 0xcbd4df, accentHex: 0x181c24, cssColor: '#cbd5e1', metalness: 0.88, roughness: 0.13, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'coupe_rb' },
   { id: 'veh_azure_roadster', name: 'Sapphire Metallic Roadster', rarity: 'Mythic', primaryHex: 0x165a9c, accentHex: 0x1e293b, cssColor: '#1d69b4', metalness: 0.84, roughness: 0.14, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'coupe_rb' },
   { id: 'veh_pearl_ev', name: 'Aero Pearl EV SUV', rarity: 'Mythic', primaryHex: 0xdce2ea, accentHex: 0x1e293b, cssColor: '#cbd5e1', metalness: 0.68, roughness: 0.18, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'zima' },
   { id: 'veh_legacy_mirado', name: 'Graphite Legacy Mirado', rarity: 'Epic', primaryHex: 0x2c333f, accentHex: 0xcbd5e1, cssColor: '#334155', metalness: 0.82, roughness: 0.16, clearcoat: 1.0, unlockSource: 'starter', preferredVehicleKind: 'mirado_open' },
@@ -2776,8 +2777,8 @@ export const DEFAULT_EQUIPPED_SKINS: EquippedSkins = {
   outfit: 'outfit_ranger',
   pants: 'pants_cargo',
   parachute: 'chute_snow_peak',
-  vehicle: 'veh_azure_roadster',
-  xsuit: 'xsuit_pharaoh',
+  vehicle: 'veh_silver_spyder',
+  xsuit: 'xsuit_none',
   plane: 'plane_hercules',
   throwable: 'throw_golden_melody',
 };

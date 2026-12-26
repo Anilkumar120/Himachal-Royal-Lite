@@ -14,6 +14,21 @@ import {
   type WeaponId,
 } from '../shared/types.ts';
 import { WeaponSilhouette } from './WeaponSilhouette.tsx';
+import { getArchetypeFaceKey, type FaceArchetypeKey } from '../game/faceTextures.ts';
+import faceCarloUrl from '../assets/images/face_carlo_1797595052826.jpg';
+import faceAndyUrl from '../assets/images/face_andy_1797595053682.jpg';
+import faceSaraUrl from '../assets/images/face_sara_1797595083066.jpg';
+import faceEmiliaUrl from '../assets/images/face_emilia_1797595085439.jpg';
+import faceVerdantUrl from '../assets/images/face_verdant_1797595084856.jpg';
+
+const ARCHETYPE_PORTRAIT_URLS: Record<FaceArchetypeKey, string> = {
+  victor: '/assets/aistudio/media_eae512c290d29fd1e772bea035957c1d_eae512c2.jpg',
+  carlo: faceCarloUrl,
+  andy: faceAndyUrl,
+  sara: faceSaraUrl,
+  emilia: faceEmiliaUrl,
+  verdant: faceVerdantUrl,
+};
 
 function hexCss(hex?: number, fallback = '#64748b'): string {
   if (typeof hex !== 'number' || !Number.isFinite(hex)) return fallback;
@@ -259,6 +274,19 @@ export const CreaturePortraitIcon: React.FC<CreaturePortraitIconProps> = ({
     return (
       <div className={`relative overflow-hidden rounded-lg border border-amber-400/60 bg-slate-900 ${className}`}>
         <img src={faceDataUrl} alt={spec.name} className="h-full w-full object-cover" />
+      </div>
+    );
+  }
+
+  const portraitUrl = ARCHETYPE_PORTRAIT_URLS[getArchetypeFaceKey(spec.id)];
+  if (portraitUrl) {
+    return (
+      <div className={`relative overflow-hidden rounded-lg border border-amber-400/60 bg-slate-900 ${className}`}>
+        <img
+          src={portraitUrl}
+          alt={spec.name}
+          className="h-full w-full object-cover object-top"
+        />
       </div>
     );
   }

@@ -165,6 +165,8 @@ import {
   type RewardVisualSpec,
 } from './rewardPreview3d.ts';
 
+export type FireMode = 'auto' | 'single' | 'burst';
+
 export interface HudSnapshot {
   mapName: 'Himachal Pradesh';
   modeVariant: GameModeVariant;
@@ -228,6 +230,8 @@ export interface HudSnapshot {
   molotovCount: number;
   activeEmote: EmoteId | null;
   reloading: boolean;
+  fireMode: FireMode;
+  canSwitchFireMode: boolean;
   scoped: boolean;
   peekLean: number;
   knocked: boolean;
@@ -486,9 +490,7 @@ const _rayOrig = new THREE.Vector3();
 const _lobbyRaycaster = new THREE.Raycaster();
 const _lobbyPointerNdc = new THREE.Vector2();
 const _dayFog = new THREE.Color();
-const _nightFog = new THREE.Color();
 const _daySunCol = new THREE.Color();
-const _nightMoonCol = new THREE.Color(0x9ec0ff);
 const _dayHemiSky = new THREE.Color();
 const _nightHemiSky = new THREE.Color(0x2d4878);
 const _dayHemiGround = new THREE.Color(0x3f3829);
@@ -695,12 +697,11 @@ export class GameEngine {
   private skyWindLines: THREE.LineSegments | null = null;
   private skyWindPositions!: Float32Array;
   private liveWeather: LiveWeatherState = buildFallbackWeather('Shimla');
-  private nightMixCur = this.liveWeather.isNight ? 1 : 0;
+  private nightMixCur = 0;
   private overcastCur = 0;
-  private fogDensityCur = 0.00095;
-  private fogColorCur = new THREE.Color(this.liveWeather.isNight ? 0x0b1526 : 0xb8cad8);
+  private fogDensityCur = 0.00082;
+  private fogColorCur = new THREE.Color(0xc4ddf0);
   private lightningFlash = 0;
-  private nextLightningSec = 8;
   private weatherClockAccum = 0;
   private skyDirVec = new THREE.Vector3(0.45, 0.72, 0.45).normalize();
 
@@ -722,7 +723,7 @@ export class GameEngine {
   private lastViewOffsetKey = '';
   private lobbyParkedVehicleRig: VehicleRig | null = null;
   private lobbyParkedVehicleKind: VehicleKind = 'coupe_rb';
-  private lobbyParkedVehicleSkin = 'veh_azure_roadster';
+  private lobbyParkedVehicleSkin = 'veh_silver_spyder';
   private lobbyXSuitVfx: XSuitStageVfxRig | null = null;
   private lobbyXSuitVfxKey = '';
   private lobbyXSuitVfxBurstUntil = 0;
@@ -844,6 +845,7 @@ export class GameEngine {
   private zeroZoneTimerSec = 0;
   private lastAliveCountTrack = 100;
   private lastElimElapsedSec = 0;
+  private matchEndDispatched = false;
   private botAiTick = 0;
   private radarSyncAccum = 0;
   private hudSyncAccum = 0;
@@ -993,7 +995,7 @@ export class GameEngine {
   private hasExtMag = false;
   private attachments: EquippedAttachments = { ...DEFAULT_EQUIPPED_ATTACHMENTS };
   private availableAttachments = new Set<AttachmentId>(['red_dot']);
-  private equippedVehicleSkins: Record<string, string> = { coupe_rb: 'veh_azure_roadster' };
+  private equippedVehicleSkins: Record<string, string> = { coupe_rb: 'veh_silver_spyder' };
   private jerryCans = 0;
   private repairKits = 0;
   private fragCount = 0;
@@ -1064,6 +1066,9 @@ export class GameEngine {
 
   private reloadTimerMs = 0;
   private fireCooldownMs = 0;
+  private weaponFireModes = new Map<WeaponId, FireMode>();
+  private triggerReleasedSinceShot = true;
+  private burstShotsRemaining = 0;
   private scoped = false;
   private hitmarkerState: 'none' | 'body' | 'head' = 'none';
   private hitmarkerTimer = 0;
@@ -1088,6 +1093,7 @@ export class GameEngine {
     t: number;
     dur: number;
   } | null = null;
+  private windowPushAccum = 0;
 
   // 100-Player 10-Min 4-Zone State + Air Drops + Red Zone + Spatial Radar
   private zoneStage: 1 | 2 | 3 | 4 = 1;
@@ -1202,10 +1208,10 @@ export class GameEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const initialMist = 0xb8cad8;
+    const initialMist = 0xc4ddf0;
     const mistColor = new THREE.Color(initialMist);
     this.fogColorCur.copy(mistColor);
-    this.fogDensityCur = isCompactGpu ? 0.00145 : 0.00095;
+    this.fogDensityCur = isCompactGpu ? 0.00105 : 0.00082;
     this.scene.background = mistColor;
     this.scene.fog = new THREE.FogExp2(initialMist, this.fogDensityCur);
 
@@ -1589,10 +1595,10 @@ export class GameEngine {
 
     const sunsetRimLight = new THREE.PointLight(0xfbbf24, 1.15, 11, 1.5);
     sunsetRimLight.position.set(1.6, 2.3, 2.4);
-    const frontKeyLight = new THREE.PointLight(0xfff4e6, 1.38, 12, 1.4);
-    frontKeyLight.position.set(-1.55, 2.42, -2.95);
-    const sideFillLight = new THREE.PointLight(0xf1ece4, 0.72, 11, 1.5);
-    sideFillLight.position.set(2.05, 1.85, -2.45);
+    const frontKeyLight = new THREE.PointLight(0xfff6ea, 10.5, 14, 1.2);
+    frontKeyLight.position.set(-1.55, 2.38, -2.95);
+    const sideFillLight = new THREE.PointLight(0xdbeafe, 6.2, 14, 1.2);
+    sideFillLight.position.set(2.05, 1.92, -2.45);
     pedGroup.add(roadPad, roadInner, innerHubPad, goldEdge, innerEdge, auraRing, auraOrbs, sunsetRimLight, frontKeyLight, sideFillLight);
 
     // Scenic Himachal Mountain Base Camp around showcase overlook (angled flanks & backdrop, clear of camera)
@@ -1998,78 +2004,24 @@ export class GameEngine {
       this.liveWeather = refreshWeatherClock(this.liveWeather);
     }
 
-    const w = this.liveWeather;
-    const isNight = false;
-    const isStorm = w.condition === 'storm';
-    const isRain = w.condition === 'rain' || isStorm;
-    const isCloudy = w.condition === 'cloudy' || w.condition === 'snow' || isRain;
-    const isFog = w.condition === 'fog';
-
-    // Always bright crisp daylight on every player's screen so enemies remain clearly visible
-    const targetNight = 0.0;
-    const targetOvercast = isStorm ? 0.55 : isRain ? 0.48 : w.condition === 'snow' ? 0.42 : isCloudy ? 0.34 : isFog ? 0.28 : 0.0;
-    const hourF = THREE.MathUtils.clamp(w.istHour + w.istMinute / 60, 10, 15.2);
-    const targetTwilight = 0.0;
-
+    // Strictly locked crisp sunny mountain daylight across lobby and match (no night, no gloomy storms, no lightning flashes)
     this.nightMixCur = 0.0;
-    this.overcastCur = THREE.MathUtils.damp(this.overcastCur, targetOvercast, 1.8, dt);
+    this.overcastCur = 0.0;
+    this.lightningFlash = 0.0;
 
-    if (isStorm) {
-      this.nextLightningSec -= dt;
-      if (this.nextLightningSec <= 0) {
-        this.lightningFlash = 1.0;
-        this.nextLightningSec = 6 + Math.random() * 11;
-        gameAudio.playThunder(0.7);
-      }
-    }
-    this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
-
-    // Sun / Moon trajectory from real IST clock
-    let elev = 0.82;
-    let az = 0.65;
-    if (isNight) {
-      const nHours = hourF >= 19 ? hourF - 19 : hourF + 5;
-      const np = THREE.MathUtils.clamp(nHours / 12, 0.03, 0.97);
-      elev = Math.sin(np * Math.PI) * 0.78 + 0.28;
-      az = (np - 0.5) * 2.1;
-    } else {
-      const dp = THREE.MathUtils.clamp((hourF - 7) / 12, 0.03, 0.97);
-      elev = Math.sin(dp * Math.PI) * 1.1 + 0.18;
-      az = (dp - 0.5) * 2.3;
-    }
+    // Steady high late-morning sun angle for sharp human silhouettes & clear enemy visibility
+    const elev = 0.96;
+    const az = 0.52;
     this.skyDirVec
       .set(Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev))
       .normalize();
 
-    // Target Fog Color & Density (zero allocations per frame)
     const isLite = this.settings.quality === 'lite' || this.isSoftwareGl;
-    _dayFog.setHex(
-      isStorm ? 0x556474 : isRain ? 0x6d7f91 : isFog ? 0xb6c4d0 : isCloudy ? 0xa2b6c8 : 0xc4ddf0
-    );
-    _nightFog.setHex(isRain ? 0x08101d : isFog ? 0x132033 : 0x0d1b32);
-    _dayFog.lerp(_nightFog, this.nightMixCur);
-    this.fogColorCur.lerp(_dayFog, Math.min(1, dt * 2.2));
+    _dayFog.setHex(0xc4ddf0);
+    this.fogColorCur.copy(_dayFog);
 
-    const targetDensity = isFog
-      ? isLite
-        ? 0.0042
-        : 0.0038
-      : isRain
-      ? isLite
-        ? 0.0024
-        : 0.0021
-      : isCloudy
-      ? isLite
-        ? 0.00145
-        : 0.0012
-      : isNight
-      ? isLite
-        ? 0.00125
-        : 0.001
-      : isLite
-      ? 0.00105
-      : 0.00078;
-    this.fogDensityCur = THREE.MathUtils.damp(this.fogDensityCur, targetDensity, 2.0, dt);
+    const targetDensity = isLite ? 0.00102 : 0.00076;
+    this.fogDensityCur = THREE.MathUtils.damp(this.fogDensityCur, targetDensity, 4.0, dt);
 
     const opaqueLobby =
       this.mode === 'title' &&
@@ -2080,18 +2032,18 @@ export class GameEngine {
       if (this.scene.fog instanceof THREE.FogExp2) {
         this.scene.fog.density = 0.00002;
       }
-      this.sunLight.color.setHex(0xfff1d8);
-      this.sunLight.intensity = 0.24;
-      this.hemiLight.color.setHex(0xdbeafe);
-      this.hemiLight.groundColor.setHex(0x4a3828);
-      this.hemiLight.intensity = 0.48;
-      this.scene.environmentIntensity = 0.92;
+      this.sunLight.color.setHex(0xfff6e8);
+      this.sunLight.intensity = 0.58;
+      this.hemiLight.color.setHex(0xe8f3ff);
+      this.hemiLight.groundColor.setHex(0x6b5c49);
+      this.hemiLight.intensity = 0.78;
+      this.scene.environmentIntensity = 1.0;
       const plateTex = this.lobbyEnv?.getBackdropTexture() ?? null;
       if (plateTex) {
         if (this.scene.background !== plateTex) {
           this.scene.background = plateTex;
         }
-        this.scene.backgroundIntensity = 1.04;
+        this.scene.backgroundIntensity = 1.06;
       } else if (!(this.scene.background instanceof THREE.Color)) {
         this.scene.background = this.fogColorCur.clone();
       }
@@ -2124,35 +2076,30 @@ export class GameEngine {
       this.scene.fog.density = this.fogDensityCur;
     }
 
-    // Light colors & intensities (keeping Night clearly visible for competitive gameplay)
-    _daySunCol.setHex(targetTwilight > 0.2 ? 0xffd09b : 0xfff0d6).lerp(_nightMoonCol, this.nightMixCur);
-    this.sunLight.color.lerp(_daySunCol, Math.min(1, dt * 2.5));
+    _daySunCol.setHex(0xfff6e4);
+    this.sunLight.color.copy(_daySunCol);
+    this.sunLight.intensity = 2.48;
 
-    const daySunInt = isStorm ? 1.55 : isRain ? 1.72 : isCloudy ? 1.92 : isFog ? 1.78 : 2.2;
-    const targetSunInt = daySunInt + this.lightningFlash * 0.8;
-    this.sunLight.intensity = THREE.MathUtils.damp(this.sunLight.intensity, targetSunInt, 4.0, dt);
-
-    _dayHemiSky.setHex(isRain ? 0xaec3d8 : isCloudy ? 0xbcd0e4 : 0xc0e2ff);
-    this.hemiLight.color.lerp(_dayHemiSky, Math.min(1, dt * 2.5));
-    _dayHemiGround.setHex(0x5a563e);
-    this.hemiLight.groundColor.lerp(_dayHemiGround, Math.min(1, dt * 2.5));
-    const targetHemiInt = (isRain ? 0.84 : 0.8) + this.lightningFlash * 0.25;
-    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemiInt, 4.0, dt);
+    _dayHemiSky.setHex(0xd4eeff);
+    this.hemiLight.color.copy(_dayHemiSky);
+    _dayHemiGround.setHex(0x837b5f);
+    this.hemiLight.groundColor.copy(_dayHemiGround);
+    this.hemiLight.intensity = 1.22;
 
     if (this.skyDomeMesh) {
       const u = (this.skyDomeMesh.material as THREE.ShaderMaterial).uniforms;
       u.uSunDir.value.copy(this.skyDirVec);
-      u.uNightMix.value = this.nightMixCur;
-      u.uOvercast.value = this.overcastCur;
-      u.uCloudCoverage.value = THREE.MathUtils.clamp(w.cloudCoverPct / 100, isCloudy ? 0.58 : 0.16, 0.98);
-      u.uTwilight.value = THREE.MathUtils.damp(u.uTwilight.value, targetTwilight, 1.8, dt);
-      u.uLightning.value = this.lightningFlash;
+      u.uNightMix.value = 0.0;
+      u.uOvercast.value = 0.0;
+      u.uCloudCoverage.value = 0.18;
+      u.uTwilight.value = 0.0;
+      u.uLightning.value = 0.0;
       if (this.distantMountainUniforms) {
         this.distantMountainUniforms.uSunDir.value.copy(this.skyDirVec);
         this.distantMountainUniforms.uFogColor.value.copy(this.fogColorCur);
-        this.distantMountainUniforms.uNightMix.value = this.nightMixCur;
-        this.distantMountainUniforms.uOvercast.value = this.overcastCur;
-        this.distantMountainUniforms.uTwilight.value = u.uTwilight.value;
+        this.distantMountainUniforms.uNightMix.value = 0.0;
+        this.distantMountainUniforms.uOvercast.value = 0.0;
+        this.distantMountainUniforms.uTwilight.value = 0.0;
       }
     }
   }
@@ -2624,9 +2571,9 @@ export class GameEngine {
     const colorfulDirectBoost = !needsComposer && inMatch && style === 'colorful' ? 1.07 : 1.0;
     this.renderer.toneMappingExposure = needsComposer
       ? tier === 'uhd' || tier === 'hdr'
-        ? 0.98
-        : 0.94
-      : (0.74 + bright * 0.22) * colorfulDirectBoost;
+        ? 1.04
+        : 1.00
+      : (0.84 + bright * 0.22) * colorfulDirectBoost;
 
     if (this.bloomPass) {
       this.bloomPass.enabled =
@@ -3292,7 +3239,9 @@ export class GameEngine {
     const pedY = (this.lobbyShowcaseGroup?.position.y ?? 14) + 0.095 + (usePlate ? 0.0 : 0.08);
     const pedZ = this.lobbyShowcaseGroup?.position.z ?? -14;
     this.lobbyGarageRig.root.position.set(pedX, pedY, pedZ);
-    this.lobbyGarageRig.root.rotation.y = Math.PI + this.lobbyYaw + 0.42;
+    this.lobbyYaw = 0.0;
+    this.lobbyYawTarget = 0.0;
+    this.lobbyGarageRig.root.rotation.y = Math.PI + 0.48;
     this.lobbyGarageRig.root.scale.setScalar(kind === 'monster_truck' ? 0.68 : kind === 'motorcycle' || kind === 'moto_sidecar' ? 1.02 : 0.86);
     this.lobbyGarageRig.root.visible = this.mode === 'title' && this.lobbyStage === 'lobby';
     this.syncLobbySceneState();
@@ -3703,7 +3652,7 @@ export class GameEngine {
     }
     if (vehicleSkins) {
       this.equippedVehicleSkins = { ...vehicleSkins };
-      if (this.lobbyGarageRig && this.lobbyGarageKind) {
+      if (this.lobbyGarageRig && this.lobbyGarageKind && !this.lobbyGarageRig.root.visible) {
         this.lobbyGarageRig.setSkin(this.equippedVehicleSkins[this.lobbyGarageKind] ?? DEFAULT_VEHICLE_SKIN);
       }
     }
@@ -3878,8 +3827,12 @@ export class GameEngine {
     this.clearLobbyViewOffset();
     if (this.lobbyInspectGroup) this.lobbyInspectGroup.visible = false;
     if (this.lobbyXSuitVfx) this.lobbyXSuitVfx.group.visible = false;
+    this.syncOpaqueLobbyWorldVisibility(false);
+    if (this.lobbyEnv) this.lobbyEnv.group.visible = false;
     if (this.skyDomeMesh) this.skyDomeMesh.visible = true;
     if (this.distantMountainMesh) this.distantMountainMesh.visible = true;
+    if (this.terrainMesh) this.terrainMesh.visible = true;
+    this.updateWeatherAtmosphere(10);
     this.localRig?.setLobbyPose(false);
     for (const slot of this.rigPool) {
       slot.rig.setLobbyPose(false);
@@ -3931,6 +3884,8 @@ export class GameEngine {
     this.mobileMoveZ = 0;
     this.mouseDownLeft = false;
     this.mobileFiring = false;
+    this.triggerReleasedSinceShot = true;
+    this.burstShotsRemaining = 0;
     this.dragLookActive = false;
     this.revivingHeld = false;
     this.cantedActive = false;
@@ -4153,6 +4108,7 @@ export class GameEngine {
     this.zeroZoneTimerSec = 0;
     this.lastAliveCountTrack = isTdm ? 8 : 100;
     this.lastElimElapsedSec = 0;
+    this.matchEndDispatched = false;
     this.botAiTick = 0;
     this.radarSyncAccum = 0;
     this.autoOpenedDoors.clear();
@@ -5058,6 +5014,11 @@ export class GameEngine {
     const prevShowcaseVis = this.lobbyShowcaseGroup?.visible ?? false;
     const prevPetVis = this.lobbyPetRig?.root.visible ?? false;
     const prevGarageVis = this.lobbyGarageRig?.root.visible ?? false;
+    const prevLobbyEnvVis = this.lobbyEnv?.group.visible ?? false;
+    const prevTerrainVis = this.terrainMesh?.visible ?? true;
+    const prevSkyVis = this.skyDomeMesh?.visible ?? true;
+    const prevMtnVis = this.distantMountainMesh?.visible ?? true;
+    const prevBg = this.scene.background;
     const prevSkyPos = this.skyDomeMesh ? this.skyDomeMesh.position.clone() : null;
     const prevRenderTarget = this.renderer.getRenderTarget();
 
@@ -5066,13 +5027,18 @@ export class GameEngine {
       onlyVariants && onlyVariants.length > 0
         ? onlyVariants
         : ['classic', 'tdm_warehouse', 'tdm_hangar', 'tdm_ruins', 'training'];
-    const weatherTag = `${this.liveWeather.isNight ? 'n' : 'd'}_${this.liveWeather.condition}`;
+    const weatherTag = 'd_clear';
 
     try {
       if (this.localRig) this.localRig.root.visible = false;
       if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = false;
       if (this.lobbyPetRig) this.lobbyPetRig.root.visible = false;
       if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = false;
+      if (this.lobbyEnv) this.lobbyEnv.group.visible = false;
+      if (this.terrainMesh) this.terrainMesh.visible = true;
+      if (this.skyDomeMesh) this.skyDomeMesh.visible = true;
+      if (this.distantMountainMesh) this.distantMountainMesh.visible = true;
+      this.scene.background = this.fogColorCur;
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -5180,6 +5146,11 @@ export class GameEngine {
       if (this.lobbyShowcaseGroup) this.lobbyShowcaseGroup.visible = prevShowcaseVis;
       if (this.lobbyPetRig) this.lobbyPetRig.root.visible = prevPetVis;
       if (this.lobbyGarageRig) this.lobbyGarageRig.root.visible = prevGarageVis;
+      if (this.lobbyEnv) this.lobbyEnv.group.visible = prevLobbyEnvVis;
+      if (this.terrainMesh) this.terrainMesh.visible = prevTerrainVis;
+      if (this.skyDomeMesh) this.skyDomeMesh.visible = prevSkyVis;
+      if (this.distantMountainMesh) this.distantMountainMesh.visible = prevMtnVis;
+      this.scene.background = prevBg;
       if (this.skyDomeMesh && prevSkyPos) this.skyDomeMesh.position.copy(prevSkyPos);
       if (!this.contextLost && !gl.isContextLost()) {
         this.renderer.setRenderTarget(prevRenderTarget);
@@ -6357,6 +6328,53 @@ export class GameEngine {
       return;
     }
     this.mobileFiring = firing;
+    if (!firing) {
+      this.triggerReleasedSinceShot = true;
+    }
+  }
+
+  public getWeaponFireModes(weaponId: WeaponId): FireMode[] {
+    const spec = WEAPON_SPECS[weaponId];
+    if (!spec) return ['auto'];
+    if (
+      isSniperCategory(spec.category) ||
+      isShotgunCategory(spec.category) ||
+      spec.category === 'DMR' ||
+      spec.category === 'Pistol' ||
+      spec.category === 'Melee'
+    ) {
+      return ['single'];
+    }
+    if (spec.category === 'LMG') {
+      return ['auto', 'single'];
+    }
+    if (spec.fireMode === 'burst') {
+      return ['burst', 'single', 'auto'];
+    }
+    return ['auto', 'burst', 'single'];
+  }
+
+  public getActiveFireMode(weaponId: WeaponId = this.weapon): FireMode {
+    const modes = this.getWeaponFireModes(weaponId);
+    const saved = this.weaponFireModes.get(weaponId);
+    if (saved && modes.includes(saved)) return saved;
+    const def = WEAPON_SPECS[weaponId]?.fireMode;
+    if (def === 'burst' && modes.includes('burst')) return 'burst';
+    if ((def === 'single' || def === 'bolt') && modes.includes('single')) return 'single';
+    return modes[0];
+  }
+
+  public cycleFireMode(): void {
+    const armed = this.getArmedWeapon();
+    if (!armed || armed === 'knife') return;
+    const modes = this.getWeaponFireModes(armed);
+    if (modes.length <= 1) return;
+    const current = this.getActiveFireMode(armed);
+    const next = modes[(modes.indexOf(current) + 1) % modes.length];
+    this.weaponFireModes.set(armed, next);
+    this.burstShotsRemaining = 0;
+    gameAudio.playUiClick();
+    this.emitHudNow();
   }
 
   public setPerspective(next: 'tpp' | 'fpp'): void {
@@ -6543,6 +6561,7 @@ export class GameEngine {
     }
     this.activeSlot = slot;
     this.weapon = slotWep;
+    this.burstShotsRemaining = 0;
     this.localRig.setUnarmed(false);
     this.localRig.setWeaponVisual(slotWep, this.attachments);
     this.reloadTimerMs = 0;
@@ -6950,6 +6969,7 @@ export class GameEngine {
     const spec = WEAPON_SPECS[armed];
     if (this.mags[armed] >= this.getEffectiveMagSize(armed)) return;
     this.reloadTimerMs = spec.reloadMs;
+    this.burstShotsRemaining = 0;
     gameAudio.playReload();
   }
 
@@ -7137,9 +7157,7 @@ export class GameEngine {
       this.pz = nearby.z;
       this.yaw = nearby.yaw + Math.PI;
       this.localRig.root.visible = false;
-      if (this.liveWeather.isNight) {
-        nearby.headlightsOn = true;
-      }
+      // Daylight-only world: leave headlights toggled manually
       const equippedSkin =
         this.equippedVehicleSkins[nearby.kind] ??
         (nearby.kind === 'uaz' ? this.equippedVehicleSkins['uaz_closed'] : undefined) ??
@@ -7659,22 +7677,48 @@ export class GameEngine {
 
     const spec = WEAPON_SPECS[armed];
     if (this.mags[armed] <= 0) {
+      this.burstShotsRemaining = 0;
       if (this.settings.advanced.autoReload) {
         this.triggerReload();
       }
       return;
     }
 
+    const activeFireMode = this.getActiveFireMode(armed);
+    if (activeFireMode === 'single') {
+      if (!this.triggerReleasedSinceShot) return;
+      this.triggerReleasedSinceShot = false;
+      this.burstShotsRemaining = 0;
+    } else if (activeFireMode === 'burst') {
+      if (this.burstShotsRemaining > 0) {
+        this.burstShotsRemaining -= 1;
+      } else {
+        if (!this.triggerReleasedSinceShot) return;
+        this.triggerReleasedSinceShot = false;
+        this.burstShotsRemaining = Math.min(2, Math.max(0, this.mags[armed] - 1));
+      }
+    } else {
+      this.burstShotsRemaining = 0;
+    }
+
     this.mags[armed] -= 1;
-    this.fireCooldownMs = spec.fireRateMs;
-    const recoilMult = this.hasComp ? 0.62 : 1.0;
+    if (this.mags[armed] <= 0) this.burstShotsRemaining = 0;
+    this.fireCooldownMs =
+      activeFireMode === 'burst'
+        ? Math.round(spec.fireRateMs * 0.86)
+        : spec.fireRateMs;
+    const modeRecoilMult =
+      activeFireMode === 'single' ? 0.78 : activeFireMode === 'burst' ? 0.85 : 1.0;
+    const recoilMult = (this.hasComp ? 0.62 : 1.0) * modeRecoilMult;
     const postureMult = this.posture === 'prone' ? 0.48 : this.posture === 'crouch' ? 0.72 : 1.0;
     this.cameraShake = Math.max(
       this.cameraShake,
       (isSniperCategory(spec.category) ? 0.36 : isShotgunCategory(spec.category) ? 0.28 : 0.1) * recoilMult * postureMult
     );
     this.muzzleTimer = 0.05;
-    const kick = isSniperCategory(spec.category) ? 0.08 : isShotgunCategory(spec.category) ? 0.065 : 0.032;
+    const kick =
+      (isSniperCategory(spec.category) ? 0.08 : isShotgunCategory(spec.category) ? 0.065 : 0.032) *
+      modeRecoilMult;
     gsap.fromTo(
       this.weaponSpringState,
       { recoilZ: -kick, recoilPitch: -kick * 2.4 },
@@ -7793,11 +7837,14 @@ export class GameEngine {
 
       for (const a of enemyList) {
         if (!a.alive || a.inPlane || a.inVehicleId || a.teamId === this.localTeamId) continue;
-        const visSlot = this.rigPool.find((s) => s.assignedActorId === a.id);
-        const visX = visSlot ? visSlot.curX : a.x;
-        const visY = visSlot ? visSlot.curY : a.y;
-        const visZ = visSlot ? visSlot.curZ : a.z;
-        const hasVisDelta = Math.hypot(visX - a.x, visY - a.y, visZ - a.z) > 0.06;
+        const visSlot = this._rigByActorId.get(a.id);
+        const visX = visSlot && Number.isFinite(visSlot.curX) ? visSlot.curX : a.x;
+        const visY = visSlot && Number.isFinite(visSlot.curY) ? visSlot.curY : a.y;
+        const visZ = visSlot && Number.isFinite(visSlot.curZ) ? visSlot.curZ : a.z;
+        const authX = Number.isFinite(a.x) ? a.x : visX;
+        const authY = Number.isFinite(a.y) ? a.y : visY;
+        const authZ = Number.isFinite(a.z) ? a.z : visZ;
+        const hasVisDelta = Math.hypot(visX - authX, visY - authY, visZ - authZ) > 0.06;
 
         const sphereHeights: Array<{ h: number; isHead: boolean }> =
           a.knocked || a.posture === 'prone'
@@ -7820,31 +7867,27 @@ export class GameEngine {
 
         const posCount = hasVisDelta ? 2 : 1;
         for (let pi = 0; pi < posCount; pi++) {
-          const tx = pi === 0 ? visX : a.x;
-          const ty = pi === 0 ? visY : a.y;
-          const tz = pi === 0 ? visZ : a.z;
+          const tx = pi === 0 ? visX : authX;
+          const ty = pi === 0 ? visY : authY;
+          const tz = pi === 0 ? visZ : authZ;
           for (const sh of sphereHeights) {
             _v3.set(tx, ty + sh.h, tz);
             const toTarget = _v1.copy(_v3).sub(_rayOrig);
             const proj = toTarget.dot(_rayDir);
-            if (proj < targetMinT || proj > hitDist + 0.35) continue;
+            if (proj < targetMinT || proj > hitDist + 0.55) continue;
             const closestSq = toTarget.lengthSq() - proj * proj;
             const maxSq = sh.isHead ? headConeSq : bodyConeSq;
             if (closestSq < maxSq) {
               const candX = _rayOrig.x + _rayDir.x * proj;
               const candY = _rayOrig.y + _rayDir.y * proj;
               const candZ = _rayOrig.z + _rayDir.z * proj;
+              const headOff = a.knocked || a.posture === 'prone' ? 0.6 : 1.66;
               const hasEyeLos =
                 this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, tx, ty + sh.h, tz) ||
                 this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, candX, candY, candZ) ||
-                this.hasLineOfSight(
-                  playerEyeX,
-                  playerEyeY,
-                  playerEyeZ,
-                  tx,
-                  ty + (a.knocked || a.posture === 'prone' ? 0.6 : 1.66),
-                  tz
-                );
+                this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, tx, ty + headOff, tz) ||
+                (hasVisDelta &&
+                  this.hasLineOfSight(playerEyeX, playerEyeY, playerEyeZ, authX, authY + sh.h, authZ));
               if (!hasEyeLos) {
                 continue;
               }
@@ -8040,7 +8083,7 @@ export class GameEngine {
     attackerBot?: LocalBotState
   ): void {
     if (!bot.alive) return;
-    const dealt = Math.max(1, Math.round(dmg));
+    const dealt = Number.isFinite(dmg) ? Math.max(1, Math.round(dmg)) : 12;
     bot.lastAttackerWeapon = weaponName;
     bot.lastAttackerIsPlayer = byLocalPlayer;
     bot.lastAttackerBot = attackerBot;
@@ -8049,7 +8092,11 @@ export class GameEngine {
     } else if (attackerBot) {
       attackerBot.damageDealt = (attackerBot.damageDealt ?? 0) + dealt;
     }
-    this.spawnBloodSplatter(bot.x, bot.y + (bot.knocked ? 0.55 : 1.1), bot.z, 8);
+    if (Number.isFinite(bot.x) && Number.isFinite(bot.y) && Number.isFinite(bot.z)) {
+      this.spawnBloodSplatter(bot.x, bot.y + (bot.knocked ? 0.55 : 1.1), bot.z, 8);
+    }
+    if (!Number.isFinite(bot.hp)) bot.hp = 0;
+    if (!Number.isFinite(bot.bleedHp)) bot.bleedHp = 0;
     if (bot.knocked) {
       bot.bleedHp = Math.max(0, bot.bleedHp - dealt);
       if (bot.bleedHp <= 0) {
@@ -8570,13 +8617,24 @@ export class GameEngine {
       this.aliveCount = this.offlineBots.filter((b) => b.alive).length + (this.alive ? 1 : 0);
       return;
     }
-    if (this.mode !== 'playing') return;
+    if (this.mode !== 'playing' || this.matchEndDispatched) return;
     const livingBots = this.offlineBots.filter((b) => b.alive);
     this.aliveCount = livingBots.length + (this.alive ? 1 : 0);
     const livingTeams = new Set(livingBots.map((b) => b.teamId));
     if (this.alive) livingTeams.add(this.localTeamId);
 
+    // Ensure local player cannot remain knocked forever when no standing teammate is alive
+    if (this.alive && this.knocked) {
+      const hasStandingMate = livingBots.some((m) => !m.knocked && m.teamId === this.localTeamId);
+      if (!hasStandingMate) {
+        this.alive = false;
+        this.knocked = false;
+        this.hp = 0;
+      }
+    }
+
     if (this.alive && livingTeams.size <= 1) {
+      this.matchEndDispatched = true;
       this.mode = 'ended';
       const res = this.buildMatchEndResult(true, 1, this.localName, false);
       try {
@@ -8589,6 +8647,7 @@ export class GameEngine {
     }
 
     if (!this.alive) {
+      this.matchEndDispatched = true;
       this.mode = 'ended';
       const survivor = livingBots[0];
       const placement = Math.max(2, this.aliveCount + 1);
@@ -8598,22 +8657,40 @@ export class GameEngine {
       return;
     }
 
-    // Hard Sudden-Death Finale Guarantee: resolve cleanly after 0m final storm (14s) or max duration (852s)
-    if (this.suddenDeathTimerSec >= 12 || this.zeroZoneTimerSec >= 14) {
+    // Hard Sudden-Death Finale Guarantee: resolve cleanly if 0m storm, max duration, or stalled top-8 endgame
+    const noElimSec = Math.max(0, this.matchElapsedSec - this.lastElimElapsedSec);
+    const stalledFinale =
+      this.matchPhase === 'plane' &&
+      this.matchElapsedSec >= PLANE_SEC + 30 &&
+      this.aliveCount <= 8 &&
+      this.zoneRadius <= 2.5 &&
+      noElimSec >= 30;
+    if (this.suddenDeathTimerSec >= 10 || this.zeroZoneTimerSec >= 10 || stalledFinale) {
       const candidates = livingBots.map((b) => ({
         teamId: b.teamId,
         name: b.name,
-        score: (b.knocked ? 0 : 1000) + b.hp * 2 + b.kills * 120 - Math.hypot(b.x - this.zoneX, b.z - this.zoneZ),
+        score:
+          (b.knocked ? 0 : 1000) +
+          (Number.isFinite(b.hp) ? b.hp : 0) * 2 +
+          b.kills * 120 -
+          (Number.isFinite(b.x) && Number.isFinite(b.z)
+            ? Math.hypot(b.x - this.zoneX, b.z - this.zoneZ)
+            : 999),
       }));
       candidates.push({
         teamId: this.localTeamId,
         name: this.localName,
-        score: (this.knocked ? 0 : 1000) + this.hp * 2 + this.kills * 120 - Math.hypot(this.px - this.zoneX, this.pz - this.zoneZ),
+        score:
+          (this.knocked ? 0 : 1000) +
+          (Number.isFinite(this.hp) ? this.hp : 0) * 2 +
+          this.kills * 120 -
+          Math.hypot(this.px - this.zoneX, this.pz - this.zoneZ),
       });
       candidates.sort((a, b) => b.score - a.score);
       const best = candidates[0];
       const won = Boolean(!best || best.teamId === this.localTeamId);
       const placement = won ? 1 : Math.max(2, Math.min(this.aliveCount, livingTeams.size));
+      this.matchEndDispatched = true;
       this.mode = 'ended';
       const res = this.buildMatchEndResult(won, placement, best?.name ?? this.localName, false);
       if (won) {
@@ -9233,7 +9310,17 @@ export class GameEngine {
         const safeVis = this.resolveEntityCollisions(slot.curX, slot.curZ, slot.curY, 0.52);
         slot.curX = safeVis.x;
         slot.curZ = safeVis.z;
-        slot.curY = Math.max(slot.curY, this.walkSurfaceHeightAt(slot.curX, slot.curZ, slot.curY));
+        const surfY = this.walkSurfaceHeightAt(slot.curX, slot.curZ, actor.y);
+        slot.curY = Number.isFinite(surfY)
+          ? Math.abs(surfY - actor.y) < 1.6
+            ? THREE.MathUtils.damp(slot.curY, surfY, 16, dt)
+            : actor.y
+          : actor.y;
+      }
+      if (!Number.isFinite(slot.curX) || !Number.isFinite(slot.curY) || !Number.isFinite(slot.curZ)) {
+        slot.curX = actor.x;
+        slot.curY = actor.y;
+        slot.curZ = actor.z;
       }
       slot.rig.root.position.set(slot.curX, slot.curY, slot.curZ);
       slot.rig.root.rotation.y = actor.yaw;
@@ -10167,7 +10254,7 @@ export class GameEngine {
       this.muzzleFlash.scale.setScalar(scM);
       if (this.muzzlePointLight) {
         this.muzzlePointLight.position.copy(this.muzzleFlash.position);
-        this.muzzlePointLight.intensity = this.inPlane ? 0 : this.liveWeather.isNight ? 4.8 : 1.8;
+        this.muzzlePointLight.intensity = this.inPlane ? 0 : 1.8;
       }
     } else {
       this.muzzleFlash.visible = false;
@@ -10426,25 +10513,26 @@ export class GameEngine {
         forward /= len;
         strafe /= len;
       }
+      const forwardAutoRun = forward > 0.36 && len > 0.42;
       const sprintThresh = 0.55 + (1 - this.settings.advanced.sprintSensitivity / 100) * 0.4;
       const sprinting =
-        (this.heldKeys.has('ShiftLeft') || this.autoSprinting || len > sprintThresh) &&
+        (this.heldKeys.has('ShiftLeft') || this.autoSprinting || forwardAutoRun || (forward > 0.15 && len > sprintThresh)) &&
         !this.knocked &&
         !this.scoped &&
         this.posture === 'stand';
       const baseMoveSpeed = this.slideTimerSec > 0
-        ? 11.4
+        ? 12.6
         : this.knocked
-        ? 1.9
+        ? 2.2
         : this.posture === 'prone'
-        ? 2.1
+        ? 2.6
         : this.posture === 'crouch'
-        ? 3.8
+        ? 4.6
         : this.scoped
-        ? 3.5
+        ? 4.2
         : sprinting
-        ? 8.4
-        : 5.8;
+        ? 11.2
+        : 7.4;
       const moveSpeed =
         !this.freefalling && !this.parachuting && !this.knocked && this.boost >= 60
           ? baseMoveSpeed * 1.1
@@ -10457,11 +10545,11 @@ export class GameEngine {
       if (!this.freefalling && !this.parachuting) {
         const targetVx = (-sinY * forward + cosY * strafe) * moveSpeed;
         const targetVz = (-cosY * forward - sinY * strafe) * moveSpeed;
-        const hasMoveInput = len > 0.06;
-        const dampRate = hasMoveInput ? 20 : 28;
+        const hasMoveInput = len > 0.05;
+        const dampRate = hasMoveInput ? 26 : 32;
         this.groundVx = THREE.MathUtils.damp(this.groundVx, targetVx, dampRate, dt);
         this.groundVz = THREE.MathUtils.damp(this.groundVz, targetVz, dampRate, dt);
-        if (!hasMoveInput && Math.hypot(this.groundVx, this.groundVz) < 0.05) {
+        if (!hasMoveInput && Math.hypot(this.groundVx, this.groundVz) < 0.06) {
           this.groundVx = 0;
           this.groundVz = 0;
         }
@@ -10483,13 +10571,17 @@ export class GameEngine {
         this.landingRollVz = 0;
       }
       let vaultMidAir = false;
+      let vaultAnimProgress = -1;
+      let vaultAnimKind: 'window' | 'wall' = 'window';
+      let cachedGroundFloorY: number | null = null;
       if (this.vaultState) {
         const vs = this.vaultState;
         vs.t = Math.min(vs.dur, vs.t + dt);
         const vp = vs.t / vs.dur;
+        vaultAnimProgress = vp;
+        vaultAnimKind = vs.kind ?? 'window';
         if (vs.kind === 'wall') {
           if (vp < 0.52) {
-            // Phase 1: Pull straight up beside the wall face so feet climb cleanly above the coping edge
             const u = vp / 0.52;
             const xzT = 1 - Math.pow(1 - u, 3);
             const yT = 1 - Math.pow(1 - u, 2.2);
@@ -10498,7 +10590,6 @@ export class GameEngine {
             this.py = THREE.MathUtils.lerp(vs.startY, vs.sillCrossY, yT);
             vaultMidAir = u >= 0.35;
           } else {
-            // Phase 2: Step cleanly onto the top of the wall/barrier/crate
             const u = (vp - 0.52) / 0.48;
             const xzT = u * u * (3 - 2 * u);
             this.px = THREE.MathUtils.lerp(vs.entryX, vs.endX, xzT);
@@ -10506,13 +10597,8 @@ export class GameEngine {
             this.py = THREE.MathUtils.lerp(vs.sillCrossY, vs.endY, u * u) + Math.sin(u * Math.PI) * 0.08;
             vaultMidAir = u < 0.55;
           }
-          this.visualPy = this.py;
+          this.visualPy = THREE.MathUtils.damp(this.visualPy, this.py, 26, dt);
           this.vy = 0;
-          const wantVaultPosture = vp >= 0.14 && vp < 0.72 ? 'crouch' : 'stand';
-          if (this.posture !== wantVaultPosture) {
-            this.posture = wantVaultPosture;
-            this.localRig.setPosture(this.posture);
-          }
           if (vp >= 1) {
             const safeTop = this.resolveEntityCollisions(vs.endX, vs.endZ, vs.endY + 0.14, 0.36);
             this.px = safeTop.x;
@@ -10520,74 +10606,75 @@ export class GameEngine {
             const topCheck = this.walkSurfaceHeightAt(this.px, this.pz, vs.endY + 0.08);
             this.py = Math.abs(topCheck - vs.endY) <= 0.35 ? vs.endY : topCheck;
             this.visualPy = this.py;
+            cachedGroundFloorY = this.py;
             this.vy = 0;
-            this.groundVx = 0;
-            this.groundVz = 0;
+            this.groundVx *= 0.4;
+            this.groundVz *= 0.4;
             this.landingImpactSec = 0.14;
             gameAudio.playLandingThud(false);
             this.posture = 'stand';
             this.localRig.setPosture('stand');
             this.vaultState = null;
+            this.windowPushAccum = 0;
             this.syncOnlineStateNow();
           }
         } else {
-          if (vp < 0.36) {
-            // Phase 1: Pull up outside/inside the lower wall before crossing so feet rise cleanly above the sill
-            const u = vp / 0.36;
-            const xzT = 1 - Math.pow(1 - u, 3);
-            const yT = 1 - Math.pow(1 - u, 2.3);
+          if (vp < 0.34) {
+            // Phase 1: Approach & plant hands on window sill while lifting knees cleanly above trim
+            const u = vp / 0.34;
+            const xzT = u * u * (3 - 2 * u);
+            const yT = 1 - Math.pow(1 - u, 2.2);
             this.px = THREE.MathUtils.lerp(vs.startX, vs.entryX, xzT);
             this.pz = THREE.MathUtils.lerp(vs.startZ, vs.entryZ, xzT);
             this.py = THREE.MathUtils.lerp(vs.startY, vs.sillCrossY, yT);
-            vaultMidAir = u >= 0.45;
-          } else if (vp < 0.72) {
-            // Phase 2: Vault straight through the open upper window gap strictly above the wooden sill trim
-            const u = (vp - 0.36) / 0.36;
+            vaultMidAir = u >= 0.4;
+          } else if (vp < 0.70) {
+            // Phase 2: Tucked parkour glide cleanly through the open window gap (under header, above sill)
+            const u = (vp - 0.34) / 0.36;
             const xzT = u * u * (3 - 2 * u);
             this.px = THREE.MathUtils.lerp(vs.entryX, vs.midExitX, xzT);
             this.pz = THREE.MathUtils.lerp(vs.entryZ, vs.midExitZ, xzT);
-            this.py = vs.sillCrossY + Math.sin(u * Math.PI) * 0.10;
+            this.py = vs.sillCrossY + Math.sin(u * Math.PI) * 0.08;
             vaultMidAir = true;
           } else {
-            // Phase 3: Step out and drop smoothly onto the destination surface (or release into gravity for 2F exits)
-            const u = (vp - 0.72) / 0.28;
+            // Phase 3: Extend legs down onto interior/exterior floor with natural recovery momentum
+            const u = (vp - 0.70) / 0.30;
             const xzT = 1 - (1 - u) * (1 - u);
             this.px = THREE.MathUtils.lerp(vs.midExitX, vs.endX, xzT);
             this.pz = THREE.MathUtils.lerp(vs.midExitZ, vs.endZ, xzT);
             this.py = vs.isHighDrop
-              ? Math.max(vs.endY, vs.sillCrossY - u * u * 0.55)
+              ? Math.max(vs.endY, vs.sillCrossY - u * u * 0.52)
               : THREE.MathUtils.lerp(vs.sillCrossY, vs.endY, u * u);
-            vaultMidAir = vs.isHighDrop || u < 0.45;
+            vaultMidAir = vs.isHighDrop || u < 0.42;
           }
-          // Keep rendered rig and camera locked to the elevated vault arc (never left behind at floor level)
-          this.visualPy = this.py;
+          this.visualPy = THREE.MathUtils.damp(this.visualPy, this.py, 26, dt);
           this.vy = 0;
-          const wantVaultPosture = vp >= 0.16 && vp < 0.78 ? 'crouch' : 'stand';
-          if (this.posture !== wantVaultPosture) {
-            this.posture = wantVaultPosture;
-            this.localRig.setPosture(this.posture);
-          }
           if (vp >= 1) {
             const resolveY = vs.isHighDrop ? this.py : vs.endY;
-            const safeVault = this.resolveEntityCollisions(vs.endX, vs.endZ, resolveY, 0.56);
+            const safeVault = this.resolveEntityCollisions(vs.endX, vs.endZ, resolveY, 0.52);
             this.px = safeVault.x;
             this.pz = safeVault.z;
+            const outDx = vs.endX - vs.midExitX;
+            const outDz = vs.endZ - vs.midExitZ;
+            const outLen = Math.hypot(outDx, outDz) || 1;
             if (vs.isHighDrop) {
               this.vy = -2.0;
-              const outDx = vs.endX - vs.midExitX;
-              const outDz = vs.endZ - vs.midExitZ;
-              const outLen = Math.hypot(outDx, outDz) || 1;
-              this.landingRollVx = (outDx / outLen) * 1.9;
-              this.landingRollVz = (outDz / outLen) * 1.9;
+              this.landingRollVx = (outDx / outLen) * 2.1;
+              this.landingRollVz = (outDz / outLen) * 2.1;
             } else {
               this.py = this.walkSurfaceHeightAt(this.px, this.pz, vs.endY);
-              this.landingImpactSec = 0.20;
+              cachedGroundFloorY = this.py;
+              // Smoothly preserve forward exit momentum when continuing to hold forward
+              this.groundVx = forward > 0.25 ? (outDx / outLen) * 6.2 : 0;
+              this.groundVz = forward > 0.25 ? (outDz / outLen) * 6.2 : 0;
+              this.landingImpactSec = 0.16;
               gameAudio.playLandingThud(false);
             }
             this.visualPy = this.py;
             this.posture = 'stand';
             this.localRig.setPosture('stand');
             this.vaultState = null;
+            this.windowPushAccum = 0;
             this.syncOnlineStateNow();
           }
         }
@@ -10595,6 +10682,7 @@ export class GameEngine {
         this.landingImpactSec = Math.max(0, this.landingImpactSec - dt);
         this.landingFlipSec = Math.max(0, this.landingFlipSec - dt);
         const floorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+        cachedGroundFloorY = floorY;
 
         if (this.freefalling) {
           // BGMI Freefall: horizontal spread-eagle glide vs head-first vertical dive
@@ -10755,9 +10843,59 @@ export class GameEngine {
           }
         } else {
           const resolved = this.moveWithCollisions(this.px, this.pz, moveX, moveZ, this.py, 0.58);
+          const blockedDist = Math.hypot(moveX, moveZ) - Math.hypot(resolved.x - this.px, resolved.z - this.pz);
           this.px = resolved.x;
           this.pz = resolved.z;
-          const groundFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+          // Auto-vault smoothly through open windows when player pushes forward into the window sill
+          if (
+            !this.knocked &&
+            this.posture === 'stand' &&
+            forward > 0.45 &&
+            !this.scoped &&
+            blockedDist > Math.hypot(moveX, moveZ) * 0.45 &&
+            Math.abs(this.vy) < 0.8
+          ) {
+            this.windowPushAccum += dt;
+            if (this.windowPushAccum >= 0.14) {
+              const mvLen = Math.hypot(moveX, moveZ) || 1;
+              const mvDirX = moveX / mvLen;
+              const mvDirZ = moveZ / mvLen;
+              const autoWin = findVaultableWindowAhead(this.colliders, this.px, this.py, this.pz, mvDirX, mvDirZ);
+              if (autoWin) {
+                const endY = this.walkSurfaceHeightAt(autoWin.crossX, autoWin.crossZ, autoWin.crossY);
+                const sillCrossY = Math.max(autoWin.sillY + 0.12, Math.min(this.py + 0.35, autoWin.sillY + 0.22));
+                const isHighDrop = autoWin.sillY - endY > 2.2;
+                this.vaultState = {
+                  kind: 'window',
+                  startX: this.px,
+                  startY: this.py,
+                  startZ: this.pz,
+                  entryX: autoWin.entryX,
+                  entryZ: autoWin.entryZ,
+                  midExitX: autoWin.midExitX,
+                  midExitZ: autoWin.midExitZ,
+                  sillCrossY,
+                  endX: autoWin.crossX,
+                  endY,
+                  endZ: autoWin.crossZ,
+                  isHighDrop,
+                  t: 0,
+                  dur: 0.48,
+                };
+                this.windowPushAccum = 0;
+                this.vy = 0;
+                this.slideTimerSec = 0;
+                this.syncOnlineStateNow();
+              }
+            }
+          } else {
+            this.windowPushAccum = Math.max(0, this.windowPushAccum - dt * 2);
+          }
+          const groundFloorY =
+            Math.hypot(moveX, moveZ) > 0.0005
+              ? this.walkSurfaceHeightAt(this.px, this.pz, this.py)
+              : cachedGroundFloorY ?? this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+          cachedGroundFloorY = groundFloorY;
           this.vy -= 22.0 * dt;
           this.py += this.vy * dt;
           if (this.py <= groundFloorY) {
@@ -10797,7 +10935,7 @@ export class GameEngine {
         }
       }
 
-      const currentFloorY = this.walkSurfaceHeightAt(this.px, this.pz, this.py);
+      const currentFloorY = cachedGroundFloorY ?? this.walkSurfaceHeightAt(this.px, this.pz, this.py);
       const airborneNow =
         !this.freefalling &&
         !this.parachuting &&
@@ -10878,10 +11016,10 @@ export class GameEngine {
         rigAirborne || this.vaultState || this.freefalling || this.parachuting
           ? 0
           : this.knocked || this.posture === 'prone'
-          ? len * 0.35
+          ? len * 0.38
           : sprinting
-          ? len
-          : Math.min(0.42, len * 0.55);
+          ? Math.max(0.84, len)
+          : Math.min(0.42, len * 0.58);
       this.glbController?.update(dt, {
         speedNorm: glbSpeedNorm,
         isShooting: this.muzzleTimer > 0 || isFiringNow,
@@ -10898,9 +11036,11 @@ export class GameEngine {
         timeSec: this.elapsedSec,
         activeEmote: this.activeEmote,
         emotePhaseSec: this.emoteElapsedSec,
-        airborne: rigAirborne,
+        airborne: rigAirborne && vaultAnimProgress < 0,
         landingImpact: landImpactNorm,
         landingFlip: landFlipNorm,
+        vaultProgress: vaultAnimProgress >= 0 ? vaultAnimProgress : undefined,
+        vaultKind: vaultAnimProgress >= 0 ? vaultAnimKind : undefined,
         recoilZ: this.weaponSpringState.recoilZ,
         recoilPitch: this.weaponSpringState.recoilPitch,
         drawDrop: this.weaponSpringState.drawDrop,
@@ -10911,7 +11051,12 @@ export class GameEngine {
       this.localRig.gunGroup.rotation.x = this.weaponSpringState.recoilPitch;
       this.localRig.gunGroup.rotation.z = this.weaponSpringState.drawTilt;
 
-      if ((this.mouseDownLeft || this.mobileFiring) && !this.knocked && !this.freefalling && !this.parachuting) {
+      if (
+        (this.mouseDownLeft || this.mobileFiring || this.burstShotsRemaining > 0) &&
+        !this.knocked &&
+        !this.freefalling &&
+        !this.parachuting
+      ) {
         this.fireWeapon();
       }
 
@@ -11122,20 +11267,22 @@ export class GameEngine {
           this.nextZoneX = THREE.MathUtils.lerp(this.zoneX, nextDz.x * shrinkFactor, 0.5);
           this.nextZoneZ = THREE.MathUtils.lerp(this.zoneZ, nextDz.z * shrinkFactor, 0.5);
         }
-        const centerDamp = pastDropWindow && currentAliveCount <= 10 ? 0.42 : 0.08;
+        const centerDamp = pastDropWindow && currentAliveCount <= 10 ? 0.52 : 0.08;
         this.zoneX = THREE.MathUtils.damp(this.zoneX, this.nextZoneX, centerDamp, dt);
         this.zoneZ = THREE.MathUtils.damp(this.zoneZ, this.nextZoneZ, centerDamp, dt);
         const cfgRadius = zoneCfg.startRadius + (zoneCfg.endRadius - zoneCfg.startRadius) * zp;
         let nextRad = cfgRadius;
-        if (this.zoneClockSec >= 795) {
-          const lateP = Math.min(1, (this.zoneClockSec - 795) / 45);
+        if (this.zoneClockSec >= 720) {
+          const lateP = Math.min(1, (this.zoneClockSec - 720) / 85);
           nextRad = Math.max(0, cfgRadius * (1 - lateP));
         }
-        if (pastDropWindow && currentAliveCount <= 10 && noElimSec >= 20) {
-          nextRad = Math.min(nextRad, Math.max(0, this.zoneRadius - 2.4 * dt));
+        if (pastDropWindow && currentAliveCount <= 10 && noElimSec >= 12) {
+          nextRad = Math.min(nextRad, Math.max(0, this.zoneRadius - 3.6 * dt));
+        } else if (pastDropWindow && currentAliveCount <= 8 && this.zoneRadius <= 18) {
+          nextRad = Math.min(nextRad, Math.max(0, this.zoneRadius - 1.35 * dt));
         }
-        this.zoneRadius = Math.max(0, Math.min(this.zoneRadius, nextRad));
-        this.nextZoneRadius = this.zoneClockSec >= 795 ? 0 : Math.min(this.zoneRadius, zoneCfg.endRadius);
+        this.zoneRadius = Number.isFinite(nextRad) ? Math.max(0, Math.min(this.zoneRadius, nextRad)) : 0;
+        this.nextZoneRadius = this.zoneClockSec >= 720 ? 0 : Math.min(this.zoneRadius, zoneCfg.endRadius);
         if (combatActive && this.zoneRadius <= 0.25) {
           this.zeroZoneTimerSec += dt;
         }
@@ -11252,6 +11399,10 @@ export class GameEngine {
         if (this.mode !== 'playing') break;
         const bot = this.offlineBots[i];
         if (!bot.alive) continue;
+        try {
+        if (!WEAPON_SPECS[bot.weapon]) {
+          bot.weapon = ALL_WEAPON_IDS[i % ALL_WEAPON_IDS.length];
+        }
         // Guard against NaN coords or bots stuck airborne/in-plane after flight ends
         if (
           !Number.isFinite(bot.x) ||
@@ -11341,7 +11492,9 @@ export class GameEngine {
         }
 
         if (bot.knocked) {
-          bot.bleedHp = Math.max(0, bot.bleedHp - 5.0 * dt);
+          const dZoneKnocked = Math.hypot(bot.x - this.zoneX, bot.z - this.zoneZ);
+          const bleedMult = dZoneKnocked > this.zoneRadius + 0.5 ? 2.2 : 1.0;
+          bot.bleedHp = Math.max(0, (Number.isFinite(bot.bleedHp) ? bot.bleedHp : 0) - 5.5 * bleedMult * dt);
           if (bot.bleedHp <= 0) {
             this.eliminateOfflineBot(
               bot,
@@ -11428,6 +11581,10 @@ export class GameEngine {
         const scanMask = endgameAggro ? 1 : dPlayerSq > 110 * 110 ? 7 : dPlayerSq > 55 * 55 ? 3 : 1;
         const doFullSense = (i & scanMask) === (this.botAiTick & scanMask);
         let botHasTargetLos = false;
+        let combatTargetX = 0;
+        let combatTargetZ = 0;
+        let combatDist = 0;
+        let hasCombatTarget = false;
 
         if (isMate) {
           if (this.knocked && this.alive) {
@@ -11490,10 +11647,14 @@ export class GameEngine {
             }
             botHasTargetLos = Boolean(bot.cachedHasLos);
             if (nearestEnemy && nearestED < mateEngageRange && botHasTargetLos) {
+              combatTargetX = nearestEnemy.x;
+              combatTargetZ = nearestEnemy.z;
+              combatDist = nearestED;
+              hasCombatTarget = true;
               bot.yaw = Math.atan2(nearestEnemy.x - bot.x, nearestEnemy.z - bot.z);
               bot.fireCooldownMs -= dt * 1000;
               if (bot.fireCooldownMs <= 0) {
-                const botSpec = WEAPON_SPECS[bot.weapon];
+                const botSpec = WEAPON_SPECS[bot.weapon] ?? WEAPON_SPECS[ALL_WEAPON_IDS[0]];
                 bot.fireCooldownMs = Math.max(420, botSpec.fireRateMs * 3.8 + Math.random() * 480);
                 const aimLen = Math.hypot(nearestEnemy.x - bot.x, nearestEnemy.y - bot.y, nearestEnemy.z - bot.z) || 1;
                 if (dPlayer < 75) {
@@ -11619,7 +11780,9 @@ export class GameEngine {
                 bot.vestLevel = Math.max(bot.vestLevel ?? 0, dBoost >= 50 ? 2 : 1);
                 bot.armor = Math.min(100, bot.armor + dBoost);
                 if (allowEndgameHealLoot) bot.hp = Math.min(100, bot.hp + 25);
-                if (item.data.deathLoot?.weapon) bot.weapon = item.data.deathLoot.weapon;
+                if (item.data.deathLoot?.weapon && WEAPON_SPECS[item.data.deathLoot.weapon]) {
+                  bot.weapon = item.data.deathLoot.weapon;
+                }
                 break;
               }
               if ((lk === 'vest1' || lk === 'vest2' || lk === 'vest3' || lk === 'armor') && (bot.vestLevel ?? 0) < (lk === 'vest3' ? 3 : lk === 'vest2' ? 2 : 1)) {
@@ -11667,8 +11830,12 @@ export class GameEngine {
           botHasTargetLos = Boolean(bot.cachedPlayerLos || bot.cachedHasLos);
 
           if (canCheckPlayer && bot.cachedPlayerLos) {
+            combatTargetX = this.px;
+            combatTargetZ = this.pz;
+            combatDist = dPlayer;
+            hasCombatTarget = true;
             const tier = getMatchTierForLevel(this.localLevel);
-            const botSpec = WEAPON_SPECS[bot.weapon];
+            const botSpec = WEAPON_SPECS[bot.weapon] ?? WEAPON_SPECS[ALL_WEAPON_IDS[0]];
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
               bot.fireCooldownMs = tier.botReactionMs + Math.random() * 640;
@@ -11692,13 +11859,17 @@ export class GameEngine {
                   weaponRange: botSpec.range,
                   distanceM: dPlayer,
                 });
-                if (!this.alive || this.mode !== 'playing') return;
+                if (!this.alive || this.mode !== 'playing') break;
               }
             }
           } else if (nearestBotEnemy && bot.cachedHasLos && nearestBotDist < engageRange) {
+            combatTargetX = nearestBotEnemy.x;
+            combatTargetZ = nearestBotEnemy.z;
+            combatDist = nearestBotDist;
+            hasCombatTarget = true;
             bot.fireCooldownMs -= dt * 1000;
             if (bot.fireCooldownMs <= 0) {
-              const botSpec = WEAPON_SPECS[bot.weapon];
+              const botSpec = WEAPON_SPECS[bot.weapon] ?? WEAPON_SPECS[ALL_WEAPON_IDS[0]];
               const earlySlow = !isTdm && this.matchElapsedSec < 180 ? 1.55 : 1.0;
               bot.fireCooldownMs = endgameAggro
                 ? Math.max(480, botSpec.fireRateMs * 3.4 + Math.random() * 360)
@@ -11740,7 +11911,7 @@ export class GameEngine {
                 nearestBotEnemy.helmetLevel = res.nextHelmetLevel;
                 nearestBotEnemy.helmetHp = res.nextHelmetHp;
                 this.damageOfflineBot(nearestBotEnemy, res.hpDamage, botSpec.name, isBotHead, false, bot);
-                if (this.mode !== 'playing') return;
+                if (this.mode !== 'playing') break;
               }
             }
           }
@@ -11830,7 +12001,28 @@ export class GameEngine {
               bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
             }
           }
-          if (isMate ? !this.knocked : true) {
+          const outsideZone =
+            Math.hypot(bot.x - this.zoneX, bot.z - this.zoneZ) > this.zoneRadius;
+          if (hasCombatTarget && !(isMate && this.knocked) && !outsideZone) {
+            // Subtle BGMI-style tactical strafing & mid-range crouch-shooting while engaging LOS target
+            const toTX = combatTargetX - bot.x;
+            const toTZ = combatTargetZ - bot.z;
+            const toLen = Math.hypot(toTX, toTZ) || 1;
+            if (combatDist >= 6 && combatDist <= 42) {
+              const strafeSign = Math.sin(this.elapsedSec * 1.45 + i * 1.7) >= 0 ? 1 : -1;
+              const perpX = (-toTZ / toLen) * strafeSign;
+              const perpZ = (toTX / toLen) * strafeSign;
+              const strafeStep = 2.6 * dt;
+              const strafeRes = this.moveWithCollisions(bot.x, bot.z, perpX * strafeStep, perpZ * strafeStep, bot.y, 0.55);
+              bot.x = strafeRes.x;
+              bot.z = strafeRes.z;
+              bot.y = this.walkSurfaceHeightAt(bot.x, bot.z, bot.y);
+            }
+            if (combatDist >= 18 && combatDist <= 42 && Math.sin(this.elapsedSec * 0.9 + i * 2.1) > 0.35) {
+              bot.posture = 'crouch';
+            }
+            bot.yaw = Math.atan2(toTX, toTZ);
+          } else if (isMate ? !this.knocked : true) {
             bot.yaw = Math.atan2(dx, dz);
           }
         } else if (endgameAggro && !botHasTargetLos && !(isMate && this.knocked)) {
@@ -11841,8 +12033,8 @@ export class GameEngine {
               this.colliders,
               this.floorPads,
               isDoorOpenFn,
-              bot.x,
-              bot.z,
+              this.aliveCount <= 8 ? this.zoneX : bot.x,
+              this.aliveCount <= 8 ? this.zoneZ : bot.z,
               this.zoneX,
               this.zoneZ,
               surfaceHeightAt,
@@ -11854,6 +12046,10 @@ export class GameEngine {
             bot.y = safeRescue.y;
             bot.stuckSec = 0;
           }
+        }
+        } catch (botErr) {
+          console.error('Bot AI tick recovered:', bot.id, botErr);
+          bot.stuckSec = 0;
         }
       }
 
@@ -12594,6 +12790,8 @@ export class GameEngine {
       molotovCount: this.molotovCount,
       activeEmote: this.activeEmote,
       reloading: this.reloadTimerMs > 0,
+      fireMode: armed && armed !== 'knife' ? this.getActiveFireMode(armed) : 'auto',
+      canSwitchFireMode: Boolean(armed && armed !== 'knife' && this.getWeaponFireModes(armed).length > 1),
       scoped: this.scoped,
       peekLean: this.peekLean,
       knocked: this.knocked,
@@ -12866,6 +13064,8 @@ export class GameEngine {
       this.playEmote('victory_dance');
     } else if (e.code === 'KeyV' && !e.repeat) {
       this.toggleScope();
+    } else if (e.code === 'KeyN' && !e.repeat) {
+      this.cycleFireMode();
     } else if (e.code === 'KeyQ' && !e.repeat) {
       this.setPeekInput(-1, true);
     } else if (e.code === 'KeyE' && !e.repeat) {
@@ -12942,6 +13142,7 @@ export class GameEngine {
         this.fireWeapon();
       }
       this.mouseDownLeft = false;
+      this.triggerReleasedSinceShot = true;
       this.dragLookActive = false;
     }
   };
